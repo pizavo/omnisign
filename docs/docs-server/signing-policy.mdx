@@ -128,7 +128,9 @@ middleware that is slow to load, raise the timeout and restart the server.
 
 Sign requests that use the same PKCS#11 token take turns: each waits until the key has signed for the
 one before it, but not for that one's timestamp. Requests for different tokens, and those signed from a
-keystore file, do not wait for each other.
+keystore file, do not wait for each other. A request for the certificate list waits for a token that it
+logs in to with its stored PIN no longer than 30 seconds, its turn included. A token that does not
+answer by then is named in the `tokenWarnings` of the response, which lists the others' certificates.
 
 With `policyType: CUSTOM_FILE`, the server validates under the DSS validation policy file that
 `customPolicyPath` names, never under the default ETSI policy. While the path is unset, or the file

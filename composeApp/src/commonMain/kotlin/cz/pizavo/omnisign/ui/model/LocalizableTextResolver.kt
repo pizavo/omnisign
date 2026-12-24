@@ -36,6 +36,7 @@ internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.SIGNING_LOAD_CERTS_FROM_TOKEN_FAILED to Res.string.err_signing_load_certs_from_token_failed,
 	MessageKey.SIGNING_LIST_CERTS_FAILED to Res.string.err_signing_list_certs_failed,
 	MessageKey.SIGNING_TOKEN_NOT_FOUND to Res.string.err_signing_token_not_found,
+	MessageKey.SIGNING_TOKEN_NOT_ANSWERING to Res.string.err_signing_token_not_answering,
 	MessageKey.SIGNING_UNLOCK_TOKEN_FAILED to Res.string.err_signing_unlock_token_failed,
 	MessageKey.SIGNING_PASSWORD_ENTRY_CANCELLED to Res.string.err_signing_password_entry_cancelled,
 	MessageKey.SIGNING_PIN_PROMPT to Res.string.signing_pin_prompt,

@@ -4,6 +4,7 @@ import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.data.service.MissingTokenPinException
+import cz.pizavo.omnisign.data.service.Pkcs11ListingLimit
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
 import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
 import cz.pizavo.omnisign.data.service.missingTokenPin
@@ -92,6 +93,7 @@ class DssSigningRepository(
 	private val logCapture: DssLogCapture,
 	private val timestampHashAlgorithmGuard: TimestampHashAlgorithmGuard,
 	private val tokenLocks: Pkcs11TokenLocks,
+	private val listingLimit: Pkcs11ListingLimit = Pkcs11ListingLimit(),
 ) : SigningRepository {
 	
 	private var discoveredTokens: List<TokenInfo> = emptyList()
@@ -403,59 +405,76 @@ class DssSigningRepository(
 	 * token's slot refuses, now or before, is not submitted to it again; the token is then listed
 	 * as though no PIN were stored. A listing cancelled by then submits no stored PIN.
 	 *
+	 * That login is given up after a while ([Pkcs11ListingLimit]), so that a token that hangs keeps
+	 * no other from being listed. All of [loginWithStoredPin] runs under the limit rather than the
+	 * login alone, so that a PIN the token refuses only after that is remembered as refused all the
+	 * same, and not submitted again.
+	 *
 	 * PIN-protected tokens without a usable stored credential are listed by [discoverWithoutLogin].
 	 * Tokens that are physically absent are silently skipped. Load errors for PINless tokens
-	 * (e.g., OS key stores) are reported as warnings so the user can diagnose the issue.
+	 * (e.g., OS key stores) are reported as warnings so the user can diagnose the issue, and so is a
+	 * token that does not answer, one whose session has still not closed ([Pkcs11SessionCache.isHanging])
+	 * included. It is not reported as locked, as its PIN would then be asked for in vain.
 	 */
 	@Suppress("TooGenericExceptionCaught")
 	private suspend fun discoverTokenCertificatesSilent(token: TokenInfo): CertificateDiscoveryResult {
 		if (!tokenService.probeTokenPresent(token)) {
 			return CertificateDiscoveryResult(certificates = emptyList())
 		}
+		if (sessionCache.isHanging(token.id)) {
+			return inaccessible(token, SigningError.tokenNotAnswering(token.name))
+		}
 		if (token.requiresPin) {
-			val storedPin = readStoredPin(token)
-			val loaded = storedPin?.let { pin ->
-				currentCoroutineContext().ensureActive()
-				loginWithStoredPin(token, pin, refusalIn = { it.leftOrNull()?.cause }) {
-					tokenService.loadCertificatesSilent(token, pin)
-				}
-			} ?: return discoverWithoutLogin(token)
-			return loaded.fold(
-				ifLeft = {
-					CertificateDiscoveryResult(
-						certificates = emptyList(),
-						lockedTokens = listOf(LockedTokenInfo(token.id, token.name, token.type.name)),
-					)
-				},
+			val storedPin = readStoredPin(token) ?: return discoverWithoutLogin(token)
+			currentCoroutineContext().ensureActive()
+			return listingLimit.run(token) {
+				loginWithStoredPin(token, storedPin, refusalIn = { it.leftOrNull()?.cause }) {
+					tokenService.loadCertificatesSilent(token, storedPin)
+				} ?: null.right()
+			}.fold(
+				ifLeft = { error -> if (error.isTokenNotAnswering()) inaccessible(token, error) else locked(token) },
 				ifRight = { certs ->
-					CertificateDiscoveryResult(certificates = certs.toAvailableCertificateInfoList(token))
+					certs?.let { CertificateDiscoveryResult(certificates = it.toAvailableCertificateInfoList(token)) }
+						?: discoverWithoutLogin(token)
 				},
 			)
 		}
 		return tokenService.loadCertificatesSilent(token, null).fold(
-			ifLeft = { error ->
-				CertificateDiscoveryResult(
-					certificates = emptyList(),
-					tokenWarnings = listOf(
-						TokenDiscoveryWarning(
-							tokenId = token.id,
-							tokenName = token.name,
-							message = error.details?.let { LocalizableText.Literal(it) } ?: error.localizableText(),
-							details = error.cause?.cause?.let { deepCause ->
-								generateSequence(deepCause) { it.cause }
-									.mapNotNull { it.message?.trim() }.firstOrNull { it.isNotBlank() }
-									?.takeIf { it != (error.details ?: error.message) }
-							},
-						)
-					),
-				)
-			},
+			ifLeft = { error -> inaccessible(token, error) },
 			ifRight = { certs ->
 				CertificateDiscoveryResult(certificates = certs.toAvailableCertificateInfoList(token))
 			},
 		)
 	}
-	
+
+	/** Whether this is the error that a token does not answer ([SigningError.tokenNotAnswering]). */
+	private fun OperationError.isTokenNotAnswering(): Boolean =
+		(localizableText() as? LocalizableText.Keyed)?.key == MessageKey.SIGNING_TOKEN_NOT_ANSWERING
+
+	/** The listing of [token], which could not be read for [error], as a warning that says why. */
+	private fun inaccessible(token: TokenInfo, error: OperationError): CertificateDiscoveryResult =
+		CertificateDiscoveryResult(
+			certificates = emptyList(),
+			tokenWarnings = listOf(
+				TokenDiscoveryWarning(
+					tokenId = token.id,
+					tokenName = token.name,
+					message = error.details?.let { LocalizableText.Literal(it) } ?: error.localizableText(),
+					details = error.cause?.cause?.let { deepCause ->
+						generateSequence(deepCause) { it.cause }
+							.mapNotNull { it.message?.trim() }.firstOrNull { it.isNotBlank() }
+							?.takeIf { it != (error.details ?: error.message) }
+					},
+				)
+			),
+		)
+
+	/** The listing of [token], whose certificates can only be read once the user has unlocked it. */
+	private fun locked(token: TokenInfo): CertificateDiscoveryResult = CertificateDiscoveryResult(
+		certificates = emptyList(),
+		lockedTokens = listOf(LockedTokenInfo(token.id, token.name, token.type.name)),
+	)
+
 	/**
 	 * List the certificates of a PIN-protected [token] that has no usable stored PIN, without
 	 * logging in to it.
@@ -474,10 +493,7 @@ class DssSigningRepository(
 		return if (noLoginCerts.isNotEmpty()) {
 			CertificateDiscoveryResult(certificates = noLoginCerts.toAvailableCertificateInfoList(token))
 		} else {
-			CertificateDiscoveryResult(
-				certificates = emptyList(),
-				lockedTokens = listOf(LockedTokenInfo(token.id, token.name, token.type.name)),
-			)
+			locked(token)
 		}
 	}
 

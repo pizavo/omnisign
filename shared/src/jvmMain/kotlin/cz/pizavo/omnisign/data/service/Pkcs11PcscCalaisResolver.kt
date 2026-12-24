@@ -4,8 +4,15 @@ import com.sun.jna.platform.win32.Advapi32Util
 import com.sun.jna.platform.win32.WinReg
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.File
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import javax.smartcardio.CardTerminal
 import javax.smartcardio.CardTerminals
+import kotlin.concurrent.thread
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Windows-only resolver: maps the cards in connected PC/SC readers to their PKCS#11
@@ -35,11 +42,14 @@ import javax.smartcardio.CardTerminals
  *   values by the name of its subkey, with `ATR` and `ATRMask` as byte arrays and
  *   `Pkcs11Lib` as text.  Defaults to reading the registry ([readCalaisCards]); tests pass
  *   entries instead.
+ * @property readerTimeout How long listing the readers may take, and then each of them, before
+ *   it is given up ([withinTimeout]).
  */
 class Pkcs11PcscCalaisResolver(
 	private val pcscRecovery: PcscContextRecovery = PcscContextRecovery(),
 	private val terminalsProvider: () -> CardTerminals? = pcscRecovery::openTerminals,
 	private val calaisCards: () -> Map<String, Map<String, Any>> = { readCalaisCards() },
+	private val readerTimeout: Duration = DEFAULT_READER_TIMEOUT,
 ) {
 
 	/**
@@ -53,7 +63,8 @@ class Pkcs11PcscCalaisResolver(
 	 * stack trace and swallowed; the known stale-context churn during a probe is logged
 	 * concisely at INFO and recovered elsewhere (the watcher and the custom-library path),
 	 * so discovery degrades gracefully to the user-supplied escape hatches in
-	 * [Pkcs11CandidateCollector.collectCandidates].
+	 * [Pkcs11CandidateCollector.collectCandidates].  A reader that does not answer within
+	 * [readerTimeout] is left out in the same way, as every search for tokens waits for this one.
 	 *
 	 * The implementation uses [javax.smartcardio] (the same stack [PcscMonitorService] uses
 	 * for hot-insert events) rather than direct `winscard.dll` JNA calls.  Both are equivalent
@@ -64,7 +75,7 @@ class Pkcs11PcscCalaisResolver(
 	 *   disk; never `null`, possibly empty.
 	 */
 	fun resolvePkcs11Paths(): List<String> {
-		val terminals = listPcscTerminals()
+		val terminals = withinTimeout("listing the readers") { listPcscTerminals() }.orEmpty()
 
 		if (terminals.isEmpty()) {
 			logger.info { "pcscCalais: no PC/SC readers detected" }
@@ -72,41 +83,79 @@ class Pkcs11PcscCalaisResolver(
 		}
 
 		logger.info { "pcscCalais: ${terminals.size} reader(s) found: ${terminals.map { it.name }}" }
-		val results = mutableListOf<String>()
-
-		for (terminal in terminals) {
+		val results = terminals.mapNotNull { terminal ->
 			runCatching {
-				if (!terminal.isCardPresent) {
-					logger.info { "pcscCalais: reader='${terminal.name}' has no card inserted" }
-					return@runCatching
-				}
-				val card = terminal.connect("*")
-				try {
-					val atr = card.atr.bytes
-					val atrHex = atr.joinToString("") { "%02X".format(it) }
-					val resolvedPath = resolveFromAtr(atr, atrHex)
-					when {
-						resolvedPath == null -> logger.warn { "pcscCalais: reader='${terminal.name}' atr=$atrHex - no matching Pkcs11Lib in Calais registry" }
-						!File(resolvedPath).exists() -> logger.warn { "pcscCalais: reader='${terminal.name}' atr=$atrHex resolved to '$resolvedPath' but the file does not exist on disk" }
-						else -> {
-							logger.info { "pcscCalais: reader='${terminal.name}' atr=$atrHex -> '$resolvedPath'" }
-							results += resolvedPath
-						}
-					}
-				} finally {
-					runCatching { card.disconnect(false) }
-				}
+				withinTimeout("reading the card in '${terminal.name}'") { resolveLibrary(terminal) }
 			}.onFailure { e ->
 				if (pcscRecovery.isStaleContext(e)) {
 					logger.info { "pcscCalais: reader='${terminal.name}' probe skipped — PC/SC context went stale during the probe (known service churn; recovered by the watcher and the custom-library path)" }
 				} else {
 					logger.warn(e) { "pcscCalais: failed to probe reader '${terminal.name}'" }
 				}
-			}
+			}.getOrNull()
 		}
 
 		logger.info { "pcscCalais: returning ${results.size} resolved path(s): $results" }
 		return results
+	}
+
+	/**
+	 * Resolve the PKCS#11 library of the card in [terminal] from the card's ATR ([resolveFromAtr]).
+	 *
+	 * @return The library, or `null` when the reader holds no card, no library is registered for the
+	 *   card, or the registered one does not exist on disk.
+	 * @throws javax.smartcardio.CardException When the card cannot be read.
+	 */
+	private fun resolveLibrary(terminal: CardTerminal): String? {
+		if (!terminal.isCardPresent) {
+			logger.info { "pcscCalais: reader='${terminal.name}' has no card inserted" }
+			return null
+		}
+		val card = terminal.connect("*")
+		try {
+			val atr = card.atr.bytes
+			val atrHex = atr.joinToString("") { "%02X".format(it) }
+			val resolvedPath = resolveFromAtr(atr, atrHex)
+			when {
+				resolvedPath == null -> logger.warn {
+					"pcscCalais: reader='${terminal.name}' atr=$atrHex - no matching Pkcs11Lib in Calais registry"
+				}
+				!File(resolvedPath).exists() -> logger.warn {
+					"pcscCalais: reader='${terminal.name}' atr=$atrHex resolved to '$resolvedPath' but the file " +
+						"does not exist on disk"
+				}
+				else -> {
+					logger.info { "pcscCalais: reader='${terminal.name}' atr=$atrHex -> '$resolvedPath'" }
+					return resolvedPath
+				}
+			}
+			return null
+		} finally {
+			runCatching { card.disconnect(false) }
+		}
+	}
+
+	/**
+	 * Run [action], calls to the PC/SC stack that [what] describes, on a thread of its own, and give up on
+	 * it once it has taken longer than [readerTimeout].
+	 *
+	 * Such a call cannot be cut short, and one to a card or reader that hangs never returns.  The thread is
+	 * a daemon, so that it does not keep the process alive.
+	 *
+	 * @return What [action] returned, or `null` when it was given up, which is logged.
+	 * @throws Throwable What [action] threw.
+	 */
+	private fun <T> withinTimeout(what: String, action: () -> T): T? {
+		val task = FutureTask(action)
+		thread(isDaemon = true, name = "omnisign-pcsc-calais") { task.run() }
+		return try {
+			task.get(readerTimeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+		} catch (e: ExecutionException) {
+			throw e.cause ?: e
+		} catch (_: TimeoutException) {
+			logger.warn { "pcscCalais: $what took longer than $readerTimeout; going on without it" }
+			null
+		}
 	}
 
 	/**
@@ -206,6 +255,11 @@ class Pkcs11PcscCalaisResolver(
 
 	private companion object {
 		val logger = KotlinLogging.logger {}
+
+		/**
+		 * How long listing the readers, and then each reader, may take by default: ten seconds.
+		 */
+		val DEFAULT_READER_TIMEOUT: Duration = 10.seconds
 
 		/**
 		 * The registry key, under `HKEY_LOCAL_MACHINE`, that holds a subkey for every smart card

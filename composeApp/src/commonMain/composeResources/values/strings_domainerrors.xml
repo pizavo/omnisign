@@ -20,6 +20,7 @@
 	<string name="err_signing_load_certs_from_token_failed">Failed to load certificates from token '%1$s'</string>
 	<string name="err_signing_list_certs_failed">Failed to list certificates</string>
 	<string name="err_signing_token_not_found">Token '%1$s' not found among discovered tokens</string>
+	<string name="err_signing_token_not_answering">Token '%1$s' does not answer, or another operation still uses it. Try again in a moment. If that does not help, unplug the token and plug it back in, or restart OmniSign</string>
 	<string name="err_signing_unlock_token_failed">Failed to unlock token</string>
 	<string name="err_signing_password_entry_cancelled">Password entry cancelled</string>
 	<string name="err_signing_load_certs_from_file_failed">Failed to load certificates from file</string>

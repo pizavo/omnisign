@@ -619,9 +619,10 @@ paths:
         Lists the server's signing-capable certificates, filtered by `certificateAliases` when set:
         those of the file keystore when `operations.signingKeystorePath` is configured, since the
         server then signs from it alone, and otherwise those token discovery finds, with per-token
-        warnings and locked-token entries. Requires **SIGN** because it reveals installed signing
-        material. A warning says which token failed; the reason is in the server's log and, in
-        development mode alone, in the answer.
+        warnings and locked-token entries. A warning says which token failed; the reason is in the
+        server's log and, in development mode alone, in the answer. A token that does not answer within
+        30 seconds is named in a warning that says so, and the others are listed. Requires **SIGN**
+        because it reveals installed signing material.
       operationId: listCertificates
       security:
         - bearerAuth: []

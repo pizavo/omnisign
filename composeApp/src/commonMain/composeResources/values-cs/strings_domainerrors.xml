@@ -20,6 +20,7 @@
 	<string name="err_signing_load_certs_from_token_failed">Nepodařilo se načíst certifikáty z tokenu '%1$s'</string>
 	<string name="err_signing_list_certs_failed">Nepodařilo se vypsat certifikáty</string>
 	<string name="err_signing_token_not_found">Token '%1$s' nebyl mezi nalezenými tokeny nalezen</string>
+	<string name="err_signing_token_not_answering">Token '%1$s' neodpovídá, nebo ho ještě používá jiná operace. Zkuste to za chvíli znovu. Pokud to nepomůže, token odpojte a znovu připojte, nebo restartujte OmniSign</string>
 	<string name="err_signing_unlock_token_failed">Nepodařilo se odemknout token</string>
 	<string name="err_signing_password_entry_cancelled">Zadání hesla bylo zrušeno</string>
 	<string name="err_signing_load_certs_from_file_failed">Nepodařilo se načíst certifikáty ze souboru</string>

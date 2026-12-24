@@ -142,27 +142,39 @@ block. Every app stops Koin as it ends: the server as it stops, the CLI however 
 (`runWithoutExit` keeps Clikt from ending the process first), and the desktop app once its window
 has closed (`exitDesktopApp`, after `application(exitProcessOnExit = false)`). Every
 session is closed on a thread of its own (`startClosing`), so that a token that hangs leaves no
-other logged in, and closing the cache waits for all of these threads five seconds at most, also for
-those another call or an idle countdown has started. A signature borrows the session (`borrow`)
-and hands it back (`release`) in a `finally`, so that it is not closed while in use. One PIN-pad
-login therefore serves the signatures that follow it within that time.
+other logged in. Whoever closes a session waits for that thread five seconds at most, and closing the
+cache does so for all of them together, also for those another call or an idle countdown has started.
+A signature borrows the session (`borrow`) and hands it back (`release`) in a `finally`, so that it is
+not closed while in use. One PIN-pad login therefore serves the signatures that follow it within that
+time.
 
 Closing any connection to a token logs it out for the whole process, so nobody uses a PKCS#11 token
 without its lock from `Pkcs11TokenLocks`, one per token, which the token service, the signing repository
 and the cache share. Whoever opens a connection holds the lock from before the login until the
-connection has closed, a signature that borrows a session until its key has signed, and the idle
-countdown while it closes a session. Never hold it while OmniSign asks for a PIN or a timestamp is
-fetched, give it back in a `finally`, and take no second one meanwhile, nor the lock under which a
-stored PIN is submitted: that one comes first.
+connection has closed, a signature that borrows a session until its key has signed, and the cache while
+it closes a session. Never hold it while OmniSign asks for a PIN or a timestamp is fetched, give it back
+in a `finally`, and take no second one meanwhile, nor the lock under which a stored PIN is submitted:
+that one comes first.
 
-A removed card, a rescan and the end of the app close sessions without that lock, as they must not
-wait for a token that may be gone. Each close the cache learns of (`invalidate`, which a connection
-opened for one signature or one listing reports once it has closed, `invalidateAll` and the idle
-countdown) therefore moves the token's `generation` on. An unlock reads the generation before it logs in
-and passes it to `put`, which closes rather than keeps a session whose token was logged out meanwhile. A
-session stored between such a close and its count is dropped with the count (`dropSessions`), so that
-none stays in the cache logged out. A session handed over once the cache is closed, as when the app
-quits during an unlock, is closed too.
+A removed card and a rescan must not wait for a token that may be gone, nor cut off a signature.
+`invalidateAll` therefore only takes the sessions out of use, and coroutines of the cache close them,
+each once it has the lock of its token. The end of the app alone closes sessions without the lock. A
+close that takes longer than five seconds goes on after the lock was given back, and would log out
+whoever logs in meanwhile, so ask `readyForLogin` with the lock held before every login, and fail with
+`SigningError.tokenNotAnswering` when the token is not ready.
+
+Nothing may wait for a token between `beginDiscovery` and `endDiscovery`, as every search for tokens
+waits for `discoveryRunning`: a call that can hang there, such as one to PC/SC, runs on a thread of its
+own that is given up after a while (`Pkcs11PcscCalaisResolver`). A search that logs in to a token with
+its stored PIN does so under `Pkcs11ListingLimit`, so that a token that hangs keeps no other from being
+listed.
+
+Each close the cache learns of (`invalidate`, which a connection opened for one signature or one
+listing reports once it has closed, `invalidateAll` and the idle countdown) moves the token's
+`generation` on. An unlock reads the generation before it logs in and passes it to `put`, which closes
+rather than keeps a session whose token was logged out meanwhile. A session stored between such a close
+and its count is dropped with the count (`dropSessions`), so that none stays in the cache logged out. A
+session handed over once the cache is closed, as when the app quits during an unlock, is closed too.
 
 ## Wrap credentials in `Sensitive<T>`
 

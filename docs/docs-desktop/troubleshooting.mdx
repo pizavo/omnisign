@@ -153,3 +153,22 @@ Common fixes:
    finished loading, which can take a while after the computer starts.
 5. **Load the key from a file instead.** If you have a `.p12` / `.pfx` export, use the import
    button <AppIcon name="upload" label="Import PKCS#12 file" /> in the signing dialog to sign without the token.
+
+## A token does not answer
+
+A card, reader or its middleware can stop answering, for example in the middle of closing the token's
+session. OmniSign then lists the other tokens without waiting for it, and the signing dialog says that
+the token *does not answer, or another operation still uses it*. This happens when
+
+- the session of a token you unlocked has not closed 5 seconds after a rescan, a removed card or five
+  minutes without use closed it. OmniSign does not log in to the token until it has closed, as that
+  would end the new login too;
+- listing a token with the PIN stored for it takes longer than 30 seconds, also because a signature
+  uses the token for that long.
+
+Wait a moment and use **Rescan tokens**. If the token still does not answer, unplug it and plug it
+back in, or restart OmniSign.
+
+On Windows, a card reader that does not answer within 10 seconds is left out of the search too. The
+log then names it: open the log folder with **Open folder** in the Help panel's
+[Support section](#the-support-section) and look in `omnisign.log` for `going on without it`.

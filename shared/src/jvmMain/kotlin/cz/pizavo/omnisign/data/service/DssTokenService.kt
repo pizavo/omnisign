@@ -288,13 +288,17 @@ class DssTokenService(
 	 * Anything else that stops the listing drops the session: an exception, returned as the listing's
 	 * error, and a JVM [Error], which is thrown on. An exception that came once the caller was cancelled, as
 	 * when that gave up a login on the token's PIN pad, drops the session too but ends the caller cancelled.
+	 *
+	 * Fails without a login while an older session of the token is still closing ([notAnswering]).
 	 */
 	private suspend fun loadCertificatesUnlocking(
 		tokenInfo: TokenInfo,
 		password: Sensitive<String>?,
 	): OperationResult<List<CertificateEntry>> = tokenLocks.withLock(tokenInfo.id) {
 		try {
-			val session = sessionCache.get(tokenInfo.id) ?: unlock(tokenInfo, password)
+			val session = sessionCache.get(tokenInfo.id)
+				?: notAnswering(tokenInfo)?.let { return@withLock it.left() }
+				?: unlock(tokenInfo, password)
 			session.keys.map { buildCertificateEntry(it.certificate.certificate, tokenInfo) }.right()
 		} catch (e: CancellationException) {
 			throw e
@@ -307,6 +311,14 @@ class DssTokenService(
 			throw e
 		}
 	}
+
+	/**
+	 * The error that the PKCS#11 token [tokenInfo] does not answer, when an older session of it has still not
+	 * closed ([Pkcs11SessionCache.readyForLogin]), or null when the token can be logged in to. That session would
+	 * log out the login made now as soon as it closes. Called with the token's lock held ([Pkcs11TokenLocks]).
+	 */
+	private suspend fun notAnswering(tokenInfo: TokenInfo): SigningError? =
+		if (sessionCache.readyForLogin(tokenInfo.id)) null else SigningError.tokenNotAnswering(tokenInfo.name)
 
 	/**
 	 * Open the PKCS#11 token [tokenInfo] with [password], read its keys in one login (`C_Login`), and
@@ -357,7 +369,8 @@ class DssTokenService(
 	 * opened with the token's lock held ([Pkcs11TokenLocks]), so the listing waits for a signature or an
 	 * unlock that uses the token, and then reads the session the unlock kept. A PKCS#11 token opened for
 	 * the listing is counted as logged out once it has closed ([Pkcs11SessionCache.invalidate]), however the
-	 * listing ended, so that the cache keeps no session that this has logged out.
+	 * listing ended, so that the cache keeps no session that this has logged out. None is opened while an older
+	 * session of the token is still closing ([notAnswering]).
 	 */
 	override suspend fun loadCertificatesSilent(
 		tokenInfo: TokenInfo,
@@ -372,7 +385,7 @@ class DssTokenService(
 			).left()
 		}
 		return tokenLocks.withLock(tokenInfo.id) {
-			unlockedCertificates(tokenInfo)?.right() ?: try {
+			unlockedCertificates(tokenInfo)?.right() ?: notAnswering(tokenInfo)?.left() ?: try {
 				loadCertificatesInternal(tokenInfo, password)
 			} finally {
 				sessionCache.invalidate(tokenInfo.id)
@@ -455,12 +468,14 @@ class DssTokenService(
 	 * Open a signing token as [TokenService.openSigningToken] describes.
 	 *
 	 * The caller holds the lock of a PKCS#11 token ([Pkcs11TokenLocks]) from before this call until it has
-	 * closed the connection, as the lock could not outlast this call if it were taken here.
+	 * closed the connection, as the lock could not outlast this call if it were taken here. Such a token is not
+	 * opened while an older session of it is still closing ([notAnswering]).
 	 */
 	override suspend fun openSigningToken(
 		tokenInfo: TokenInfo,
 		password: Sensitive<String>?,
 	): OperationResult<SigningToken> {
+		if (tokenInfo.type == TokenType.PKCS11) notAnswering(tokenInfo)?.let { return it.left() }
 		return try {
 			DssSigningToken(createDssToken(tokenInfo, password)).right()
 		} catch (e: Exception) {

@@ -66,7 +66,8 @@ import java.io.File
  *   cycle and its tokens stay listed after one.
  * @property sessionCache Holds unlocked PKCS#11 signing sessions; dropped via
  *   [Pkcs11SessionCache.invalidateAll] on card removal / reader disconnect so a removed or
- *   swapped card never leaves a stale, unusable session behind, and on a manual [rescan].
+ *   swapped card never leaves a stale, unusable session behind, and on a manual [rescan]. It closes
+ *   them in the background, so neither waits for a token that is in use or does not answer.
  * @property probeTimeout Process-global probe-timeout holder, refreshed from
  *   `GlobalConfig.pkcs11ProbeTimeoutSeconds` on every rediscovery so an operator-edited
  *   timeout takes effect on the next cycle without a restart ([Pkcs11ProbeTimeout]).
@@ -162,13 +163,13 @@ class Pkcs11CacheInvalidator(
 	}
 
 	/**
-	 * Manually trigger a full rescan — invalidate every cache entry and close every unlocked
-	 * signing session, then re-run discovery to repopulate the caches.
+	 * Manually trigger a full rescan — invalidate every cache entry, take every unlocked signing
+	 * session out of use, then re-run discovery to repopulate the caches.
 	 *
 	 * Intended for the "Rescan tokens" UI affordance covering the edge case of a user
 	 * installing new PKCS#11 middleware *while the app is running*: PC/SC events fire only
 	 * for card / reader hardware changes, not for filesystem installs, so the cache would
-	 * otherwise stay stale until app restart.  The sessions in [sessionCache] are closed for
+	 * otherwise stay stale until app restart.  The sessions in [sessionCache] are dropped for
 	 * the same reason: a token that is not a smart card, such as a USB token, can be unplugged
 	 * and plugged back in without any PC/SC event, which leaves its session in place although
 	 * it no longer works, and the rescan is how the user starts afresh; the next signature with
@@ -178,6 +179,11 @@ class Pkcs11CacheInvalidator(
 	 * cycle rather than the brief false gap between [Pkcs11Discoverer.invalidateCache] and
 	 * the inner [Pkcs11Discoverer.discoverTokens] call.
 	 *
+	 * Every search for tokens waits until that window ends, so nothing in it may wait for a token:
+	 * [Pkcs11SessionCache.invalidateAll] only takes the sessions out of use, so that no listing reads
+	 * one of them any more, and closes them without the rescan waiting.  A limit on that wait would
+	 * not do instead, as it would have to cut off a signature in progress or wait for it to end.
+	 *
 	 * Fire-and-forget: returns immediately while the rescan runs on this service's own
 	 * scope.  Consumers reactive to [Pkcs11Discoverer.discoveryRunning] (the sign-dialog
 	 * inline indicator + auto-refresh) handle the visible feedback.
@@ -186,7 +192,7 @@ class Pkcs11CacheInvalidator(
 		scope.launch {
 			discoverer.beginDiscovery()
 			try {
-				logger.info { "Manual rescan: clearing caches, closing unlocked sessions and re-running discovery" }
+				logger.info { "Manual rescan: clearing caches, dropping unlocked sessions and re-running discovery" }
 				discoverer.invalidateCache()
 				sessionCache.invalidateAll()
 				runRediscovery()
