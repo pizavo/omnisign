@@ -120,6 +120,7 @@ class RefusedLoginTest : FunSpec({
 	 *
 	 * @property token The identity provider's answer to the code, or `null` when it does not redeem it.
 	 * @property tokenStatus The status it sends [token] with.
+	 * @property tokenType The content type it sends [token] with.
 	 * @property tokenFailure What the request for the token fails with, or `null` when it is answered.
 	 * @property userInfo Its answer about the user, or `null` when it fails.
 	 * @property userInfoStatus The status it sends [userInfo] with.
@@ -132,6 +133,7 @@ class RefusedLoginTest : FunSpec({
 		val provider: OidcProviderConfig,
 		val token: String? = """{"access_token":"t","token_type":"Bearer","id_token":"not-a-jwt"}""",
 		val tokenStatus: HttpStatusCode = HttpStatusCode.OK,
+		val tokenType: ContentType = ContentType.Application.Json,
 		val tokenFailure: Exception? = null,
 		val userInfo: String? = octocat,
 		val userInfoStatus: HttpStatusCode = HttpStatusCode.OK,
@@ -185,7 +187,9 @@ class RefusedLoginTest : FunSpec({
 			)
 
 			"$idp/token" -> login.tokenFailure?.let { throw it }
-				?: login.token?.let { respond(it, login.tokenStatus, json) }
+				?: login.token?.let {
+					respond(it, login.tokenStatus, headersOf(HttpHeaders.ContentType, login.tokenType.toString()))
+				}
 				?: respond("""{"error":"invalid_client"}""", HttpStatusCode.BadRequest, json)
 
 			"$idp/userinfo" -> login.userInfo?.let { respond(it, login.userInfoStatus, json) }
@@ -756,6 +760,7 @@ class RefusedLoginTest : FunSpec({
 		fun failed(
 			token: String? = null,
 			tokenStatus: HttpStatusCode = HttpStatusCode.OK,
+			tokenType: ContentType = ContentType.Application.Json,
 			tokenFailure: Exception? = null,
 			pkce: Boolean = true,
 		) = Refused(
@@ -764,6 +769,7 @@ class RefusedLoginTest : FunSpec({
 			provider(pkce = pkce),
 			token = token,
 			tokenStatus = tokenStatus,
+			tokenType = tokenType,
 			tokenFailure = tokenFailure,
 		)
 
@@ -772,6 +778,8 @@ class RefusedLoginTest : FunSpec({
 			"HTTP 503" to failed("call 5550100", HttpStatusCode(503, "call 5550100")),
 			"HTTP 503" to failed("call 5550100", HttpStatusCode.ServiceUnavailable, pkce = false),
 			"MissingAccessToken" to failed("""{"note":"5550100"}"""),
+			"an answer that holds no token" to
+				failed("<html>Sign in to call 5550100</html>", tokenType = ContentType("text", "html-5550100")),
 			"UnresolvedAddressException" to failed(tokenFailure = UnresolvedAddressException()),
 			"SSLHandshakeException" to failed(tokenFailure = SSLHandshakeException("no path to 5550100")),
 			"HttpRequestTimeoutException" to
@@ -779,6 +787,8 @@ class RefusedLoginTest : FunSpec({
 			"IOException" to failed(
 				tokenFailure = IOException("5550100: Access token query failed with http status 555 for the page"),
 			),
+			"IOException" to
+				failed(tokenFailure = IOException("5550100: java.io.IOException: unsupported content type text/html")),
 		)
 		failures.forEach { (kind, login) ->
 			withClue("$kind, PKCE ${login.provider.pkce}") {

@@ -9,7 +9,7 @@ import java.net.URI
 /**
  * Validate operator-supplied authentication configuration at server startup.
  *
- * Catches five classes of misconfiguration that the data-class layer cannot:
+ * Catches six classes of misconfiguration that the data-class layer cannot:
  *
  * 1. **Empty `allowedEmailDomains` on an [OidcProviderConfig].** Jackson can reject the
  *    missing-field case (since the property is non-nullable with no default) but it
@@ -46,6 +46,10 @@ import java.net.URI
  * 5. **A provider name longer than [MAX_PROVIDER_NAME_LENGTH].** The sessions database holds no
  *    longer one, so every login through that provider would fail after the user has signed in.
  *
+ * 6. **A duration of the `session` block that is 0 or less**, such as `maxSessionSeconds: 0` written
+ *    to mean "no limit". The server would sign users in at the identity provider and then turn them
+ *    away, or issue tokens that have expired already, and nothing would name the setting.
+ *
  * Called from [cz.pizavo.omnisign.moduleWith] before any provider-dependent component
  * is wired into the application module, so a misconfiguration aborts the server boot
  * with a clear `IllegalArgumentException` rather than producing an undefined runtime
@@ -59,7 +63,8 @@ import java.net.URI
  *   entry no address can match, a `requiredClaims` entry with an empty accepted-values
  *   list, or, under the Apple preset, a scope Apple does not offer, and with the offending
  *   entry when an `allowedRedirectUris` entry is not an absolute `https` URL (or an `http` one
- *   on a loopback host).
+ *   on a loopback host), and with the setting when `tokenExpirySeconds`,
+ *   `refreshTokenLifetimeSeconds` or `maxSessionSeconds` is 0 or less.
  */
 fun validateAuthConfig(authConfig: AuthConfig?) {
 	val config = authConfig ?: return
@@ -105,6 +110,32 @@ fun validateAuthConfig(authConfig: AuthConfig?) {
 		}
 	}
 	config.allowedRedirectUris.forEach(::validateRedirectUri)
+	validateSessionDurations(config.session)
+}
+
+/**
+ * Check that each duration of the `auth.session` block is above zero.
+ *
+ * @param session The block, with the default of every setting it leaves out.
+ * @throws IllegalArgumentException naming the setting, its value and what it would do.
+ */
+private fun validateSessionDurations(session: SessionConfig) {
+	require(session.tokenExpirySeconds >= 1) {
+		"auth.session.tokenExpirySeconds is ${session.tokenExpirySeconds}, which would let every access " +
+			"token expire as it is issued, so that the server would answer every request with 401. Set it to the " +
+			"number of seconds an access token lasts, 1 or more, or remove it for the default of 5 minutes."
+	}
+	require(session.refreshTokenLifetimeSeconds >= 1) {
+		"auth.session.refreshTokenLifetimeSeconds is ${session.refreshTokenLifetimeSeconds}, which would let " +
+			"every refresh token expire as it is issued, so that users would have to sign in again whenever an " +
+			"access token expires. Set it to the number of seconds a session lasts without being refreshed, 1 or " +
+			"more, or remove it for the default of 30 days."
+	}
+	require(session.maxSessionSeconds >= 1) {
+		"auth.session.maxSessionSeconds is ${session.maxSessionSeconds}, which would end every session as it starts, " +
+			"so that sign-ins would be turned away with 401 SESSION_EXPIRED. Set it to the number of seconds a " +
+			"session lasts from the sign-in, 1 or more, or remove it for the default of 8 hours."
+	}
 }
 
 /**

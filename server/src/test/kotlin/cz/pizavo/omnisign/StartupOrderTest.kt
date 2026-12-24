@@ -203,6 +203,8 @@ class StartupOrderTest : FunSpec({
 				Start(known = secrets.copy(jwtSecret = "s".repeat(63).sensitive())),
 			"Algorithm ES256 is an asymmetric key-pair type" to
 				Start(auth.copy(session = SessionConfig(algorithm = JwtAlgorithmType.ES256))),
+			"auth.session.maxSessionSeconds is 0," to
+				Start(auth.copy(session = SessionConfig(maxSessionSeconds = 0))),
 			"auth.oauthStateSecret is required" to Start(auth.copy(oauthStateSecret = null)),
 			"The discovery endpoint answered with HTTP 503" to
 				Start(discoveryStatus = HttpStatusCode.ServiceUnavailable),

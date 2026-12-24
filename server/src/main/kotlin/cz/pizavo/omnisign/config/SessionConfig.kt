@@ -35,6 +35,9 @@ package cz.pizavo.omnisign.config
  * Logout deletes every refresh token of the login from the store. Overall session lifetime is
  * bounded by [maxSessionSeconds], and so is every token's.
  *
+ * Each of the three durations must be above zero, or the server does not start (see
+ * [validateAuthConfig]).
+ *
  * @property algorithm JWT signing algorithm. Defaults to [JwtAlgorithmType.HS512].
  * @property issuer JWT `iss` claim value.
  * @property audience JWT `aud` claim value.
@@ -43,7 +46,9 @@ package cz.pizavo.omnisign.config
  *   Short by design: combined with the refresh-token rotation in
  *   [cz.pizavo.omnisign.auth.RefreshTokenStore], this bounds the blast radius of a
  *   stolen access token to a few minutes. Operators with non-refreshing clients should
- *   raise this to something the client can live with (e.g., 3600).
+ *   raise this to something the client can live with (e.g., 3600). A value above
+ *   [maxSessionSeconds] has no more effect than that one, and the server warns of it at startup
+ *   (see [shortenedAccessTokenWarning]).
  * @property refreshTokenLifetimeSeconds Longest lifetime of a refresh token in seconds.
  *   Defaults to 2 592 000 (30 days). Every login and every successful `/auth/refresh` issues
  *   a refresh token valid for `min(refreshTokenLifetimeSeconds, what is left of

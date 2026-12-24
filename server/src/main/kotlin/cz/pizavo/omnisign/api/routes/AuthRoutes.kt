@@ -675,7 +675,10 @@ private fun unverifiedEmailHint(provider: OidcProviderConfig, emailVerified: Boo
  * [SessionConfig.maxSessionSeconds] was lowered, or by a version that gave every token its full
  * lifetime, may outlive its session, so `/auth/refresh` and [JwtSessionService.verify] still check
  * the session's age themselves.
- * For a session that is over by now, the answer is `401 SESSION_EXPIRED`, and no token is stored.
+ * For a session that is over by now, the answer is `401 SESSION_EXPIRED`, and no token is handed
+ * out. When the session ends just after `/auth/refresh` has rotated its token, [successor] is
+ * stored already, and the browser's cookie keeps the used token. That is harmless: nobody receives
+ * [successor], which expires with the session, and the next refresh with the used token is refused.
  * Every route that starts or continues a session funnels through here — the login callbacks,
  * `/auth/exchange`, and `/auth/refresh`, the last of which passes the principal and the successor
  * returned by [RefreshTokenStore.rotate], the principal's `authTime` being the original SSO

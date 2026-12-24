@@ -11,6 +11,7 @@ import cz.pizavo.omnisign.config.SigningConfigLoader
 import cz.pizavo.omnisign.config.TlsConfig
 import cz.pizavo.omnisign.config.TrustReconciler
 import cz.pizavo.omnisign.config.isLoopbackHost
+import cz.pizavo.omnisign.config.shortenedAccessTokenWarning
 import cz.pizavo.omnisign.config.timestampPasswordInClearWarnings
 import cz.pizavo.omnisign.config.unsatisfiableSigningTargets
 import cz.pizavo.omnisign.config.unusedTlsBlockNotice
@@ -310,6 +311,8 @@ fun Application.moduleWith(serverConfig: ServerConfig, secrets: ServerSecrets, h
 					authConfig.providers.joinToString { it.name }
 		}
 	}
+
+	shortenedAccessTokenWarning(authConfig)?.let { warning -> logger.warn { warning } }
 
 	unusedTlsBlockNotice(serverConfig)?.let { notice -> logger.info { notice } }
 
