@@ -2360,6 +2360,25 @@ class RenewBatchUseCaseTest : FunSpec({
         elsewhere.exists() shouldBe true
     }
 
+    test("a link with the name of a reserved copy is not deleted, whatever it points to")
+        .config(enabledIf = { links }) {
+            val dir = subDir("backup-abandoned-link")
+            val document = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+            val empty = File(dir, "empty").also { it.createNewFile() }
+            val linked = File(dir, "doc.pdf.20260613T000000Z.bak")
+            linked.toPath().createSymbolicLinkPointingTo(empty.toPath())
+            val dangling = File(dir, "doc.pdf.20260612T000000Z.bak")
+            dangling.toPath().createSymbolicLinkPointingTo(File(dir, "gone").toPath())
+            val abandoned = File(dir, "doc.pdf.20260611T000000Z.bak").also { it.createNewFile() }
+
+            useCaseWith(baseConfig, stoppedClock).deleteAbandonedReservations(listOf(document))
+
+            linked.toPath().isSymbolicLink() shouldBe true
+            dangling.toPath().isSymbolicLink() shouldBe true
+            empty.exists() shouldBe true
+            abandoned.exists() shouldBe false
+        }
+
     test("pruneBackups keeps only the newest N and ignores unrelated files") {
         val dir = subDir("backup-prune")
         val file = File(dir, "doc.pdf").apply { writeText("live") }

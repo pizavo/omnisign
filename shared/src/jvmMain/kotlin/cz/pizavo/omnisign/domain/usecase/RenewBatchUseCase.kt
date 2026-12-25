@@ -66,6 +66,7 @@ import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystemException
 import java.nio.file.FileSystemLoopException
 import java.nio.file.FileVisitResult
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardOpenOption
@@ -1888,7 +1889,7 @@ class RenewBatchUseCase(
      * A run on another computer may be about to move its copy to such a name just now, so a file is left alone
      * until [RESERVATION_LIFETIME] after the time in its name. A file with contents is a backup and is never
      * deleted here, and neither is an empty one with a name [reserveBackupName] does not write, or that of a
-     * document the job does not cover.
+     * document the job does not cover. A link is no reservation, whatever it points to ([isReservation]).
      *
      * @param documents The documents a job covers.
      */
@@ -1900,14 +1901,25 @@ class RenewBatchUseCase(
                     val name = BACKUP_NAME.matchEntire(candidate.name)?.groupValues
                     name != null && name[1] in covered && isLongPast(name[2])
                 }
-                ?.forEach { reservation -> if (reservation.isFile && isKnownEmpty(reservation)) reservation.delete() }
+                ?.forEach { candidate -> if (isReservation(candidate)) candidate.delete() }
         }
     }
 
     /**
-     * Whether [backup] is found to hold nothing. One whose size cannot be read counts as a backup, so that
-     * [deleteAbandonedReservations] never deletes it as an abandoned name.
+     * Whether [candidate] can be what [reserveBackupName] wrote: a file that holds nothing. The entry itself is
+     * looked at and no link is followed, since a name is never reserved with a link, so one with such a name is
+     * somebody else's. An entry whose attributes cannot be read is no reservation either.
      */
+    private fun isReservation(candidate: File): Boolean =
+        try {
+            val path = candidate.toPath()
+            val attributes = path.readAttributes<BasicFileAttributes>(LinkOption.NOFOLLOW_LINKS)
+            !attributes.isSymbolicLink && attributes.size() == 0L && path.isDataFile(attributes)
+        } catch (_: IOException) {
+            false
+        }
+
+    /** Whether [backup] is found to hold nothing. One whose size cannot be read counts as a backup. */
     private fun isKnownEmpty(backup: File): Boolean =
         try {
             backup.toPath().fileSize() == 0L
