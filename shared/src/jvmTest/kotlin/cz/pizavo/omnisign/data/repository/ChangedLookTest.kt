@@ -542,20 +542,24 @@ class ChangedLookTest : FunSpec({
 	}
 
 	test("a reply that lies where its comment does gives no warning, unless it shows something there") {
-		/** A comment with [words], always in the same place. */
-		fun comment(words: String) = PDAnnotationText().apply {
-			rectangle = PDRectangle(400f, 700f, 20f, 20f)
-			contents = words
+		/** A comment with [words] and its window, both always in the same place. */
+		fun comment(words: String): List<PDAnnotation> {
+			val window = PDAnnotationPopup().apply { rectangle = PDRectangle(420f, 600f, 150f, 100f) }
+			val comment = PDAnnotationText().apply {
+				rectangle = PDRectangle(400f, 700f, 20f, 20f)
+				contents = words
+				popup = window
+			}
+			return listOf(comment, window)
 		}
-		val signed = pki.signedPdf(signer, document = unsigned { getPage(0).annotations = listOf(comment("100 EUR")) })
+		val signed = pki.signedPdf(signer, document = unsigned { getPage(0).annotations = comment("100 EUR") })
 
 		/** The signed document with a reply to its comment. */
 		fun replied(isHidden: Boolean) = signed.changed {
 			val page = getPage(0)
-			val reply = comment("Agreed").also {
-				it.inReplyTo = page.annotations.first { other -> other is PDAnnotationText }
-				it.isHidden = isHidden
-			}
+			val reply = comment("Agreed")
+			(reply.first() as PDAnnotationText).inReplyTo = page.annotations.first { it is PDAnnotationText }
+			reply.first().isHidden = isHidden
 			page.annotations = page.annotations + reply
 			listOf(page.cosObject)
 		}

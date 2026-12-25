@@ -69,18 +69,20 @@ class FingerprintsTest : FunSpec({
 	}
 
 	test("a page or a field that is named counts by its number only in what belongs to an annotation") {
-		/** Something that names the object with [number], which holds [content], as an action does under [key]. */
-		fun naming(content: String, number: Long = 7, key: String = "D") =
-			dictionary(key to COSObject(dictionary("X" to name(content)), COSObjectKey(number, 0)))
+		/** An action of a [kind] that names the object with [number], which holds [content], under [key]. */
+		fun naming(content: String, number: Long = 7, key: String = "D", kind: String = "GoTo") =
+			dictionary("S" to name(kind), key to COSObject(dictionary("X" to name(content)), COSObjectKey(number, 0)))
 
 		/** The fingerprint of [part] as an annotation. */
 		fun part(part: COSDictionary) = Fingerprints { true }.ofPart(part)
 
-		listOf("D", "T", "TA", "B").forEach { key ->
-			part(naming("a", key = key)) shouldBe part(naming("b", key = key))
-			part(naming("a", key = key)) shouldNotBe part(naming("a", number = 8, key = key))
+		listOf("D" to "GoTo", "T" to "Hide", "TA" to "GoTo3DView", "B" to "Thread").forEach { (key, kind) ->
+			part(naming("a", key = key, kind = kind)) shouldBe part(naming("b", key = key, kind = kind))
+			part(naming("a", key = key, kind = kind)) shouldNotBe part(naming("a", number = 8, key = key, kind = kind))
 		}
-		part(naming("a", key = "JS")) shouldNotBe part(naming("b", key = "JS"))
+		listOf("JS" to "JavaScript", "T" to "GoToE", "B" to "GoToE").forEach { (key, kind) ->
+			part(naming("a", key = key, kind = kind)) shouldNotBe part(naming("b", key = key, kind = kind))
+		}
 		fingerprint(naming("a")) shouldNotBe fingerprint(naming("b"))
 		fingerprint(dictionary("X" to naming("a"))) shouldNotBe fingerprint(dictionary("X" to naming("b")))
 		Fingerprints { true }.ofResource(naming("a")) shouldNotBe Fingerprints { true }.ofResource(naming("b"))

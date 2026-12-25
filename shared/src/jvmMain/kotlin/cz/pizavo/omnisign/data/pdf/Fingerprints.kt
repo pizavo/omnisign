@@ -109,7 +109,7 @@ internal class Fingerprints(
 			add(key)
 			when {
 				role == Role.DRAWN && key == COSName.RESOURCES -> addResources(value)
-				isPart && key in NAMES_ANOTHER -> {
+				isPart && dictionary.namesAnotherUnder(key) -> {
 					add(value, seen, Role.NAMED)
 					if (key in NAMES_A_PLACE) {
 						places?.under(value.resolved())?.forEach { add(it.resolved(), seen, Role.NAMED) }
@@ -138,6 +138,14 @@ internal class Fingerprints(
 			add(">>")
 		}
 	}
+
+	/**
+	 * Whether this annotation, form field or action names something under [key] that it does not have in it. The keys
+	 * of [NAMES_ANOTHER_IN] do so in one kind of action only and stand for a part of what they are in elsewhere, such
+	 * as the attached document that an action opens.
+	 */
+	private fun COSDictionary.namesAnotherUnder(key: COSName): Boolean =
+		key in NAMES_ANOTHER || NAMES_ANOTHER_IN[key]?.let { it == getCOSName(COSName.S) } ?: false
 
 	/** What this refers to, if it is a reference, or else itself. */
 	private fun COSBase?.resolved(): COSBase? = if (this is COSObject) getObject() else this
@@ -192,12 +200,15 @@ internal class Fingerprints(
 
 		/**
 		 * The entries of an annotation, of a form field and of an action through which they name a page, an annotation,
-		 * a field, an element of the structure or a part of an article.
+		 * a field or an element of the structure.
 		 */
 		val NAMES_ANOTHER = NAMES_A_PLACE + setOf(
-			COSName.P, COSName.PARENT, COSName.KIDS, COSName.POPUP, COSName.IRT, COSName.PG, COSName.FIELDS, COSName.T,
-			COSName.B, COSName.getPDFName("AN"), COSName.getPDFName("TA"),
+			COSName.P, COSName.PARENT, COSName.KIDS, COSName.POPUP, COSName.IRT, COSName.PG, COSName.FIELDS,
+			COSName.getPDFName("AN"), COSName.getPDFName("TA"),
 		)
+
+		/** The other entries through which an action does so, each with its kind: a field and a part of an article. */
+		val NAMES_ANOTHER_IN = mapOf(COSName.T to COSName.getPDFName("Hide"), COSName.B to COSName.getPDFName("Thread"))
 
 		const val ALGORITHM = "SHA-256"
 		const val BUFFER_SIZE = 8192

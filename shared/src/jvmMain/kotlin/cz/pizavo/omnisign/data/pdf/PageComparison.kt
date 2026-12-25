@@ -13,6 +13,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import org.apache.pdfbox.cos.COSDictionary
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationPopup
 
 private val logger = KotlinLogging.logger {}
 
@@ -146,9 +147,9 @@ class PageComparison : PdfDifferencesFinder by DefaultPdfDifferencesFinder() {
 	 * The annotations on the page with [number] of [final], in their order, without those that are not in [signed], by
 	 * the place, the name and the state that DSS tells them apart by.
 	 *
-	 * A reply to a comment lies in the same place as the comment, though it is another annotation. Programs hide it, as
-	 * its words are in the window of the comment. So one that shows nothing on the page is left out when its number is
-	 * a new one.
+	 * A reply to a comment lies in the same place as the comment, though it is another annotation, and so does the
+	 * window of the one as that of the other. Programs hide the reply, as its words are in the window of the comment.
+	 * So one that shows nothing on the page is left out when its number is a new one.
 	 */
 	private fun annotationsKept(
 		number: Int,
@@ -160,9 +161,12 @@ class PageComparison : PdfDifferencesFinder by DefaultPdfDifferencesFinder() {
 		val numbers = before.mapNotNull { (annotation, _) -> annotation.cosObject.key }.toSet()
 		return final.annotationsOn(number).filter { (annotation, place) ->
 			val isNew = annotation.cosObject.key?.let { it !in numbers } ?: false
-			place == null || place in known && !(isNew && annotation.isHidden)
+			place == null || place in known && !(isNew && annotation.isOffPage())
 		}.map { it.first }
 	}
+
+	/** Whether this shows nothing on the page: it is hidden, or a window, which programs open beside the page. */
+	private fun PDAnnotation.isOffPage(): Boolean = isHidden || this is PDAnnotationPopup && shownLook() == null
 
 	/**
 	 * The annotations on the page with [number], each with what DSS tells it apart by if it has a place. DSS takes any
