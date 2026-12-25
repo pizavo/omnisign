@@ -1432,12 +1432,13 @@ private fun TrustedCertificatesSettingsSection(
 	}
 
 	if (LocalReadOnly.current) {
-		TrustedCertificateList(certificates = state.trustedCertificates)
+		TrustedCertificateList(certificates = state.trustedCertificates, readError = state.trustedCertsReadError)
 		return
 	}
 
 	TrustedCertificatesSection(
 		certificates = state.trustedCertificates,
+		readError = state.trustedCertsReadError,
 		pendingAdditions = state.pendingTrustedCertAdds,
 		pendingRemovals = state.pendingTrustedCertRemovals,
 		onStageAddition = onStageTrustedCert,

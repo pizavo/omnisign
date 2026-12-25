@@ -12,6 +12,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.v2.runComposeUiTest
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.lumo.LumoTheme
@@ -28,11 +30,13 @@ import kotlinx.coroutines.CompletableDeferred
 import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.action_save
 import omnisign.composeapp.generated.resources.customtl_build_button
+import omnisign.composeapp.generated.resources.err_truststore_operation_failed
 import omnisign.composeapp.generated.resources.label_password
 import omnisign.composeapp.generated.resources.profileedit_trusted_certs_title
 import omnisign.composeapp.generated.resources.profileedit_trusted_lists_title
 import omnisign.composeapp.generated.resources.trustedcerts_cd_add
 import omnisign.composeapp.generated.resources.trustedcerts_cd_undo_removal
+import omnisign.composeapp.generated.resources.trustedcerts_empty
 import omnisign.composeapp.generated.resources.trustedcerts_label_certificate_file
 import omnisign.composeapp.generated.resources.warning_timestamp_password_in_clear
 import org.jetbrains.compose.resources.getString
@@ -127,6 +131,42 @@ class ProfileEditPanelTest : FunSpec({
 
 		staged.pendingTrustedCertRemovals.shouldBeEmpty()
 		staged.pendingTrustedCertAdds shouldBe listOf(other)
+	}
+
+	test("trusted certificates that cannot be read are reported in place of the list, not counted as none") {
+		val title = getString(Res.string.profileedit_trusted_certs_title)
+		val none = getString(Res.string.trustedcerts_empty)
+		val failure = getString(Res.string.err_truststore_operation_failed)
+		val pending = PendingTrustedCert(
+			"other.pem", TrustedCertificateType.CA, byteArrayOf(2), "sha256-other", "CN=Other CA",
+			Instant.parse("2030-01-01T00:00:00Z"),
+		)
+		val unread = ProfileEditState(
+			profileName = "work",
+			trustedCertsReadError = LocalizableText.of(MessageKey.TRUSTSTORE_OPERATION_FAILED),
+			pendingTrustedCertAdds = listOf(pending),
+		)
+
+		for (readOnly in listOf(false, true)) for (state in listOf(unread, ProfileEditState(profileName = "work"))) {
+			val unreadable = state === unread
+			runComposeUiTest {
+				setContent {
+					LumoTheme {
+						Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+							ProfileEditPanel(state = state, onFieldChange = {}, onSave = {}, readOnly = readOnly)
+						}
+					}
+				}
+				onAllNodes(hasText("(0)") and hasText(title)).assertCountEquals(if (unreadable) 0 else 1)
+				onAllNodes(hasText("(1)") and hasText(title)).assertCountEquals(0)
+				onNodeWithText(title).performScrollTo().performClick()
+				waitForIdle()
+
+				onAllNodesWithText(failure).assertCountEquals(if (unreadable) 1 else 0)
+				onAllNodesWithText(none).assertCountEquals(if (unreadable) 0 else 1)
+				onAllNodesWithText("CN=Other CA").assertCountEquals(if (unreadable && !readOnly) 1 else 0)
+			}
+		}
 	}
 
 	test("what is typed into the profile's password field becomes the password edited, exactly as typed") {

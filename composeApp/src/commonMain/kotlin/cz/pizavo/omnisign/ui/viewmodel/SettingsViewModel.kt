@@ -268,8 +268,7 @@ class SettingsViewModel(
                     val runInFlight = withContext(ioDispatcher) {
                         runRecord?.runStartedAt != null && renewalActivityProbe?.isRunInFlight() == true
                     }
-                    val trustedCerts = trustStore?.list(TrustScope.Global)
-                        ?.fold(ifLeft = { emptyList() }, ifRight = { it }).orEmpty()
+                    val listedCerts = trustStore?.list(TrustScope.Global)
                     val editState = GlobalConfigEditState.from(
                         config = appConfig.global,
                         hasStoredPassword = hasStored,
@@ -280,12 +279,13 @@ class SettingsViewModel(
                         schedulerConfig = appConfig.schedulerConfig,
                         schedulerInstalled = installed,
                         schedulerAutoDetectedPath = autoDetectedExecutablePath,
-                        trustedCertificates = trustedCerts,
+                        trustedCertificates = listedCerts?.getOrNull().orEmpty(),
                     ).let {
                         val missing = !installed && it.renewalJobs.isNotEmpty() &&
                                 it.effectiveSchedulerExecutablePath != null
                         it.copy(
                             trustedCertsAvailable = trustStore != null,
+                            trustedCertsReadError = listedCerts?.leftOrNull()?.localizableText(),
                             renewalRunRecord = runRecord,
                             renewalRunInFlight = runInFlight,
                             schedulerInstallPending =
@@ -493,9 +493,9 @@ class SettingsViewModel(
             return
         }
 
-        val newBaseline = store
-            ?.let { withContext(ioDispatcher) { it.list(TrustScope.Global) } }
-            ?.fold(ifLeft = { emptyList() }, ifRight = { it }).orEmpty()
+        val listedCerts = store?.let { withContext(ioDispatcher) { it.list(TrustScope.Global) } }
+        val newBaseline = listedCerts?.getOrNull().orEmpty()
+        val certsReadError = listedCerts?.leftOrNull()?.localizableText()
         val passwordKept = credentialStore != null && saved.storesTimestampPassword
         val passwordStored = if (saved.storesTimestampPassword) passwordKept else saved.keepsStoredPassword
         val savedServer = saved.savedTimestampServer
@@ -509,6 +509,7 @@ class SettingsViewModel(
             loadedTimestampServer = savedServer,
             proxy = saved.proxy.savedAs(saved.proxy, proxyPasswordKept),
             trustedCertificates = newBaseline,
+            trustedCertsReadError = certsReadError,
             pendingTrustedCertAdds = emptyList(),
             pendingTrustedCertRemovals = emptySet(),
             trustedCertAddError = null,
@@ -524,6 +525,7 @@ class SettingsViewModel(
                 loadedTimestampServer = savedServer,
                 proxy = live.proxy.savedAs(saved.proxy, proxyPasswordKept),
                 trustedCertificates = newBaseline,
+                trustedCertsReadError = certsReadError,
                 pendingTrustedCertAdds = live.pendingTrustedCertAdds - saved.pendingTrustedCertAdds.toSet(),
                 pendingTrustedCertRemovals = live.pendingTrustedCertRemovals - saved.pendingTrustedCertRemovals,
                 trustedCertAddError = null,

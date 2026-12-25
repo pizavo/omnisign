@@ -7,6 +7,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.lumo.components.TriToggleState
@@ -51,6 +52,8 @@ import cz.pizavo.omnisign.lumo.components.TriToggleState
  * @property trustedCertsAvailable Whether a trust store is bound. On the web it is the server's
  *   read-only store, so the section lists the server's certificates for this profile; it is
  *   `false` only when no trust store is bound at all.
+ * @property trustedCertsReadError Why the trust store could not list [trustedCertificates], which are empty
+ *   then, or `null` when it could. The form shows it in place of the certificates.
  * @property trustedCertAddError Error from the last failed certificate add attempt, or `null`; the UI resolves it via `resolve()`.
  * @property saving Whether a save operation is currently in progress.
  * @property error Error from the last failed save, or `null`; the UI resolves it via `resolve()`.
@@ -80,6 +83,7 @@ data class ProfileEditState(
 	val pendingTrustedCertAdds: List<PendingTrustedCert> = emptyList(),
 	val pendingTrustedCertRemovals: Set<String> = emptySet(),
 	val trustedCertsAvailable: Boolean = true,
+	val trustedCertsReadError: LocalizableText? = null,
 	val trustedCertAddError: TrustedCertAddError? = null,
 	val saving: Boolean = false,
 	val error: ProfileError? = null,

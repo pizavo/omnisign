@@ -50,6 +50,7 @@ import kotlinx.coroutines.CompletableDeferred
 import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.action_save
 import omnisign.composeapp.generated.resources.customtl_build_button
+import omnisign.composeapp.generated.resources.err_truststore_operation_failed
 import omnisign.composeapp.generated.resources.err_config_password_name_invalid
 import omnisign.composeapp.generated.resources.err_config_password_store_failed
 import omnisign.composeapp.generated.resources.hint_password_stored
@@ -79,6 +80,7 @@ import omnisign.composeapp.generated.resources.settingscat_custom_trusted_lists
 import omnisign.composeapp.generated.resources.settingscat_network
 import omnisign.composeapp.generated.resources.trustedcerts_cd_add
 import omnisign.composeapp.generated.resources.trustedcerts_cd_undo_removal
+import omnisign.composeapp.generated.resources.trustedcerts_empty
 import omnisign.composeapp.generated.resources.trustedcerts_label_certificate_file
 import omnisign.composeapp.generated.resources.warning_affected_trusted_lists
 import omnisign.composeapp.generated.resources.warning_timestamp_password_in_clear
@@ -380,6 +382,25 @@ class SettingsDialogTest : FunSpec({
 		showSettings(SettingsCategory.ConfigBackup, readOnly = false) {
 			onAllNodesWithText(importAndExport).fetchSemanticsNodes() shouldHaveSize 2
 			onAllNodesWithText(export).fetchSemanticsNodes().shouldBeEmpty()
+		}
+	}
+
+	test("trusted certificates that cannot be read are reported in place of the list, not as none") {
+		val none = getString(Res.string.trustedcerts_empty)
+		val failure = getString(Res.string.err_truststore_operation_failed)
+		val unread = GlobalConfigEditState(
+			trustedCertsReadError = LocalizableText.of(MessageKey.TRUSTSTORE_OPERATION_FAILED),
+		)
+
+		for (readOnly in listOf(false, true)) {
+			showSettings(SettingsCategory.TrustedCertificates, readOnly, state = unread) {
+				onNodeWithText(failure).assertExists()
+				onNodeWithText(none).assertDoesNotExist()
+			}
+			showSettings(SettingsCategory.TrustedCertificates, readOnly) {
+				onNodeWithText(failure).assertDoesNotExist()
+				onNodeWithText(none).assertExists()
+			}
 		}
 	}
 

@@ -3256,6 +3256,42 @@ class SettingsViewModelTest : FunSpec({
         }
     }
 
+    test("trusted certificates that cannot be read leave the store's error for the form, on load and after a save") {
+        runTest(testDispatcher) {
+            val trustStore: TrustStore = mockk()
+            val failure = TrustStoreError.operationFailed(details = "disk error")
+            coEvery { configRepository.loadConfig() } returns baseConfig.right()
+            coEvery { configRepository.getCurrentConfig() } returns baseConfig
+            coEvery { configRepository.saveConfig(any()) } returns Unit.right()
+            coEvery { trustStore.list(TrustScope.Global) } returns failure.left()
+
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, configRepository, credentialStore,
+                ioDispatcher = testDispatcher, trustStore = trustStore,
+            )
+            vm.load()
+            advanceUntilIdle()
+
+            vm.state.value.trustedCertsReadError shouldBe failure.text
+            vm.state.value.trustedCertificates.shouldBeEmpty()
+            vm.hasChanges.value shouldBe false
+
+            coEvery { trustStore.list(TrustScope.Global) } returns emptyList<TrustedCertificate>().right()
+            vm.load()
+            advanceUntilIdle()
+
+            vm.state.value.trustedCertsReadError.shouldBeNull()
+
+            coEvery { trustStore.list(TrustScope.Global) } returns failure.left()
+            vm.updateState { it.copy(ocspTimeout = "12345") }
+            vm.save(onSuccess = {})
+            advanceUntilIdle()
+
+            vm.state.value.trustedCertsReadError shouldBe failure.text
+            vm.hasChanges.value shouldBe false
+        }
+    }
+
     test("a staged certificate the trust store refuses shows the store's error as keyed text, to render in the UI's language") {
         runTest(testDispatcher) {
             val trustStore: TrustStore = mockk()

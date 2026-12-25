@@ -235,9 +235,10 @@ fun ProfileEditPanel(
 
     var certsExpanded by remember { mutableStateOf(false) }
 
-    val trustedCertCount = state.trustedCertificates.count {
-        it.fingerprint !in state.pendingTrustedCertRemovals
-    } + state.pendingTrustedCertAdds.size
+    val trustedCertCount = (
+        state.trustedCertificates.count { it.fingerprint !in state.pendingTrustedCertRemovals } +
+            state.pendingTrustedCertAdds.size
+        ).takeIf { state.trustedCertsReadError == null }
 
     CollapsibleSectionHeader(
         title = stringResource(Res.string.profileedit_trusted_certs_title),
@@ -267,10 +268,14 @@ fun ProfileEditPanel(
                     color = LumoTheme.colors.textSecondary,
                 )
             } else if (readOnly) {
-                TrustedCertificateList(certificates = state.trustedCertificates)
+                TrustedCertificateList(
+                    certificates = state.trustedCertificates,
+                    readError = state.trustedCertsReadError,
+                )
             } else {
                 TrustedCertificatesSection(
                     certificates = state.trustedCertificates,
+                    readError = state.trustedCertsReadError,
                     pendingAdditions = state.pendingTrustedCertAdds,
                     pendingRemovals = state.pendingTrustedCertRemovals,
                     onStageAddition = onStageTrustedCert,
@@ -737,14 +742,15 @@ private fun PasswordField(
  * and pointing down (expanded), followed by the section title and an item count badge.
  *
  * @param title Section heading text.
- * @param count Number of items currently in the section.
+ * @param count Number of items currently in the section, or `null` when it is not known, which leaves
+ *   the badge out.
  * @param expanded Whether the section content is currently visible.
  * @param onToggle Callback invoked when the header is clicked.
  */
 @Composable
 private fun CollapsibleSectionHeader(
     title: String,
-    count: Int,
+    count: Int?,
     expanded: Boolean,
     onToggle: () -> Unit,
 ) {
@@ -768,11 +774,13 @@ private fun CollapsibleSectionHeader(
             tint = LumoTheme.colors.textSecondary,
         )
         Text(text = title, style = LumoTheme.typography.label1)
-        Text(
-            text = "($count)",
-            style = LumoTheme.typography.body2,
-            color = LumoTheme.colors.textSecondary,
-        )
+        count?.let {
+            Text(
+                text = "($it)",
+                style = LumoTheme.typography.body2,
+                color = LumoTheme.colors.textSecondary,
+            )
+        }
     }
 }
 

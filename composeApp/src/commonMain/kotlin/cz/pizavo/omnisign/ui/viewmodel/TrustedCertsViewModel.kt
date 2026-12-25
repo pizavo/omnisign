@@ -51,8 +51,9 @@ class TrustedCertsViewModel(
      *
      * Resolves the active profile name from the configuration, then lists the global scope
      * and (when a profile is active) the active profile scope. When the configuration cannot be read,
-     * the global scope is listed alone and the read's error is reported. A no-op load that yields an
-     * empty, unavailable state when no [TrustStore] backend is present.
+     * the global scope is listed alone and the read's error is reported. A scope the store cannot read
+     * has no list in the state, beside the store's error. A no-op load that yields an empty, unavailable
+     * state when no [TrustStore] backend is present.
      *
      * Call this when the panel becomes visible, after the user saves certificate changes in the
      * Settings dialog or the profile editor, and after the certificate view of a validation report
@@ -78,8 +79,8 @@ class TrustedCertsViewModel(
             _state.update {
                 TrustedCertsPanelState(
                     profileName = activeProfileName,
-                    profileCertificates = profileResult?.fold(ifLeft = { emptyList() }, ifRight = { it }).orEmpty(),
-                    globalCertificates = globalResult.fold(ifLeft = { emptyList() }, ifRight = { it }),
+                    profileCertificates = if (profileResult == null) emptyList() else profileResult.getOrNull(),
+                    globalCertificates = globalResult.getOrNull(),
                     available = true,
                     readOnly = store.readOnly,
                     loading = false,

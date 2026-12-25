@@ -28,6 +28,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.dp
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.lumo.components.Icon
@@ -62,9 +63,15 @@ import org.jetbrains.compose.resources.stringResource
  * overview; mutation happens in the Settings dialog (global scope) and the profile editor.
  *
  * @param certificates The certificates currently referenced by the scope.
+ * @param readError Why the scope's certificates could not be read, which is then shown in place of the
+ *   list, or `null` when they were read.
  */
 @Composable
-fun TrustedCertificateList(certificates: List<TrustedCertificate>) {
+fun TrustedCertificateList(certificates: List<TrustedCertificate>, readError: LocalizableText? = null) {
+    if (readError != null) {
+        ReadError(readError)
+        return
+    }
     if (certificates.isEmpty()) {
         Text(
             text = stringResource(Res.string.trustedcerts_empty),
@@ -109,6 +116,8 @@ fun TrustedCertificateList(certificates: List<TrustedCertificate>) {
  * @param onError Called with a human-readable message when reading a certificate file fails.
  * @param onReadingChange Called with whether a certificate file is being read, as [TrustedCertificateAddForm]
  *   calls it. The certificate is staged only after that, so callers offer no Save meanwhile.
+ * @param readError Why the scope's certificates could not be read, which is then shown where they would be,
+ *   above those staged since, or `null` when they were read.
  */
 @Composable
 fun TrustedCertificatesSection(
@@ -123,8 +132,10 @@ fun TrustedCertificatesSection(
     onClearError: () -> Unit = {},
     onError: (String) -> Unit = {},
     onReadingChange: (Boolean) -> Unit = {},
+    readError: LocalizableText? = null,
 ) {
-    if (certificates.isEmpty() && pendingAdditions.isEmpty()) {
+    readError?.let { ReadError(it) }
+    if (readError == null && certificates.isEmpty() && pendingAdditions.isEmpty()) {
         Text(
             text = stringResource(Res.string.trustedcerts_empty),
             style = LumoTheme.typography.body2,

@@ -19,8 +19,10 @@ import io.kotest.matchers.shouldBe
 import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.err_config_load_from_server_failed
 import omnisign.composeapp.generated.resources.err_truststore_operation_failed
+import omnisign.composeapp.generated.resources.trustedcerts_empty
 import omnisign.composeapp.generated.resources.trustedcertspanel_profile_unknown
 import omnisign.composeapp.generated.resources.trustedcertspanel_section_global
+import omnisign.composeapp.generated.resources.trustedcertspanel_section_profile
 import omnisign.composeapp.generated.resources.trustedcertspanel_server_managed_hint
 import omnisign.composeapp.generated.resources.trustedcertspanel_view_only_hint
 import org.jetbrains.compose.resources.StringResource
@@ -127,6 +129,35 @@ class TrustedCertsPanelTest : FunSpec({
 		notAfter = Instant.parse("2030-01-01T00:00:00Z"),
 		type = TrustedCertificateType.CA,
 	)
+
+	test("a scope that cannot be read has no section, so that it is not said to hold no certificates") {
+		val none = textIn("en", Res.string.trustedcerts_empty)
+		val global = textIn("en", Res.string.trustedcertspanel_section_global)
+		val profile = restoringLocale {
+			Locale.setDefault(Locale.ENGLISH)
+			getString(Res.string.trustedcertspanel_section_profile, "dev")
+		}
+		val unread = TrustedCertsPanelState(
+			profileName = "dev",
+			profileCertificates = null,
+			globalCertificates = null,
+			error = LocalizableText.of(MessageKey.TRUSTSTORE_OPERATION_FAILED),
+		)
+
+		showPanel("en", unread) {
+			listOf(none, global, profile).map { count(it) } shouldBe listOf(0, 0, 0)
+			count(unread.error?.english().orEmpty()) shouldBe 1
+		}
+		showPanel("en", unread.copy(globalCertificates = listOf(certificate))) {
+			listOf(none, global, profile, "CN=Global CA").map { count(it) } shouldBe listOf(0, 1, 0, 1)
+		}
+		showPanel("en", unread.copy(profileCertificates = emptyList())) {
+			listOf(none, global, profile).map { count(it) } shouldBe listOf(1, 0, 1)
+		}
+		showPanel("en", TrustedCertsPanelState(profileName = "dev")) {
+			listOf(none, global, profile).map { count(it) } shouldBe listOf(2, 1, 1)
+		}
+	}
 
 	test("a configuration that cannot be read is reported beside the global certificates, with the profile unknown") {
 		val state = TrustedCertsPanelState(
