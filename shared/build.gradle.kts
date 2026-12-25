@@ -23,8 +23,8 @@ plugins {
  * CodeQL's autobuild uses, cannot resolve the foreign function API that `SecretFileReader` calls.
  * Dokka takes the JDK version of its links from the toolchain as well.
  *
- * The JVM tests go to a new process after every 100 classes. What they leave behind, above all their mocks and
- * what those were given, stays in memory until the process ends, and the whole suite does not fit into one.
+ * The JVM tests go to a new process after every 100 classes. What they leave behind stays in memory until the
+ * process ends, although `ProjectConfig` clears their mocks, and the whole suite does not fit into one.
  */
 kotlin {
 	jvmToolchain(25)

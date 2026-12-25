@@ -64,6 +64,11 @@ calls, is applied as a Gradle plugin in `shared` and `composeApp`, while `cli` a
 All four pass `-XX:+ExitOnOutOfMemoryError` as well. A test JVM that runs out of memory then ends at
 once and fails the task, where it would otherwise hang until the CI job's time limit.
 
+MockK keeps every mock, with all that it was called with, for as long as the JVM runs. The specs of
+`shared` hand whole documents and reports to theirs, which filled the memory of a test JVM. So
+`io.kotest.provided.ProjectConfig`, which Kotest finds by its name, clears all mocks there once a spec
+is over. A mock must therefore not be shared between specs.
+
 ### Running a single spec
 
 On the four JVM test tasks, Gradle's `--tests` filter selects specs by fully qualified class name,
