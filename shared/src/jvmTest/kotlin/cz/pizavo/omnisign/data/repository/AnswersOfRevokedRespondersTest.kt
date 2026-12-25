@@ -87,6 +87,7 @@ class AnswersOfRevokedRespondersTest : FunSpec({
 
 	/** The diagnostic data of a document with these [certificates] and [timestamps]. */
 	fun dataOf(certificates: List<CertificateWrapper>, vararg timestamps: TimestampWrapper): DiagnosticData = mockk {
+		every { validationDate } returns day(20)
 		every { usedCertificates } returns certificates
 		every { timestampList } returns timestamps.toList()
 		every { signatures } returns emptyList()
@@ -218,21 +219,44 @@ class AnswersOfRevokedRespondersTest : FunSpec({
 		).refused
 	}
 
-	/** A certificate of the renewed key that was revoked on the day [day], if on any, and that is not to be checked. */
-	fun key(day: Int?) = certificate("C-key-$day", statement("R-key-$day", revoked = day), noCheck = true)
+	/**
+	 * A certificate of the renewed key that was revoked on the day [day], if on any, that is valid until the day
+	 * [until], and that is not to be checked.
+	 */
+	fun key(day: Int?, until: Int = 30) =
+		certificate("C-key-$day-$until", statement("R-key-$day", revoked = day), noCheck = true)
+			.also { every { it.notAfter } returns day(until) }
+
+	/** A certificate of the renewed key that is valid until the day [until], and of which nothing is said. */
+	fun unknownKey(until: Int = 30) =
+		certificate("C-unknown").also { every { it.notAfter } returns day(until) }
 
 	test("an answer by a renewed key counts while one of the certificates of that key is good") {
 		refusedBy(key(5)) shouldBe answerRefused
 		refusedBy(key(null)) shouldBe emptyMap()
-		refusedBy(certificate("C-unknown")) shouldBe emptyMap()
+		refusedBy(unknownKey()) shouldBe emptyMap()
 		refusedBy(key(5), key(7)) shouldBe answerRefused
 		refusedBy(key(5), key(null)) shouldBe emptyMap()
 		refusedBy(key(null), key(5)) shouldBe emptyMap()
-		refusedBy(key(5), certificate("C-unknown")) shouldBe emptyMap()
+		refusedBy(key(5), unknownKey()) shouldBe emptyMap()
+	}
+
+	test("a certificate of a renewed key that has expired vouches no more than a revoked one") {
+		refusedBy(key(null, until = 19)) shouldBe answerRefused
+		refusedBy(unknownKey(until = 19)) shouldBe answerRefused
+		refusedBy(key(null, until = 20)) shouldBe emptyMap()
+		refusedBy(key(5), key(null, until = 3)) shouldBe answerRefused
+		refusedBy(key(null, until = 3), key(null)) shouldBe emptyMap()
+		listOf(key(8, until = 6), key(6, until = 8)).forEach {
+			refusedBy(it, stamped = 5) shouldBe emptyMap()
+			refusedBy(it, stamped = 7) shouldBe answerRefused
+		}
+		refusedBy(key(5), key(null, until = 7), stamped = 6) shouldBe emptyMap()
+		refusedBy(key(5), key(null, until = 7), stamped = 7) shouldBe answerRefused
 	}
 
 	test("what is refused about a renewed key does not revoke it") {
-		val before = mapOf("C-key-5" to setOf("R-key-5"))
+		val before = mapOf("C-key-5-30" to setOf("R-key-5"))
 
 		refusedBy(key(5), refused = before) shouldBe before
 	}

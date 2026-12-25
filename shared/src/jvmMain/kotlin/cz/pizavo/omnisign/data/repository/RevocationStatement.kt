@@ -20,7 +20,14 @@ internal fun List<RevocationStatement>.revokedSince(): Date? = filterNot { state
 }.mapNotNull { it.revoked }.minOrNull()
 
 /**
- * Since when all the certificates of one key are revoked, given since when each of them is, or `null` when one of
- * them is good, or when there is none.
+ * Since when a certificate has no say at the time [now], because it was [revoked] or because it is only valid until
+ * [notAfter], or `null` when it still has one.
  */
-internal fun List<Date?>.allRevokedSince(): Date? = if (null in this) null else filterNotNull().maxOrNull()
+internal fun endOfSay(revoked: Date?, notAfter: Date, now: Date): Date? =
+	listOfNotNull(revoked, notAfter.takeIf { it.before(now) }).minOrNull()
+
+/**
+ * Since when the certificates of one key have no say any more, given since when each of them has none (see
+ * [endOfSay]), or `null` when one of them still has one, or when there is none.
+ */
+internal fun List<Date?>.endOfAll(): Date? = if (null in this) null else filterNotNull().maxOrNull()

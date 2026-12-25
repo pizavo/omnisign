@@ -7,7 +7,6 @@ import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.model.x509.X500PrincipalHelper
 import eu.europa.esig.dss.spi.validation.CertificateVerifier
 import eu.europa.esig.dss.spi.x509.ListCertificateSource
-import java.util.Date
 import javax.security.auth.x500.X500Principal
 
 /**
@@ -36,11 +35,10 @@ import javax.security.auth.x500.X500Principal
  * indeterminate. The name alone would let in any authority that calls itself the same, though, so the other
  * certificate of that name must be trusted itself, or issued by the issuer or by a trusted one above it.
  *
- * The rule does not ask what was trusted when an answer was made, since that is for its signer to say, who could
- * name a day on which a trusted list did not yet trust the issuer. Whether the signer's own chain was trusted then,
- * DSS checks. DSS also refuses an answer that was made when the certificate of its signer had expired, and the rule
- * does the same for the certificate of a renewed key, at which DSS does not look. Whether that one was revoked is
- * for the caller to find out (see [renewedKeysBehind]).
+ * The rule knows no time. When an answer was made is for its signer to say, who could name a day on which a
+ * trusted list did not yet trust the issuer. Whether the signer's own chain was trusted then, DSS checks. It does
+ * not look at the certificate of a renewed key, so whether that one was revoked or has expired is for the caller to
+ * find out (see [renewedKeysBehind]).
  *
  * DSS remembers who issued a certificate, and the rule remembers who did not, as the same certificates come
  * up for every answer in a document.
@@ -65,7 +63,7 @@ internal class OcspResponderRule(
 	private val refuted = mutableSetOf<Pair<String, String>>()
 
 	/**
-	 * Whether [signer] may answer for [certificate] in an answer that was [made] at that time.
+	 * Whether [signer] may answer for [certificate].
 	 *
 	 * @param known The certificates of a name that are at hand, among them the issuers of both and the
 	 *   trusted ones (see [knownCertificates]).
@@ -73,28 +71,26 @@ internal class OcspResponderRule(
 	fun mayAnswer(
 		signer: CertificateToken,
 		certificate: CertificateToken,
-		made: Date,
 		known: (X500PrincipalHelper) -> Collection<CertificateToken>,
 	): Boolean = signer.entity != certificate.entity &&
-		(answersByItself(signer, certificate) || authoritiesBehind(signer, certificate, made, known).any())
+		(answersByItself(signer, certificate) || authoritiesBehind(signer, certificate, known).any())
 
 	/**
 	 * The certificates of a renewed key by which alone [signer] may answer for [certificate]: the one that issued its
-	 * own, or that is for its name and key. The signer has a say as long as one of them is good. There are none when
-	 * it may answer without them, because of the issuer or of a trusted authority. Whether the issuer was revoked, the
-	 * verdict on [certificate] asks itself, and nobody asks that of a certificate that is trusted.
+	 * own, or that is for its name and key. The signer has a say as long as one of them is neither revoked nor expired.
+	 * There are none when it may answer without them, because of the issuer or of a trusted authority. Whether the
+	 * issuer was revoked, the verdict on [certificate] asks itself, and nobody asks that of a certificate that is
+	 * trusted.
 	 *
-	 * @param made When the answer was made, as it says.
 	 * @param known See [mayAnswer].
 	 */
 	fun renewedKeysBehind(
 		signer: CertificateToken,
 		certificate: CertificateToken,
-		made: Date,
 		known: (X500PrincipalHelper) -> Collection<CertificateToken>,
 	): List<CertificateToken> {
 		if (answersByItself(signer, certificate)) return emptyList()
-		val authorities = authoritiesBehind(signer, certificate, made, known).toList()
+		val authorities = authoritiesBehind(signer, certificate, known).toList()
 		return if (authorities.any { isTrusted(it) || it.issued(certificate) }) emptyList() else authorities
 	}
 
@@ -106,13 +102,12 @@ internal class OcspResponderRule(
 	private fun authoritiesBehind(
 		signer: CertificateToken,
 		certificate: CertificateToken,
-		made: Date,
 		known: (X500PrincipalHelper) -> Collection<CertificateToken>,
 	): Sequence<CertificateToken> {
 		val isMarked = signer.isMarkedForOcsp()
 		val hasIssuersName = signer.name == certificate.issuerX500Principal
 		if (!isMarked && !hasIssuersName) return emptySequence()
-		return authoritiesOver(certificate, made, known).asSequence()
+		return authoritiesOver(certificate, known).asSequence()
 			.filter { hasIssuersName && it.entity == signer.entity || isMarked && it.issued(signer) }
 	}
 
@@ -125,12 +120,11 @@ internal class OcspResponderRule(
 
 	/**
 	 * The authorities whose responders may answer for [certificate]: its issuer, the trusted ones above it,
-	 * and those of a renewed key whose certificate had not expired when the answer was [made]. The holder of
-	 * [certificate] is none of them, whatever other certificates for the same name and key say.
+	 * and those of a renewed key. The holder of [certificate] is none of them, whatever other certificates
+	 * for the same name and key say.
 	 */
 	private fun authoritiesOver(
 		certificate: CertificateToken,
-		made: Date,
 		known: (X500PrincipalHelper) -> Collection<CertificateToken>,
 	): List<CertificateToken> {
 		/** The known certificates of authorities called [name]. */
@@ -143,7 +137,7 @@ internal class OcspResponderRule(
 		val appointing = listOfNotNull(issuer) + forSigners.ifEmpty { trusted }
 		val renewed = appointing.map { it.name }.distinct().flatMap(::authoritiesNamed).filter { other ->
 			isTrustedForSigners(other) || forSigners.isEmpty() && other.entity in stored ||
-				!made.after(other.notAfter) && appointing.any { it.issued(other) }
+				appointing.any { it.issued(other) }
 		}
 		return appointing + renewed
 	}

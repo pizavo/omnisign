@@ -36,6 +36,7 @@ import io.mockk.slot
 import io.mockk.spyk
 import io.mockk.verify
 import io.mockk.verifyOrder
+import org.bouncycastle.asn1.x509.BasicConstraints
 import org.bouncycastle.cert.ocsp.BasicOCSPResp
 import org.bouncycastle.cert.ocsp.OCSPResp
 import java.lang.reflect.Modifier
@@ -67,7 +68,7 @@ class OcspResponderVerifierTest : FunSpec({
 	/** A rule that says that [allowed] signers may answer, and otherwise is the real one. */
 	fun rule(vararg allowed: TestPki.Leaf): OcspResponderRule = spyk(OcspResponderRule(emptyList()) { emptyList() }) {
 		val signers = allowed.map { token(it) }
-		every { mayAnswer(any(), any(), any(), any()) } answers { firstArg<CertificateToken>() in signers }
+		every { mayAnswer(any(), any(), any()) } answers { firstArg<CertificateToken>() in signers }
 	}
 
 	/** A source of certificates that holds those of [leaves]. */
@@ -408,6 +409,7 @@ class OcspResponderVerifierTest : FunSpec({
 				every { validation.processedCertificates } returns
 					listOf(issuing, renewed, stamper, tsa, tsaRoot).map { token(it) }.toSet()
 				every { validation.getRevocationData(token(renewed)) } returns ofKey
+				every { validation.currentTime } returns lab.day(0)
 
 				verifierWith(rule(asking, under), validation, tsaRoot).takeTheAnswer() shouldBe proves
 			}
@@ -423,6 +425,7 @@ class OcspResponderVerifierTest : FunSpec({
 				val validation = validation(issuing, renewed, stamper, tsa, tsaRoot)
 				every { validation.getRevocationData(token(under)) } returns listOf(statement(revoked = ofSigner))
 				every { validation.getRevocationData(token(renewed)) } returns listOf(statement(revoked = ofKey))
+				every { validation.currentTime } returns lab.day(0)
 				every { validation.processedTimestamps } returns
 					setOf(timestamp(made = stamped, covered = byKey.dssIdAsString))
 				return verifierWith(rule(under), validation, tsaRoot)
@@ -436,6 +439,36 @@ class OcspResponderVerifierTest : FunSpec({
 					counts(ofSigner, ofKey, stamped = -6) shouldBe true
 				}
 			}
+		}
+
+		test("a certificate of the key behind the signer that has expired vouches for older answers alone") {
+			val key = lab.newKey()
+			val (expired, good) = listOf(-5, 5).map { until ->
+				lab.certificate(
+					"Issuing CA",
+					issuing,
+					BasicConstraints(true),
+					lab.authorityUsage,
+					until = lab.day(until),
+					key = key,
+				)
+			}
+			val under = lab.certificate("New responder", expired, ocspSigning = true)
+			val byKey = read(lab.ocspResponse(signer, issuing, under))
+
+			/** Whether the answer counts when the [keys] are known and a timestamp from the day [stamped] covers it. */
+			fun counts(vararg keys: TestPki.Leaf, stamped: Int): Boolean {
+				val validation = validation(issuing, stamper, tsa, tsaRoot, *keys)
+				every { validation.currentTime } returns lab.day(0)
+				every { validation.processedTimestamps } returns
+					setOf(timestamp(made = stamped, covered = byKey.dssIdAsString))
+				return verifierWith(rule(under), validation, tsaRoot)
+					.isRevocationDataFresh(byKey, lab.day(-1), Context.SIGNATURE)
+			}
+
+			counts(expired, stamped = -4) shouldBe false
+			counts(expired, stamped = -6) shouldBe true
+			counts(expired, good, stamped = -4) shouldBe true
 		}
 
 		test("after two verdicts that disagree no timestamp proves anything") {
@@ -748,7 +781,7 @@ class OcspResponderVerifierTest : FunSpec({
 		val answerer = token(responder)
 		val known = slot<(X500PrincipalHelper) -> Collection<CertificateToken>>()
 		val rule = rule()
-		every { rule.mayAnswer(token(responder), token(signer), token.productionDate, capture(known)) } returns true
+		every { rule.mayAnswer(token(responder), token(signer), capture(known)) } returns true
 		val validation = validation(processed, issuing, unused = sourceOf(inDocument))
 
 		verifierWith(rule, validation, trusted)

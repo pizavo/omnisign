@@ -33,8 +33,9 @@ import java.util.Date
  *
  * Nor does DSS ask what the data on an authority above the signer says. When the signer may answer only by a renewed
  * key of the certificate's issuer, the certificates of that key [behind] the answer are asked about like the signer,
- * whatever the signer's own certificate says. Of the other authorities, one is trusted, and the issuer is judged with
- * the certificate itself.
+ * whatever the signer's own certificate says, and one that has expired vouches no more than a revoked one: the answer
+ * names a time before that as easily as any other. Of the other authorities, one is trusted, and the issuer is judged
+ * with the certificate itself.
  *
  * @param refused The answers whose signer may not answer for the certificate (see [refusedOcspAnswers]).
  * @param behind The certificates one of which has to be good for an answer to count (see [renewedKeysBehindAnswers]).
@@ -95,7 +96,7 @@ internal fun TimestampWrapper.isIntactAndTrusted(authorities: TimestampAuthority
 
 /**
  * The OCSP answers that are not [refused] and whose signer's certificate was revoked at some time, or all of those
- * [behind] them.
+ * [behind] them have been revoked or have expired.
  */
 private fun DiagnosticData.answersOfRevokedResponders(
 	refused: Map<String, Set<String>>,
@@ -105,8 +106,9 @@ private fun DiagnosticData.answersOfRevokedResponders(
 		.filter { it.revocationType == RevocationType.OCSP && it.id !in refused[certificate.id].orEmpty() }
 		.mapNotNull { answer ->
 			val signerRevoked = answer.signingCertificate?.revokedSince(refused)
-			val keyRevoked = behind(answer, certificate).map { it.saidToBeRevokedSince(refused) }.allRevokedSince()
-			listOfNotNull(signerRevoked, keyRevoked).minOrNull()?.let { DoubtfulAnswer(certificate.id, answer.id, it) }
+			val keySilent = behind(answer, certificate)
+				.map { endOfSay(it.saidToBeRevokedSince(refused), it.notAfter, validationDate) }.endOfAll()
+			listOfNotNull(signerRevoked, keySilent).minOrNull()?.let { DoubtfulAnswer(certificate.id, answer.id, it) }
 		}
 }
 
@@ -128,4 +130,4 @@ private fun CertificateWrapper.saidToBeRevokedSince(refused: Map<String, Set<Str
 
 /** Whether this timestamp covers [answer] and was made before the signer of that one lost its say. */
 private fun TimestampWrapper.provesAgeOf(answer: DoubtfulAnswer): Boolean =
-	productionTime.before(answer.signerRevoked) && timestampedRevocations.any { it.id == answer.answerId }
+	productionTime.before(answer.signerSilent) && timestampedRevocations.any { it.id == answer.answerId }

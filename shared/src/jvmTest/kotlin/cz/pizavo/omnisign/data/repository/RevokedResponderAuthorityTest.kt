@@ -23,6 +23,7 @@ import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
 import io.mockk.mockk
 import org.bouncycastle.asn1.x509.BasicConstraints
+import java.security.KeyPair
 import java.util.Date
 import kotlin.time.Duration.Companion.minutes
 
@@ -48,19 +49,20 @@ class RevokedResponderAuthorityTest : FunSpec({
 	val before = lab.revocationList(root, 4)
 
 	/**
-	 * What [leaf] signed six days ago, with [lists] and what [answerer] answered about it on the day [made]. The
-	 * answer brings the certificate of [authority] along, by which the answerer may answer.
+	 * What [leaf] signed six days ago, with [lists] and what [answerer] answered about it on the day [made], as it was
+	 * on the day [asOf]. The answer brings the certificates of [authorities] along, by which the answerer may answer.
 	 */
 	fun document(
 		leaf: TestPki.Leaf,
 		answerer: TestPki.Leaf = responder,
-		authority: TestPki.Leaf = renewed,
+		authorities: List<TestPki.Leaf> = listOf(renewed),
 		lists: List<ByteArray> = listOf(before),
 		made: Date = lab.day(-1),
+		asOf: Date = made,
 	): ByteArray = lab.withRevocationData(
 		lab.signed(leaf, stamper, age = 6),
 		lists,
-		listOf(lab.ocspResponse(leaf, issuing, answerer, alongside = listOf(authority), made = made, asOf = made)),
+		listOf(lab.ocspResponse(leaf, issuing, answerer, alongside = authorities, made = made, asOf = asOf)),
 	)
 
 	/** How often the list of [issuer] was asked for. */
@@ -118,7 +120,7 @@ class RevokedResponderAuthorityTest : FunSpec({
 			lab.published[lab.listPath(issuing)] =
 				lab.revocationList(issuing, 0, cheat to lab.day(-7), rolledOver to lab.day(-3))
 
-			judged(document(cheat, answerer, rolledOver)).shouldRestOnTheList(passed = false)
+			judged(document(cheat, answerer, listOf(rolledOver))).shouldRestOnTheList(passed = false)
 		}
 
 	test("an answer that a timestamp proves to be from before the revocation still counts")
@@ -131,19 +133,56 @@ class RevokedResponderAuthorityTest : FunSpec({
 			judged(archived(-2)).shouldRestOnTheList(passed = true)
 		}
 
-	test("a renewed key vouches for nothing once its certificate has expired")
-		.config(timeout = 2.minutes, blockingTest = true) {
-			val expired = lab.certificate(
-				"Issuing CA",
-				root,
-				BasicConstraints(true),
-				lab.authorityUsage,
-				until = lab.day(-2),
-			)
+	/** A certificate of the issuer's for its renewed [key] that expires on the day [until]. */
+	fun keyUntil(until: Int, key: KeyPair = lab.newKey()): TestPki.Leaf =
+		lab.certificate(
+			"Issuing CA",
+			root,
+			BasicConstraints(true),
+			lab.authorityUsage,
+			until = lab.day(until),
+			key = key,
+		)
+
+	test("a renewed key whose certificate expired vouches only for an answer that is proven to be from before that")
+		.config(timeout = 4.minutes, blockingTest = true) {
+			val expired = keyUntil(-2)
 			val answerer = lab.certificate("Late responder", expired, ocspSigning = true)
 
-			judged(document(cheat, answerer, expired)).shouldRestOnTheList(passed = false)
-			judged(document(signer, answerer, expired, made = lab.day(-3))).shouldRestOnTheAnswer()
+			listOf(-1, -3).forEach { made ->
+				withClue(made) {
+					judged(document(cheat, answerer, listOf(expired), made = lab.day(made)))
+						.shouldRestOnTheList(passed = false)
+				}
+			}
+
+			val archived = document(signer, answerer, listOf(expired), made = lab.day(-5))
+			judged(lab.stampedByAnyone(archived, stamper, made = lab.day(-3))).shouldRestOnTheAnswer()
+			judged(lab.stampedByAnyone(archived, stamper, made = lab.day(-1))).shouldRestOnTheList(passed = true)
+		}
+
+	listOf("in the document" to true, "left out" to false).forEach { (where, isIncluded) ->
+		test("a revoked key does not vouch by an older certificate that expired, with the revoked one $where")
+			.config(timeout = 2.minutes, blockingTest = true) {
+				val predecessor = keyUntil(-30)
+				val current = lab.authority("Issuing CA", root, lab.keyOf(predecessor))
+				val answerer = lab.certificate("Thief's responder", current, ocspSigning = true)
+				val authorities = listOfNotNull(predecessor, current.takeIf { isIncluded })
+				lab.published[lab.listPath(root)] = lab.revocationList(root, 0, current to lab.day(-10))
+				val lists = listOf(lab.revocationList(root, 12))
+
+				judged(document(cheat, answerer, authorities, lists, made = lab.day(-40), asOf = lab.day(-1)))
+					.shouldRestOnTheList(passed = false)
+			}
+	}
+
+	test("a renewed key goes on vouching while one of its certificates is good")
+		.config(timeout = 2.minutes, blockingTest = true) {
+			val predecessor = keyUntil(-30)
+			val current = lab.authority("Issuing CA", root, lab.keyOf(predecessor))
+			val answerer = lab.certificate("Honest responder", current, ocspSigning = true)
+
+			judged(document(signer, answerer, listOf(predecessor, current))).shouldRestOnTheAnswer()
 		}
 
 	test("a key that is good or trusted itself still counts, and so does a responder of a trusted authority")
@@ -154,7 +193,7 @@ class RevokedResponderAuthorityTest : FunSpec({
 			}
 
 			val upper = lab.certificate("Upper responder", root, ocspSigning = true)
-			judged(document(signer, upper, root)).shouldRestOnTheAnswer()
+			judged(document(signer, upper, listOf(root))).shouldRestOnTheAnswer()
 
 			lab.published[lab.listPath(root)] = lab.revocationList(root)
 			judged(document(signer)).shouldRestOnTheAnswer()
@@ -175,7 +214,7 @@ class RevokedResponderAuthorityTest : FunSpec({
 			lab.published.remove(lab.listPath(issuing))
 			judged(document(signer)).data() shouldBe listOf("OCSP" to true)
 			judged(document(signer, lists = listOf(telling))).data() shouldBe listOf("OCSP" to false)
-			judged(document(signer, answerer, rolledOver)).run {
+			judged(document(signer, answerer, listOf(rolledOver))).run {
 				data() shouldBe listOf("OCSP" to true)
 				indication shouldBe ValidationIndication.TOTAL_PASSED
 			}
@@ -190,8 +229,16 @@ class RevokedResponderAuthorityTest : FunSpec({
 		val anchors = listOf(ResolvedTrustAnchor("", trusted.second, root.certificate.encoded))
 		val parameters = PAdESSignatureParameters().apply { signatureLevel = SignatureLevel.PAdES_BASELINE_LT }
 
-		val lists = listOf(lab.revocationList(root) to 0, lab.revocationList(root, 0, revokedKey) to 1)
-		lists.forEach { (list, requests) ->
+		val expired = keyUntil(-2)
+		val late = lab.certificate("Late responder", expired, ocspSigning = true)
+		val good = lab.revocationList(root)
+
+		listOf(
+			Triple(responder, renewed, good) to 0,
+			Triple(responder, renewed, lab.revocationList(root, 0, revokedKey)) to 1,
+			Triple(late, expired, good) to 1,
+		).forEach { (answer, requests) ->
+			val (answerer, key, list) = answer
 			lab.published[lab.listPath(root)] = list
 			listOf(
 				lab.factory.buildSigningCertificateVerifier(config, anchors),
@@ -201,12 +248,13 @@ class RevokedResponderAuthorityTest : FunSpec({
 				PAdESService(verifier).apply {
 					setPdfObjFactory(PdfBoxNativeObjectFactory())
 					setTspSource(mockk<TSPSource>())
-				}.extendDocument(InMemoryDocument(document(cheat)), parameters)
+				}.extendDocument(InMemoryDocument(document(cheat, answerer, listOf(key))), parameters)
 
 				asked(issuing) shouldBe requests
 			}
 
-			lab.archiving(trusted).getDocumentTimestampInfo(document(signer, lists = listOf(list)), config)
+			val document = document(signer, answerer, listOf(key), listOf(list))
+			lab.archiving(trusted).getDocumentTimestampInfo(document, config)
 				.shouldBeRight().ltMaterialUsable shouldBe (requests == 0)
 		}
 	}

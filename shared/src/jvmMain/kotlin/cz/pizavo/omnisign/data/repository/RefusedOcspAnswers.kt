@@ -26,7 +26,7 @@ internal fun DiagnosticData.refusedOcspAnswers(
 	/** Whether the signer of [answer] may answer for [certificate]. */
 	fun counts(answer: CertificateRevocationWrapper, certificate: CertificateWrapper): Boolean {
 		val signer = answer.signingCertificate?.let { tokens[it.id] } ?: return false
-		return rule.mayAnswer(signer, tokens.getValue(certificate.id), answer.productionDate, known)
+		return rule.mayAnswer(signer, tokens.getValue(certificate.id), known)
 	}
 
 	return usedCertificates.associate { certificate ->
@@ -52,9 +52,8 @@ internal fun DiagnosticData.renewedKeysBehindAnswers(
 	return { answer, certificate ->
 		found.getOrPut(answer.id to certificate.id) {
 			val signer = answer.signingCertificate?.let { tokens[it.id] }
-			val keys = signer?.let {
-				rule.renewedKeysBehind(it, tokens.getValue(certificate.id), answer.productionDate, known)
-			}.orEmpty().map { it.dssIdAsString }.toSet()
+			val keys = signer?.let { rule.renewedKeysBehind(it, tokens.getValue(certificate.id), known) }.orEmpty()
+				.map { it.dssIdAsString }.toSet()
 			if (keys.isEmpty()) emptyList() else usedCertificates.filter { it.id in keys }
 		}
 	}

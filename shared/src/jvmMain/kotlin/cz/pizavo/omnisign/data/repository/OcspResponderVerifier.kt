@@ -34,7 +34,7 @@ import java.util.Date
  * content with data on the signer from that time as well, so a revocation list in the document could hide that the
  * signer was revoked since. Therefore newer data is downloaded here when the document's is older than the answer.
  * All that holds for the certificates of a renewed key too when the signer may answer by that key alone (see
- * [OcspResponderRule.renewedKeysBehind]), of which DSS asks nothing.
+ * [OcspResponderRule.renewedKeysBehind]), of which DSS asks nothing. They vouch for nothing either once they expired.
  *
  * Only a timestamp that the verdict accepts proves how old an answer is. There is no verdict yet while DSS gathers
  * revocation data, so [authorities] decides from the certificates behind a timestamp. What only a verdict can tell,
@@ -147,12 +147,12 @@ internal class OcspResponderVerifier(
 		DocumentWork.current()?.check()
 		if (signer == null) return false
 		processIssuerOf(signer, answer)
-		return rule.mayAnswer(signer, certificate, answer.productionDate, knownBeside(signer))
+		return rule.mayAnswer(signer, certificate, knownBeside(signer))
 	}
 
 	/**
-	 * Whether the [signer] of [answer] lost its say because a certificate was revoked, and no timestamp proves that
-	 * the answer is older than that.
+	 * Whether the [signer] of [answer] lost its say because a certificate was revoked or expired, and no timestamp
+	 * proves that the answer is older than that.
 	 */
 	private fun isOutdated(answer: RevocationToken<*>, signer: CertificateToken): Boolean {
 		val context = validation ?: return false
@@ -163,27 +163,28 @@ internal class OcspResponderVerifier(
 				proofsOf(answer, context).minOfOrNull { it.generationTime } ?: context.currentTime
 			}
 		}
-		val revoked = signerRevokedSince(answer, signer, context) ?: return false
-		return proofsOf(answer, context).none { it.generationTime.before(revoked) }
+		val silent = signerSilentSince(answer, signer, context) ?: return false
+		return proofsOf(answer, context).none { it.generationTime.before(silent) }
 	}
 
 	/** The certificates of a renewed key by which alone the [signer] of [answer] may answer. */
 	private fun keysBehind(answer: RevocationToken<*>, signer: CertificateToken): List<CertificateToken> =
 		answer.relatedCertificate
-			?.let { rule.renewedKeysBehind(signer, it, answer.productionDate, knownBeside(signer)) }.orEmpty()
+			?.let { rule.renewedKeysBehind(signer, it, knownBeside(signer)) }.orEmpty()
 
 	/**
 	 * Since when the [signer] of [answer] has no say by the data in [context], because its certificate was revoked or
-	 * all those of the key behind it, or `null` when it has one. A signer that needs no revocation data, as one that
-	 * is trusted itself, is not asked about, but the key behind it is.
+	 * all those of the key behind it were or have expired, or `null` when it has one. A signer that needs no revocation
+	 * data, as one that is trusted itself, is not asked about, but the key behind it is.
 	 */
-	private fun signerRevokedSince(
+	private fun signerSilentSince(
 		answer: RevocationToken<*>,
 		signer: CertificateToken,
 		context: ValidationContext,
 	): Date? = listOfNotNull(
 		if (isRevocationDataSkip(signer)) null else revokedSince(signer, context),
-		keysBehind(answer, signer).map { revokedSince(it, context) }.allRevokedSince(),
+		keysBehind(answer, signer).map { endOfSay(revokedSince(it, context), it.notAfter, context.currentTime) }
+			.endOfAll(),
 	).minOrNull()
 
 	/** The timestamps that prove how old [answer] is, as far as [context] tells by now. */
@@ -242,7 +243,7 @@ internal class OcspResponderVerifier(
 	private fun restsOnRevokedResponder(certificate: CertificateToken, context: ValidationContext): Boolean {
 		val newest = dataOn(certificate, context).maxByOrNull { it.productionDate } ?: return false
 		val signer = signerOf(newest).takeIf { newest.revocationType == RevocationType.OCSP } ?: return false
-		return signerRevokedSince(newest, signer, context) != null
+		return signerSilentSince(newest, signer, context) != null
 	}
 
 	/**

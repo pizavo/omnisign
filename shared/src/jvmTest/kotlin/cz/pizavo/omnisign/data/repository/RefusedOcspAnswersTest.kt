@@ -70,7 +70,6 @@ class RefusedOcspAnswersTest : FunSpec({
 		every { id } returns "R-answer"
 		every { revocationType } returns RevocationType.OCSP
 		every { signingCertificate } returns signer
-		every { productionDate } returns lab.day(-1)
 	}
 
 	test("a responder that a trusted list names counts, and nobody asks when it made its answer") {
@@ -130,9 +129,9 @@ class RefusedOcspAnswersTest : FunSpec({
 
 		repeat(2) {
 			answers.map { behind(it, subject) } shouldBe
-				listOf(keys.take(1)) + List(3) { emptyList<CertificateWrapper>() }
+				keys.map { listOf(it) } + List(2) { emptyList<CertificateWrapper>() }
 		}
-		verify(exactly = 3) { rule.renewedKeysBehind(any(), any(), any(), any()) }
+		verify(exactly = 3) { rule.renewedKeysBehind(any(), any(), any()) }
 	}
 
 	test("a signature rests on the certificates of its own chain and on those behind its timestamps") {

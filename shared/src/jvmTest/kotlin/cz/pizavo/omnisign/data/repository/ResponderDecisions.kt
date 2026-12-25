@@ -36,7 +36,7 @@ internal class ResponderDecisions(private val stored: List<Pair<CertificateToken
 	fun listenTo(verifier: CommonCertificateVerifier) {
 		if (verifier.revocationDataVerifier !is OcspResponderVerifier) return
 		val rule = spyk(verifier.ocspResponderRule(stored)) {
-			every { mayAnswer(any(), any(), any(), any()) } answers {
+			every { mayAnswer(any(), any(), any()) } answers {
 				val (signer, certificate) = listOf(firstArg<CertificateToken>(), secondArg())
 				callOriginal().also { said[signer.dssIdAsString to certificate.dssIdAsString] = it }
 			}

@@ -14,7 +14,6 @@ import io.kotest.matchers.shouldBe
 import org.bouncycastle.asn1.x509.BasicConstraints
 import java.security.KeyPairGenerator
 import java.security.PublicKey
-import java.util.Date
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.minutes
 
@@ -47,14 +46,12 @@ class OcspResponderRuleCostTest : FunSpec({
 					BasicConstraints(random.nextInt(6) > 0),
 					lab.authorityUsage,
 					ocspSigning = isResponder,
-					until = lab.day(random.nextInt(-1, 4)),
 					key = lab.keyOf(holder),
 				)
 			}
 			val pool = (certificates + holders).map { CertificateToken(it.certificate) }
 			val decisions = mutableListOf<Boolean>()
 			val renewedKeys = mutableListOf<Int>()
-			val made = lab.day(0)
 
 			repeat(300) { round ->
 				val known = pool.shuffled(random).take(random.nextInt(4, 14))
@@ -68,12 +65,12 @@ class OcspResponderRuleCostTest : FunSpec({
 				known.forEach { signer ->
 					known.forEach { certificate ->
 						withClue("round $round, ${known.indexOf(signer)} answers for ${known.indexOf(certificate)}") {
-							val decision = rule.mayAnswer(signer, certificate, made, named(known))
-							decision shouldBe plain.mayAnswer(signer, certificate, made)
+							val decision = rule.mayAnswer(signer, certificate, named(known))
+							decision shouldBe plain.mayAnswer(signer, certificate)
 							decisions += decision
 
-							val behind = rule.renewedKeysBehind(signer, certificate, made, named(known))
-							behind.toSet() shouldBe plain.renewedKeysBehind(signer, certificate, made)
+							val behind = rule.renewedKeysBehind(signer, certificate, named(known))
+							behind.toSet() shouldBe plain.renewedKeysBehind(signer, certificate)
 							renewedKeys += behind.size
 						}
 					}
@@ -122,8 +119,8 @@ class OcspResponderRuleCostTest : FunSpec({
 			/** Whether a responder of [issuer] may answer for the signer. No renewed key is behind any. */
 			fun mayAnswer(issuer: TestPki.Leaf): Boolean {
 				val responder = counted(lab.certificate("Responder", issuer, ocspSigning = true))
-				rule.renewedKeysBehind(responder, signer, Date(), named(known)) shouldBe emptyList()
-				return rule.mayAnswer(responder, signer, Date(), named(known))
+				rule.renewedKeysBehind(responder, signer, named(known)) shouldBe emptyList()
+				return rule.mayAnswer(responder, signer, named(known))
 			}
 
 			repeat(3) {

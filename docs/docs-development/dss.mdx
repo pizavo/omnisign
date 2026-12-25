@@ -398,13 +398,15 @@ The same goes for a renewed key of the issuer. Of the authorities by which a sig
 issuer is judged with the certificate itself and a trusted one needs no data, but nobody would notice
 that the certificate of a renewed key was revoked: DSS gathers data on it and does not ask what that
 says. So `renewedKeysBehind` names the certificates of the key by which alone a signer may answer, and
-the answer counts for nothing once all of them were revoked, unless a timestamp proves it older.
-`id-pkix-ocsp-nocheck` spares the signer, not the key behind it. A certificate that had expired by the
-time the answer names vouches for nothing at all, as DSS has it for the signer's own. The signer writes
-that time, so this rule stops an old key that is still in use, not a thief. When there is no data on
-the key, the answer counts: DSS accepts no answer of a signer without data, but only warns when it is
-an authority above the signer that has none. `RevokedResponderAuthorityTest` checks all this on
-documents.
+the answer counts for nothing once the last of them was revoked or has expired, unless a timestamp
+from before that covers it. The time in the answer does not help here either: a key may have an older
+certificate beside the revoked one, and whoever has the key could name a day on which that one had not
+expired yet. `id-pkix-ocsp-nocheck` spares the signer, not the key behind it. The signer's own
+certificate may expire, as DSS asks only whether it was valid at the time the answer names: those of
+responders last for weeks, and a B-LT document would lose its data with them. When there is no data on
+a key whose certificate has not expired, the answer counts: DSS accepts no answer of a signer without
+data, but only warns when it is an authority above the signer that has none.
+`RevokedResponderAuthorityTest` checks all this on documents.
 
 A timestamp still counts when newer data says that its authority is good. DSS judges a certificate by
 the newest acceptable data on it, which `newestAcceptableData` asks DSS for, so a timestamp falls away
