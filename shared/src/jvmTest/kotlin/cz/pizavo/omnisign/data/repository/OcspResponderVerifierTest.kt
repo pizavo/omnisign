@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.repository
 
+import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.e2e.TestPki
 import eu.europa.esig.dss.enumerations.CertificateStatus
 import eu.europa.esig.dss.enumerations.Context
@@ -82,15 +83,18 @@ class OcspResponderVerifierTest : FunSpec({
 		every { processedCertificates } returns processed.map { token(it) }.toSet()
 	}
 
-	/** The verifier under [rule] in the [validation], where the certificates of [trusted] are trusted. */
+	/** The verifier under [rule] in the [validation], where the certificates of [trusted] are trusted as [type]. */
 	fun verifierWith(
 		rule: OcspResponderRule,
 		validation: ValidationContext? = null,
 		vararg trusted: TestPki.Leaf,
 		online: CertificateVerifier? = null,
+		type: TrustedCertificateType = TrustedCertificateType.ANY,
 	): OcspResponderVerifier {
 		val source = sourceOf(*trusted)
-		return OcspResponderVerifier(rule, online) { source }.apply { validation?.let { setValidationContext(it) } }
+		val authorities = TimestampAuthorityRule(trusted.map { token(it) to type }) { false }
+		return OcspResponderVerifier(rule, authorities, online) { source }
+			.apply { validation?.let { setValidationContext(it) } }
 	}
 
 	val answer = lab.ocspResponse(signer, issuing, responder)
@@ -267,6 +271,7 @@ class OcspResponderVerifierTest : FunSpec({
 			authority: TestPki.Leaf? = stamper,
 			covered: String = token.dssIdAsString,
 		): TimestampToken = mockk {
+			every { dssIdAsString } returns "T-1"
 			every { generationTime } returns lab.day(made)
 			every { isValid } returns valid
 			every { creationDate } returns lab.day(made)
@@ -280,13 +285,35 @@ class OcspResponderVerifierTest : FunSpec({
 			)
 		}
 
-		/** Whether DSS may take the answer for fresh when it knows these [statements] and [timestamps]. */
-		fun taken(statements: List<RevocationToken<*>>, vararg timestamps: TimestampToken): Boolean {
-			val validation = validation(issuing, stranger, stamper, tsa, tsaRoot)
+		/**
+		 * A validation that knows these [statements] and [timestamps], and that the certificate of [revokedStamper]
+		 * was revoked.
+		 */
+		fun knowing(
+			statements: List<RevocationToken<*>>,
+			vararg timestamps: TimestampToken,
+			revokedStamper: TestPki.Leaf? = null,
+		): ValidationContext = validation(issuing, stranger, stamper, tsa, tsaRoot).also { validation ->
 			every { validation.getRevocationData(token(asking)) } returns statements
 			every { validation.processedTimestamps } returns timestamps.toSet()
-			return verifierWith(rule(asking, responder), validation, tsaRoot)
-				.isRevocationDataFresh(token, lab.day(-1), Context.SIGNATURE)
+			revokedStamper?.let { owner ->
+				every { validation.getRevocationData(token(owner)) } returns listOf(statement(revoked = -1))
+			}
+		}
+
+		/** Whether DSS may take the answer for fresh. */
+		fun OcspResponderVerifier.takeTheAnswer(): Boolean =
+			isRevocationDataFresh(token, lab.day(-1), Context.SIGNATURE)
+
+		/** Whether DSS may take the answer for fresh when it knows these [statements] and [timestamps]. */
+		fun taken(
+			statements: List<RevocationToken<*>>,
+			vararg timestamps: TimestampToken,
+			type: TrustedCertificateType = TrustedCertificateType.ANY,
+			revokedStamper: TestPki.Leaf? = null,
+		): Boolean {
+			val validation = knowing(statements, *timestamps, revokedStamper = revokedStamper)
+			return verifierWith(rule(asking, responder), validation, tsaRoot, type = type).takeTheAnswer()
 		}
 
 		val revoked = listOf(statement(revoked = -5))
@@ -330,7 +357,33 @@ class OcspResponderVerifierTest : FunSpec({
 			taken(revoked, timestamp(covered = "R-another")) shouldBe false
 			taken(revoked, timestamp(authority = null)) shouldBe false
 			taken(revoked, timestamp(authority = stranger)) shouldBe false
-			taken(revoked, timestamp(authority = tsaRoot)) shouldBe true
+			taken(revoked, timestamp(authority = tsaRoot)) shouldBe false
+			taken(revoked, timestamp(), type = TrustedCertificateType.TSA) shouldBe true
+			taken(revoked, timestamp(), type = TrustedCertificateType.CA) shouldBe false
+			listOf(stamper, tsa).forEach { taken(revoked, timestamp(), revokedStamper = it) shouldBe false }
+			taken(revoked, timestamp(), revokedStamper = tsaRoot) shouldBe true
+		}
+
+		test("a timestamp that a verdict did not accept proves nothing from then on") {
+			val verifier = verifierWith(rule(asking, responder), knowing(revoked, timestamp()), tsaRoot)
+
+			verifier.takeTheAnswer() shouldBe true
+			verifier.agreesOnProofs(setOf("T-1", "T-2")) shouldBe true
+			verifier.takeTheAnswer() shouldBe true
+			verifier.agreesOnProofs(setOf("T-2")) shouldBe false
+			verifier.takeTheAnswer() shouldBe false
+			verifier.agreesOnProofs(emptySet()) shouldBe true
+			verifier.agreesOnProofs(setOf("T-1")) shouldBe true
+			verifier.takeTheAnswer() shouldBe false
+		}
+
+		test("a verdict disagrees only about the timestamps that were needed for proof") {
+			listOf(emptyList(), listOf(statement())).forEach { statements ->
+				val verifier = verifierWith(rule(asking, responder), knowing(statements, timestamp()), tsaRoot)
+
+				verifier.takeTheAnswer() shouldBe true
+				verifier.agreesOnProofs(emptySet()) shouldBe true
+			}
 		}
 	}
 
@@ -416,6 +469,7 @@ class OcspResponderVerifierTest : FunSpec({
 
 			/** A timestamp of [authority] from the time [made] that covers the answer. */
 			fun timestamp(made: Date, authority: TestPki.Leaf = stamper): TimestampToken = mockk {
+				every { dssIdAsString } returns "T-${made.time}"
 				every { generationTime } returns made
 				every { isValid } returns true
 				every { creationDate } returns made

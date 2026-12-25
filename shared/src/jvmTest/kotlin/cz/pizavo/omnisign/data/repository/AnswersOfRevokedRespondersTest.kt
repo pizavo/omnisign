@@ -7,7 +7,9 @@ import eu.europa.esig.dss.diagnostic.RevocationWrapper
 import eu.europa.esig.dss.diagnostic.TimestampWrapper
 import eu.europa.esig.dss.enumerations.RevocationReason
 import eu.europa.esig.dss.enumerations.RevocationType
+import eu.europa.esig.dss.spi.DSSUtils
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeSameInstanceAs
 import io.mockk.every
@@ -238,26 +240,51 @@ class AnswersOfRevokedRespondersTest : FunSpec({
 	}
 
 	test("a timestamp is intact and trusted when its value, its signature and its authority are") {
-		/** A timestamp of an authority about which there is [statement], which has the four properties. */
+		val lab = RevocationLab { tempdir() }
+		val key = lab.newKey()
+		val leaves = lab.use { List(4) { lab.certificate("Leaf $it", key = key).certificate } }
+
+		/**
+		 * A timestamp of an authority about which there is [statement], which has the four properties. When it is
+		 * [trusted], the last two of the four certificates in its chain are. Of the one between them there is
+		 * [statementAbove].
+		 */
 		fun timestamp(
 			found: Boolean = true,
 			intact: Boolean = true,
 			signed: Boolean = true,
 			trusted: Boolean = true,
 			statement: CertificateRevocationWrapper = statement("R-list"),
+			statementAbove: CertificateRevocationWrapper = statement("R-list"),
+			readable: Boolean = true,
 		): TimestampWrapper = mockk {
+			val issuers = listOf(false, trusted, trusted).zip(leaves.drop(1)) { trusts, leaf ->
+				certificate("C-above", statementAbove, trusted = trusts)
+					.also { every { it.binaries } returns leaf.encoded.takeIf { readable } }
+			}
 			every { isMessageImprintDataFound } returns found
 			every { isMessageImprintDataIntact } returns intact
 			every { isSignatureValid } returns signed
-			every { isTrustedChain } returns trusted
-			every { signingCertificate } returns certificate("C-authority", statement)
+			every { signingCertificate } returns certificate("C-authority", statement).also {
+				every { it.binaries } returns leaves.first().encoded
+				every { it.certificateChain } returns issuers
+			}
 		}
 
-		timestamp().isIntactAndTrusted() shouldBe true
-		timestamp(found = false).isIntactAndTrusted() shouldBe false
-		timestamp(intact = false).isIntactAndTrusted() shouldBe false
-		timestamp(signed = false).isIntactAndTrusted() shouldBe false
-		timestamp(trusted = false).isIntactAndTrusted() shouldBe false
-		timestamp(statement = statement("R-list", revoked = 5)).isIntactAndTrusted() shouldBe false
+		val untilTrusted = leaves.take(3).map { DSSUtils.loadCertificate(it.encoded) }
+		val authorities = mockk<TimestampAuthorityRule> { every { mayStateTime(untilTrusted) } returns true }
+		val nobody = mockk<TimestampAuthorityRule> { every { mayStateTime(any()) } returns false }
+
+		timestamp().isIntactAndTrusted(authorities) shouldBe true
+		timestamp().isIntactAndTrusted(nobody) shouldBe false
+		timestamp(found = false).isIntactAndTrusted(authorities) shouldBe false
+		timestamp(intact = false).isIntactAndTrusted(authorities) shouldBe false
+		timestamp(signed = false).isIntactAndTrusted(authorities) shouldBe false
+		timestamp(trusted = false).isIntactAndTrusted(authorities) shouldBe false
+		timestamp(statement = statement("R-list", revoked = 5)).isIntactAndTrusted(authorities) shouldBe false
+		timestamp(statementAbove = statement("R-list", revoked = 5)).isIntactAndTrusted(authorities) shouldBe false
+		timestamp(readable = false).isIntactAndTrusted(authorities) shouldBe false
+		mockk<TimestampWrapper> { every { signingCertificate } returns null }
+			.isIntactAndTrusted(authorities) shouldBe false
 	}
 })

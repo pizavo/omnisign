@@ -190,9 +190,8 @@ internal class OcspResponderRule(
 		}
 	}
 
-	/** Whether this certificate says that its holder may sign OCSP answers; an unreadable extension says nothing. */
-	private fun CertificateToken.isMarkedForOcsp(): Boolean =
-		runCatching { certificate.extendedKeyUsage }.getOrNull().orEmpty().contains(ExtendedKeyUsage.OCSP_SIGNING.oid)
+	/** Whether this certificate says that its holder may sign OCSP answers. */
+	private fun CertificateToken.isMarkedForOcsp(): Boolean = isMarkedFor(ExtendedKeyUsage.OCSP_SIGNING)
 
 	/** The name of the holder of this certificate. */
 	private val CertificateToken.name: X500Principal get() = subject.principal

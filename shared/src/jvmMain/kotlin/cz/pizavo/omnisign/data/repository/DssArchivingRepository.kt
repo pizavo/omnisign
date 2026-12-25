@@ -1007,11 +1007,11 @@ class DssArchivingRepository(
 		verifier: CertificateVerifier,
 		anchors: List<ResolvedTrustAnchor>,
 	): Map<String, Set<String>> {
-		val rule = verifier.ocspResponderRule(anchors.map { DSSUtils.loadCertificate(it.der) to it.type })
+		val stored = anchors.map { DSSUtils.loadCertificate(it.der) to it.type }
+		val authorities = verifier.timestampAuthorityRule(stored)
 		return data.withAnswersOfRevokedResponders(
-			data.refusedOcspAnswers(rule, verifier.trustedCertSources),
-			TimestampWrapper::isIntactAndTrusted,
-		)
+			data.refusedOcspAnswers(verifier.ocspResponderRule(stored), verifier.trustedCertSources),
+		) { it.isIntactAndTrusted(authorities) }
 	}
 
 	/** The revocation data embedded for [certificate], without what is [refused]. */

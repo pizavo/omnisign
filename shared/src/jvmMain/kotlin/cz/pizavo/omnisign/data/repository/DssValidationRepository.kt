@@ -297,8 +297,12 @@ class DssValidationRepository(
 				data.vouchedForByNonAuthority(nonAuthorities) { trustedByList(data, it) }
 
 			val responderRule = cv.ocspResponderRule(storedCertificates)
+			val responderCheck = cv.revocationDataVerifier as? OcspResponderVerifier
 
-			val (reports, dssVerdicts) = judge()
+			val (reports, dssVerdicts) = generateSequence { judge() }.first { (reports, verdicts) ->
+				val accepted = verdicts.passedTimestamps() - unvouchedIn(reports.diagnosticData)
+				responderCheck?.agreesOnProofs(accepted) != false
+			}
 			val unvouched = unvouchedIn(reports.diagnosticData)
 			val rejected = dssVerdicts.rejectedTimestamps() - unvouched
 			val valid = dssVerdicts.passedTimestamps() - unvouched

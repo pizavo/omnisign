@@ -424,6 +424,19 @@ itself. DSS asks the verifier only about the answers it needs, but its verdict c
 copy of a verifier never asks. DSS causes the same requests by itself for a document that does not prove
 the signer's certificate to be older than the answer.
 
+Only a timestamp that the verdict accepts proves how old an answer is, or anybody could date one back
+with a certificate of their own. There is no verdict yet while DSS gathers revocation data, and at
+that point it calls a timestamp valid that anyone signed whose certificate leads to a trusted one. So
+`TimestampAuthorityRule` decides from the certificates what the policy and the roles decide later: the
+signer's certificate is marked for timestamping, every one between it and the trusted one belongs to a
+certificate authority, and the trusted one is an authority trusted for timestamps, by a trusted list
+or with the role `TSA` or `ANY`. None of them may be known to be revoked. The rest only the verdict
+can tell, for instance that nobody knows whether the timestamp authority was revoked. So after its
+verdict `DssValidationRepository` tells the verifier which timestamps it accepted (`agreesOnProofs`).
+If the verifier took another one for proof, that one proves nothing from then on and the document is
+validated again, which brings the data that the timestamp had spared. The renewal assessment has no
+verdict and goes by the rule alone (`isIntactAndTrusted`), as an extension does.
+
 The check and `refusedOcspAnswers` have to agree. If the check let an answer count that the verdict
 then leaves out, nobody would have fetched the revocation list, and the report would say that no
 revocation data was found instead of that the certificate was revoked. So both decide from the same

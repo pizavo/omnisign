@@ -5,6 +5,7 @@ import eu.europa.esig.dss.diagnostic.DiagnosticData
 import eu.europa.esig.dss.diagnostic.TimestampWrapper
 import eu.europa.esig.dss.enumerations.RevocationReason
 import eu.europa.esig.dss.enumerations.RevocationType
+import eu.europa.esig.dss.spi.DSSUtils
 import java.util.Date
 
 /**
@@ -50,12 +51,17 @@ internal fun DiagnosticData.withAnswersOfRevokedResponders(
 }
 
 /**
- * Whether this timestamp is intact and its authority trusted and not known to be revoked, as far as DSS's data
- * tells without a verdict on it.
+ * Whether this timestamp is intact and its authority trusted for timestamps, as [authorities] decides, and neither
+ * it nor one above it known to be revoked, as far as DSS's data tells without a verdict on it.
  */
-internal fun TimestampWrapper.isIntactAndTrusted(): Boolean =
-	isMessageImprintDataFound && isMessageImprintDataIntact && isSignatureValid && isTrustedChain &&
-		signingCertificate?.revokedSince(emptyMap()) == null
+internal fun TimestampWrapper.isIntactAndTrusted(authorities: TimestampAuthorityRule): Boolean {
+	val signer = signingCertificate ?: return false
+	val issuers = listOf(signer) + signer.certificateChain
+	val chain = issuers.take(issuers.indexOfFirst { it.isTrusted } + 1)
+	return isMessageImprintDataFound && isMessageImprintDataIntact && isSignatureValid && chain.isNotEmpty() &&
+		chain.all { it.revokedSince(emptyMap()) == null } &&
+		authorities.mayStateTime(chain.map { DSSUtils.loadCertificate(it.binaries ?: return false) })
+}
 
 /** The OCSP answers that are not [refused] and whose signer's certificate was revoked at some time. */
 private fun DiagnosticData.answersOfRevokedResponders(refused: Map<String, Set<String>>): List<DoubtfulAnswer> =

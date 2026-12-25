@@ -34,6 +34,10 @@ import java.util.Date
  * content with data on the signer from that time as well, so a revocation list in the document could hide that the
  * signer was revoked since. Therefore newer data is downloaded here when the document's is older than the answer.
  *
+ * Only a timestamp that the verdict accepts proves how old an answer is. There is no verdict yet while DSS gathers
+ * revocation data, so [authorities] decides from the certificates behind a timestamp. What only a verdict can tell,
+ * such as that nobody knows whether they were revoked, it tells afterwards (see [agreesOnProofs]).
+ *
  * Everything else is checked as a [WorkCheckingRevocationDataVerifier] does, which is how DSS checks it by
  * default, within the computing time a document may take.
  *
@@ -41,12 +45,14 @@ import java.util.Date
  * answer only where it could download something in its place.
  *
  * @param rule Decides who may answer for a certificate.
+ * @param authorities Decides whose timestamps may prove how old an answer is.
  * @param online Has the sources that newer data on the signer of an answer is downloaded from, those of the
  *   verifier this check belongs to; `null` for a check that downloads nothing itself.
  * @param trusted Gives the certificates of the trusted lists and of the user's trust settings.
  */
 internal class OcspResponderVerifier(
 	private val rule: OcspResponderRule,
+	private val authorities: TimestampAuthorityRule,
 	private val online: CertificateVerifier? = null,
 	private val trusted: () -> ListCertificateSource,
 ) : WorkCheckingRevocationDataVerifier() {
@@ -55,6 +61,12 @@ internal class OcspResponderVerifier(
 
 	/** The signers of answers that newer data was asked for in this validation. */
 	private val askedAbout = mutableSetOf<CertificateToken>()
+
+	/** The timestamps that were taken for proof since the last verdict. */
+	private val takenForProof = mutableSetOf<String>()
+
+	/** The timestamps that every verdict so far accepted, or `null` before the first one. */
+	private var accepted: Set<String>? = null
 
 	public override fun setValidationContext(validationContext: ValidationContext?) {
 		super.setValidationContext(validationContext)
@@ -73,6 +85,18 @@ internal class OcspResponderVerifier(
 			answers.forEach { mayCount(it, signerOf(it)) }
 			context.validate()
 		} while (context.processedRevocations.size > answers.size)
+	}
+
+	/**
+	 * Whether every timestamp that was taken for proof since the last verdict is among those that the verdict now
+	 * [accepted]. No other proves anything from here on, so once this said no, a new validation asks for what the
+	 * timestamps had spared. Each time it says no, one more timestamp proves nothing, so that has an end.
+	 */
+	fun agreesOnProofs(accepted: Set<String>): Boolean {
+		val agrees = accepted.containsAll(takenForProof)
+		takenForProof.clear()
+		this.accepted = this.accepted?.intersect(accepted) ?: accepted
+		return agrees
 	}
 
 	/** Whether DSS may rely on [revocationToken]. DSS's other overloads end here too. */
@@ -127,15 +151,12 @@ internal class OcspResponderVerifier(
 		if (answer.revocationType != RevocationType.OCSP || isRevocationDataSkip(signer)) return false
 		context.addCertificateTokenForVerification(signer)
 		val proofs by lazy {
-			context.processedTimestamps.filter { timestamp ->
-				timestamp.timestampedReferences.any { it.objectId == answer.dssIdAsString } &&
-					timestamp.isValid && authorityOf(timestamp)?.let { anchorOf(it) } != null
-			}
+			context.processedTimestamps
+				.filter { timestamp -> timestamp.timestampedReferences.any { it.objectId == answer.dssIdAsString } }
+				.filter { proves(it, context) }
+				.onEach { takenForProof += it.dssIdAsString }
 		}
-		askForNewerData(signer, context) {
-			proofs.filterNot { isRevokedAuthority(it, context) }.minOfOrNull { it.generationTime }
-				?: context.currentTime
-		}
+		askForNewerData(signer, context) { proofs.minOfOrNull { it.generationTime } ?: context.currentTime }
 		val revoked = revokedSince(signer, context) ?: return false
 		return proofs.none { it.generationTime.before(revoked) }
 	}
@@ -160,7 +181,7 @@ internal class OcspResponderVerifier(
 		if (lists.maxOfOrNull { it.productionDate }?.before(age()) == false) return
 		askedAbout += signer
 		val issuer = rule.issuerOf(signer, knownBeside(signer)) ?: return
-		val anchor = anchorOf(signer) ?: return
+		val anchor = trustedChainOf(signer)?.last() ?: return
 		online.onlineRevocationData(signer, issuer, anchor).firstOrNull { isAcceptable(it, Date()) || revokes(it) }
 			?.let { context.addRevocationTokenForVerification(it) }
 	}
@@ -178,23 +199,26 @@ internal class OcspResponderVerifier(
 				RevocationStatement(it.productionDate, since, it.reason == RevocationReason.CERTIFICATE_HOLD)
 			}.revokedSince()
 
-	/** The certificate that signed [timestamp], once DSS has processed it. */
-	private fun authorityOf(timestamp: TimestampToken): CertificateToken? =
-		TokenIssuerSelector(timestamp, processed()).issuer
-
 	/**
-	 * Whether the authority behind [timestamp] was revoked at some time. Whoever has its key can date a timestamp back,
-	 * so such a timestamp does not spare an answer the question for newer data.
+	 * Whether [timestamp] proves its time as far as [context] and the verdicts so far tell. The one of an authority
+	 * that was revoked at any time does not, as whoever has its key can date a timestamp back.
 	 */
-	private fun isRevokedAuthority(timestamp: TimestampToken, context: ValidationContext): Boolean =
-		authorityOf(timestamp)?.let { revokedSince(it, context) } != null
+	private fun proves(timestamp: TimestampToken, context: ValidationContext): Boolean {
+		if (accepted?.contains(timestamp.dssIdAsString) == false || !timestamp.isValid) return false
+		val signer = TokenIssuerSelector(timestamp, processed()).issuer ?: return false
+		val chain = trustedChainOf(signer) ?: return false
+		return authorities.mayStateTime(chain) && chain.dropLast(1).all { revokedSince(it, context) == null }
+	}
 
-	/** The first trusted certificate from [certificate] upwards, or `null` when its chain has none. */
-	private fun anchorOf(certificate: CertificateToken): CertificateToken? {
-		val seen = mutableSetOf<CertificateToken>()
-		return generateSequence(certificate) { rule.issuerOf(it, knownBeside(it)) }
-			.takeWhile { seen.add(it) }
-			.firstOrNull { trusted().isKnown(it) }
+	/** [certificate] and those above it up to the first trusted one, or `null` when there is none. */
+	private fun trustedChainOf(certificate: CertificateToken): List<CertificateToken>? {
+		val chain = linkedSetOf<CertificateToken>()
+		var next: CertificateToken? = certificate
+		while (next != null && chain.add(next)) {
+			if (trusted().isKnown(next)) return chain.toList()
+			next = rule.issuerOf(next, knownBeside(next))
+		}
+		return null
 	}
 
 	/** The certificates known by now, [signer] among them, which DSS processes when it takes its answer. */

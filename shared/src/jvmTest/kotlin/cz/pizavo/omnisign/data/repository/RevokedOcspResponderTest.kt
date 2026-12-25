@@ -15,8 +15,10 @@ import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
 import eu.europa.esig.dss.pades.signature.PAdESService
 import eu.europa.esig.dss.pdf.pdfbox.PdfBoxNativeObjectFactory
+import eu.europa.esig.dss.spi.validation.CertificateVerifier
 import eu.europa.esig.dss.spi.x509.tsp.TSPSource
 import io.kotest.assertions.arrow.core.shouldBeRight
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -211,11 +213,26 @@ class RevokedOcspResponderTest : FunSpec({
 	fun signedAfterResponder(leaf: TestPki.Leaf = signer): ByteArray =
 		lab.signed(leaf, stamper, age = 3, document = signedByResponder)
 
-	/** What the report says of the signature of [leaf] in [document]. */
-	suspend fun judgedFor(document: ByteArray, leaf: TestPki.Leaf = signer): SignatureValidationResult {
+	/** What the report says of the signature of [leaf] in [document] when [others] are trusted as well. */
+	suspend fun judgedFor(
+		document: ByteArray,
+		leaf: TestPki.Leaf = signer,
+		vararg others: Pair<TestPki.Leaf, TrustedCertificateType>,
+	): SignatureValidationResult {
 		val name = leaf.certificate.subjectX500Principal.name.removePrefix("CN=")
-		return lab.validate(document, *trusted).signatures.single { name in it.signedBy }
+		return lab.validate(document, *trusted, *others).signatures.single { name in it.signedBy }
 	}
+
+	/** Check that this signature did not pass, because a list says that its certificate was revoked. */
+	fun SignatureValidationResult.shouldRestOnTheList() {
+		indication shouldNotBe ValidationIndication.TOTAL_PASSED
+		revocations.map { Triple(it.method, it.revoked, it.accepted) } shouldContainExactlyInAnyOrder
+			listOf(Triple("CRL", true, true), Triple("OCSP", false, false))
+	}
+
+	/** How often the lists of the root and of the issuing authority were asked for. */
+	fun listRequests(): List<Int> =
+		listOf(root, issuing).map { issuer -> lab.requests.count { it == lab.listPath(issuer) } }
 
 	val lateRevoked = lab.certificate("Revoked signer", issuing, ocspPath = "/nobody", listed = true)
 	val oldList = lab.revocationList(root, age = 2)
@@ -330,25 +347,169 @@ class RevokedOcspResponderTest : FunSpec({
 			}
 		}
 
+	val otherRoot = lab.authority("Other root")
+	val person = lab.certificate("Person", otherRoot)
+	val otherStamper = lab.certificate("Other stamper", otherRoot, timeStamping = true)
+	val any = TrustedCertificateType.ANY
+
+	/** A timestamp authority on whose certificate no revocation data can be had. */
+	val silent = lab.certificate("Silent stamper", otherRoot, timeStamping = true, ocspPath = "/nobody")
+
+	/** Those whose certificates show that their timestamp proves nothing, each with what the root is trusted for. */
+	val impostors = listOf(
+		person to ca,
+		person to any,
+		otherStamper to ca,
+		lab.certificate("Stamper of a person", person, timeStamping = true) to any,
+	)
+
+	/** The list of [issuer] from [hours] hours ago, which names nobody. */
+	fun goodList(issuer: TestPki.Leaf, hours: Int): ByteArray = TestPki(issuer.certificate, issuer.privateKey)
+		.buildCrl(hoursAgo(hours), lab.day(30), expiredCertsOnCRL = lab.day(-365)).encoded
+
+	test("a timestamp that the verdict does not accept hides nothing")
+		.config(timeout = 4.minutes, blockingTest = true) {
+			(impostors + (silent to any)).forEachIndexed { number, (impostor, type) ->
+				val document = lab.stampedByAnyone(hiding, impostor, made = hoursAgo(50))
+				publishRevocations()
+
+				val signature = judgedFor(document, lateRevoked, otherRoot to type)
+
+				withClue(number) {
+					signature.shouldRestOnTheList()
+					listRequests() shouldBe listOf(1, 1)
+				}
+			}
+		}
+
+	test("a timestamp that the verdict accepts spares an answer the question")
+		.config(timeout = 2.minutes, blockingTest = true) {
+			val unit = lab.authority("Timestamp unit", tsaRoot)
+			val stamperOfUnit = lab.certificate("Stamper of the unit", unit, timeStamping = true)
+			val signedFirst = lab.signed(responder, stamperOfUnit, age = 3)
+			val document = lab.withRevocationData(
+				lab.signed(signer, stamperOfUnit, age = 3, document = signedFirst),
+				listOf(goodList(root, 48), goodList(tsaRoot, 48), goodList(unit, 48)),
+				listOf(answer(hours = 60)),
+			)
+			lab.published[lab.listPath(root)] = listOfRoot(hours = 12)
+
+			listOf(stamperOfUnit, otherStamper).forEach { authority ->
+				listOf(any, TrustedCertificateType.TSA).forEach { type ->
+					val archived = lab.stampedByAnyone(document, authority, made = hoursAgo(50))
+					lab.requests.clear()
+
+					judgedFor(archived, signer, otherRoot to type).shouldPassWithTheAnswer()
+					listRequests() shouldBe listOf(0, 0)
+				}
+			}
+		}
+
+	test("the list of the signer's authority is asked for when no accepted timestamp proves the answer older")
+		.config(timeout = 4.minutes, blockingTest = true) {
+			val tracked = lab.certificate("Tracked signer", issuing, ocspPath = "/nobody", listed = true)
+			val document = lab.withRevocationData(
+				signedAfterResponder(tracked),
+				listOf(oldList, lab.revocationList(tsaRoot, age = 2)),
+				listOf(answer(hours = 60, subject = tracked)),
+			)
+			val revoked = lab.certificate("Revoked stamper", otherRoot, timeStamping = true)
+			lab.published[lab.listPath(otherRoot)] = lab.revocationList(otherRoot, 0, revoked to hoursAgo(6))
+			lab.published[lab.listPath(root)] = listOfRoot(hours = 12)
+
+			listOf(otherStamper to ca, silent to any, revoked to any).forEachIndexed { number, (authority, type) ->
+				val archived = lab.stamped(document, authority, age = 1)
+				lab.requests.clear()
+
+				val signature = judgedFor(archived, tracked, otherRoot to type)
+
+				withClue(number) {
+					signature.indication shouldBe ValidationIndication.TOTAL_PASSED
+					signature.revocations.map { it.method to it.accepted }
+						.shouldContainExactlyInAnyOrder("CRL" to true, "OCSP" to false)
+					listRequests() shouldBe listOf(1, 1)
+				}
+			}
+			lab.requests.clear()
+			judgedFor(lab.stamped(document, otherStamper, age = 1), tracked, otherRoot to any).shouldPassWithTheAnswer()
+			listRequests() shouldBe listOf(1, 0)
+		}
+
+	test("a list in a signature and one that is a minute older than the answer hide nothing either")
+		.config(timeout = 2.minutes, blockingTest = true) {
+			val withList = pdfSignedAsPkcs7(responder, root.certificate, lab.blankPdf(), lists = listOf(oldList))
+			val signedWithList = lab.stamped(withList, stamper, age = 3)
+			val aMinuteAgo = Date(System.currentTimeMillis() - 1.minutes.inWholeMilliseconds)
+			val freshList = TestPki(root.certificate, root.privateKey).buildCrl(aMinuteAgo, lab.day(30)).encoded
+			val listOfTsa = lab.revocationList(tsaRoot, age = 2)
+
+			listOf(
+				lab.signed(lateRevoked, stamper, age = 3, document = signedWithList) to listOf(listOfTsa),
+				signedAfterResponder(lateRevoked) to listOf(freshList, listOfTsa),
+			).forEachIndexed { number, (signed, lists) ->
+				val document = lab.withRevocationData(signed, lists, listOf(answer(subject = lateRevoked)))
+				publishRevocations()
+				lab.published[lab.listPath(root)] = lab.revocationList(root, 0, responder to Date())
+
+				val signature = judgedFor(document, lateRevoked)
+
+				withClue(number) {
+					signature.shouldRestOnTheList()
+					listRequests() shouldBe listOf(1, 1)
+				}
+			}
+		}
+
+	/** [document] extended by DSS to hold revocation data, with [verifier]. */
+	fun extendedWith(verifier: CertificateVerifier, document: ByteArray): ByteArray = PAdESService(verifier).apply {
+		setPdfObjFactory(PdfBoxNativeObjectFactory())
+		setTspSource(mockk<TSPSource>())
+	}.extendDocument(
+		InMemoryDocument(document),
+		PAdESSignatureParameters().apply { signatureLevel = SignatureLevel.PAdES_BASELINE_LT },
+	).openStream().use { it.readBytes() }
+
+	test("neither an extension nor the renewal check relies on a timestamp that the verdict does not accept")
+		.config(timeout = 4.minutes, blockingTest = true) {
+			val config = ResolvedConfig
+				.resolve(GlobalConfig(validation = ValidationConfig(useEuLotl = false)), null, null).shouldBeRight()
+			val telling = lab.withRevocationData(
+				signedAfterResponder(),
+				listOf(listOfRoot(hours = 24), lab.revocationList(tsaRoot, age = 2)),
+				listOf(answer(hours = 60)),
+			)
+
+			(impostors.map { it to false } + (otherStamper to any to true)).forEachIndexed { number, (stamp, proves) ->
+				val (owner, type) = stamp
+				val trust = trusted.toList() + (otherRoot to type)
+				val anchors = trust.map { (leaf, role) -> ResolvedTrustAnchor("", role, leaf.certificate.encoded) }
+				val (verifier) = lab.factory.buildExtendCertificateVerifier(config, anchors)
+				publishRevocations()
+				extendedWith(verifier, lab.stampedByAnyone(hiding, owner, made = hoursAgo(50)))
+				val asked = listRequests()
+				val info = lab.archiving(*trust.toTypedArray())
+					.getDocumentTimestampInfo(lab.stampedByAnyone(telling, owner, made = hoursAgo(50)), config)
+
+				withClue(number) {
+					asked shouldBe if (proves) listOf(0, 0) else listOf(1, 1)
+					info.shouldBeRight().ltMaterialUsable shouldBe proves
+				}
+			}
+		}
+
 	test("signing and extending ask for newer data on a responder once and embed it")
 		.config(timeout = 2.minutes, blockingTest = true) {
 			val config = ResolvedConfig
 				.resolve(GlobalConfig(validation = ValidationConfig(useEuLotl = false)), null, null).shouldBeRight()
 			val anchors = trusted.map { (leaf, type) -> ResolvedTrustAnchor("", type, leaf.certificate.encoded) }
-			val parameters = PAdESSignatureParameters().apply { signatureLevel = SignatureLevel.PAdES_BASELINE_LT }
 
 			listOf(
 				lab.factory.buildSigningCertificateVerifier(config, anchors),
 				lab.factory.buildExtendCertificateVerifier(config, anchors),
 			).forEach { (verifier) ->
 				publishRevocations()
-				val service = PAdESService(verifier).apply {
-					setPdfObjFactory(PdfBoxNativeObjectFactory())
-					setTspSource(mockk<TSPSource>())
-				}
-				val extended = service.extendDocument(InMemoryDocument(hiding), parameters).openStream()
-					.use { it.readBytes() }
-				val asked = listOf(root, issuing).map { issuer -> lab.requests.count { it == lab.listPath(issuer) } }
+				val extended = extendedWith(verifier, hiding)
+				val asked = listRequests()
 				listOf(root, issuing).forEach { lab.published.remove(lab.listPath(it)) }
 
 				asked shouldBe listOf(1, 1)

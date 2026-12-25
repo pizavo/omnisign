@@ -7,6 +7,7 @@ import org.apache.pdfbox.pdmodel.interactive.digitalsignature.PDSignature
 import org.bouncycastle.asn1.DERSet
 import org.bouncycastle.asn1.cms.Attribute
 import org.bouncycastle.asn1.cms.AttributeTable
+import org.bouncycastle.cert.X509CRLHolder
 import org.bouncycastle.cert.jcajce.JcaCertStore
 import org.bouncycastle.cms.CMSProcessableByteArray
 import org.bouncycastle.cms.CMSSignedDataGenerator
@@ -24,6 +25,7 @@ import java.util.Calendar
  *   attributes of a CAdES signature as no ETSI signature at all.
  * @param attributes Attributes signed beside the usual ones.
  * @param dated Whether the signature states when it was made, as a baseline signature has to.
+ * @param lists Revocation lists that the signature carries.
  */
 internal fun pdfSignedAsPkcs7(
 	leaf: TestPki.Leaf,
@@ -32,6 +34,7 @@ internal fun pdfSignedAsPkcs7(
 	subFilter: COSName = PDSignature.SUBFILTER_ADBE_PKCS7_DETACHED,
 	attributes: List<Attribute> = emptyList(),
 	dated: Boolean = true,
+	lists: List<ByteArray> = emptyList(),
 ): ByteArray {
 	val signature = PDSignature().apply {
 		setFilter(PDSignature.FILTER_ADOBE_PPKLITE)
@@ -48,6 +51,7 @@ internal fun pdfSignedAsPkcs7(
 						.build("SHA256withRSA", leaf.privateKey, leaf.certificate)
 				)
 				addCertificates(JcaCertStore(listOf(leaf.certificate, issuer)))
+				lists.forEach { addCRL(X509CRLHolder(it)) }
 			}
 			generator.generate(CMSProcessableByteArray(content.readBytes()), false).encoded
 		}
