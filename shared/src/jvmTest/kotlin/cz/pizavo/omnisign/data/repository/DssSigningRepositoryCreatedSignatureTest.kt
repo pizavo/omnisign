@@ -81,7 +81,7 @@ class DssSigningRepositoryCreatedSignatureTest : FunSpec({
 
 	val signerFile = tempfile(suffix = ".p12").apply { writeBytes(resource("signer.test.p12")) }
 	val signerCertificate = KeyStore.getInstance("PKCS12").run {
-		load(signerFile.inputStream(), password.toCharArray())
+		signerFile.inputStream().use { load(it, password.toCharArray()) }
 		getCertificate(aliases().nextElement()) as X509Certificate
 	}
 	val token = TokenInfo(
