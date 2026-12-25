@@ -40,18 +40,16 @@ class PageComparison : PdfDifferencesFinder by DefaultPdfDifferencesFinder() {
 	val uncompared = mutableSetOf<String>()
 
 	/**
-	 * The pages that one of the two states lacks, and those that the number a document gives for its pages covers in
-	 * one of them only, since a program that goes by this number shows them in that state alone.
+	 * The pages that one of the two states lacks, and those that a program comes to in another way than before (see
+	 * [PageListReader.wayTo]), since it may show them in one state alone.
 	 */
 	override fun getPagesDifferences(
 		signedRevisionReader: PdfDocumentReader,
 		finalRevisionReader: PdfDocumentReader,
 	): List<PdfModification> {
-		val signed = signedRevisionReader.ofPdfBox()
-		val final = finalRevisionReader.ofPdfBox()
-		val given = listOf(signed, final).map { it.pdDocument.numberOfPages }
-		val there = listOf(signed, final).map { it.numberOfPages }
-		return (1..there.max()).filter { it > there.min() || it > given.min() && it <= given.max() }
+		val signed = signedRevisionReader.ofPdfBox() as PageListReader
+		val final = finalRevisionReader.ofPdfBox() as PageListReader
+		return (1..maxOf(signed.numberOfPages, final.numberOfPages)).filter { signed.wayTo(it) != final.wayTo(it) }
 			.map { CommonPdfModification(it) }
 	}
 

@@ -46,16 +46,56 @@ class PageListReaderTest : FunSpec({
 
 	test("what is no page and no part of the tree is left out") {
 		widthsOf(2 to part("99 0 R 5 0 R null 7 [6 0 R] (6) 6 0 R"), *pages) shouldContainExactly listOf(5, 6)
-		widthsOf(2 to part("5 0 R 8 0 R"), 8 to "<</Type/Pages>>", *pages) shouldContainExactly listOf(5)
-		widthsOf(2 to "<</Type/Pages/Kids 5>>", *pages).shouldBeEmpty()
+		widthsOf(2 to part("5 0 R 8 0 R"), 8 to "<</Type/Pages/Kids[]>>", *pages) shouldContainExactly listOf(5)
+		widthsOf(2 to "<</Kids[]>>", *pages).shouldBeEmpty()
 	}
 
 	test("a page counts whatever type it gives, and a part of the tree also without one") {
 		widthsOf(
-			2 to "<</Kids[5 0 R 8 0 R]>>", 5 to "<</MediaBox[0 0 5 100]>>", 8 to "<</Type/X/Kids[6 0 R]>>",
+			2 to "<</Kids[5 0 R 8 0 R]>>", 5 to "<</MediaBox[0 0 5 100]>>", 8 to "<</Kids[6 0 R]>>",
 			6 to "<</Type/X/MediaBox[0 0 6 100]>>",
 		) shouldContainExactly listOf(5, 6)
 		widthsOf(2 to page(8)) shouldContainExactly listOf(8)
+	}
+
+	test("what only some programs take for a page is one, and what it names is read too") {
+		val box = "/MediaBox[0 0 8 100]"
+
+		listOf(
+			"/Type/Page/Kids[]", "/Type/Page/Kids 9 0 R", "/Type/Page/Kids null", "/Type/Page/Kids 5", "/Kids[]",
+			"/Kids 99 0 R", "/Type/X/Kids[]", "/Type(Pages)/Kids[]", "/Type/Pages", "/Type/Pages/Kids null",
+			"/Type/Pages/Kids 5", "/Type/Pages/Kids 99 0 R",
+		).forEach { entries ->
+			withClue(entries) {
+				widthsOf(2 to part("5 0 R 8 0 R 6 0 R"), 8 to "<<$entries$box>>", 9 to "[]", *pages)
+					.shouldContainExactly(5, 8, 6)
+			}
+		}
+		widthsOf(2 to part("5 0 R 8 0 R"), 8 to "<</Type/Page/Kids[6 0 R 7 0 R]$box>>", *pages)
+			.shouldContainExactly(5, 8, 6, 7)
+	}
+
+	test("the way to a page tells its number by the sizes the tree gives, and whether everybody takes it for one") {
+		/** The ways to all pages of the document with [objects], and to the one after the last. */
+		fun waysIn(vararg objects: Pair<Int, String>) =
+			reading(*objects) { reader -> (1..reader.numberOfPages + 1).map(reader::wayTo) }
+
+		waysIn(2 to part("5 0 R 6 0 R", 2), *pages) shouldContainExactly listOf(1L to true, 2L to true, null)
+		waysIn(2 to part("5 0 R 6 0 R", 1), *pages) shouldContainExactly listOf(1L to true, null to true, null)
+		mapOf(
+			1 to listOf(1L, null, 2L), 2 to listOf(1L, 2L, 3L), 3 to listOf(1L, 2L, null), 0 to listOf(null, null, 1L),
+		).forEach { (count, numbers) ->
+			withClue(count) {
+				waysIn(2 to part("8 0 R 7 0 R", 3), 8 to part("5 0 R 6 0 R", count), *pages) shouldContainExactly
+					numbers.map { it to true } + null
+			}
+		}
+		listOf("/Type/Page", "").forEach {
+			waysIn(2 to part("8 0 R"), 8 to "<<$it>>") shouldContainExactly listOf(1L to true, null)
+		}
+		listOf("/Type/Page/Kids[]", "/Type/Page/Kids null", "/Type/X", "/Type/Pages", "/Type(Page)").forEach {
+			withClue(it) { waysIn(2 to part("8 0 R"), 8 to "<<$it>>") shouldContainExactly listOf(1L to false, null) }
+		}
 	}
 
 	test("a part of the tree that lies within itself is left out there, and one that is named again is not") {

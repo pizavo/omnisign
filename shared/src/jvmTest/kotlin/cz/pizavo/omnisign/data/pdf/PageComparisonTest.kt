@@ -160,6 +160,34 @@ class PageComparisonTest : FunSpec({
 		missing(3 to 1, 4 to 2) shouldContainExactly listOf(2, 4)
 	}
 
+	test("a page is told apart in whatever way only some programs see it") {
+		/** What is missing between two documents with [objects], whose pages [signed] and [final] name. */
+		fun missing(signed: String, final: String, vararg objects: Pair<Int, String>): List<Int> {
+			val (before, now) = listOf(signed, final).map { tree ->
+				PageListReader(
+					InMemoryDocument(HandwrittenPdf(2 to "<</Type/Pages$tree>>", *objects).plain()), null,
+					PAdESUtils.DEFAULT_PDF_MEMORY_USAGE_SETTING,
+				)
+			}
+			return before.use { now.use { PageComparison().getPagesDifferences(before, now).map { it.page } } }
+		}
+		val plain = "<</Type/Page/MediaBox[0 0 9 9]>>"
+
+		listOf("/Type/Page/Kids[]", "/Type/Page/Kids null", "/Kids[]", "/Type/X/Kids[]", "/Type/Pages").forEach { odd ->
+			val objects = arrayOf(3 to plain, 4 to plain, 5 to "<<$odd/MediaBox[0 0 9 9]>>")
+			withClue(odd) {
+				missing("/Kids[3 0 R 4 0 R]/Count 2", "/Kids[3 0 R 4 0 R 5 0 R]/Count 3", *objects) shouldBe listOf(3)
+				missing("/Kids[3 0 R 4 0 R]/Count 2", "/Kids[3 0 R 5 0 R]/Count 2", *objects) shouldBe listOf(2)
+				missing("/Kids[3 0 R 5 0 R]/Count 2", "/Kids[3 0 R 5 0 R]/Count 2", *objects).shouldBeEmpty()
+			}
+		}
+		listOf(1, 2).map { "<</Type/Pages/Kids[3 0 R 4 0 R]/Count $it>>" }.let { (one, two) ->
+			val objects = arrayOf(3 to plain, 4 to plain, 5 to one, 6 to two)
+			missing("/Kids[6 0 R 4 0 R]/Count 3", "/Kids[5 0 R 4 0 R]/Count 3", *objects) shouldBe listOf(2, 3)
+			missing("/Kids[6 0 R 4 0 R]/Count 3", "/Kids[6 0 R 4 0 R]/Count 9", *objects).shouldBeEmpty()
+		}
+	}
+
 	test("two annotations in the same place are told apart by the one that lies on top") {
 		/** A document with an annotation in each of [grays], one on top of the other. */
 		fun stacked(vararg grays: String) = document { grays.map { stamp(10f, it) } }

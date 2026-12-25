@@ -156,6 +156,24 @@ class UncomparedStateTest : FunSpec({
 		}
 	}
 
+	test("a page that was added fails the signature also when only some programs take it for one") {
+		assertSoftly {
+			listOf(
+				"no other pages below it" to { page: COSDictionary -> page.setItem(COSName.KIDS, COSArray()) },
+				"the type of a list" to { page: COSDictionary -> page.setItem(COSName.TYPE, COSName.PAGES) },
+			).forEach { (what, change) ->
+				val added = signed.withPage(count = 3).changed {
+					listOf(getPage(2).cosObject.also(change))
+				}
+				val signature = added.report().signatures.single()
+				withClue("$what: ${signature.errors} ${signature.warnings}") {
+					signature.indication shouldBe ValidationIndication.TOTAL_FAILED
+					signature.subIndication shouldBe "FORMAT_FAILURE"
+				}
+			}
+		}
+	}
+
 	test("a page that a changed number of pages hides or shows fails the signature") {
 		/** This document, which says it has [count] pages now. */
 		fun ByteArray.claiming(count: Int) = changed { claim(count); listOf(pages.cosObject) }

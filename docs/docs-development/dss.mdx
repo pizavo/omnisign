@@ -538,8 +538,12 @@ too, for each object, piece of a stream and field above another. `CostlyPagesTes
 
 DSS takes the number of pages from what the document gives, and PDFBox fails to find a page that is
 named there but does not exist. `PageListReader` therefore reads the page tree once and goes by the
-pages it finds. `PageComparison` looks at the number only to compare it: a page that it covers in one
-state alone counts as added or taken away, as some programs show no more pages than the number says.
+pages it finds. Programs do not agree on what is a page when the type of a part of the tree says one
+thing and its `/Kids` another: PDFBox and Chrome go by `/Kids`, pdf.js and MuPDF by the type first. So
+whatever one of them takes for a page is one here. `wayTo` tells of each page whether they all agree on
+it, and under which number a program finds it that goes by the sizes the parts of the tree give. A page
+counts as added or taken away when it is there in one state alone or when that differs, since a program
+may then show it in one state alone.
 When the comparison fails all the same, DSS logs that and leaves the changes out of the report, for that
 signature and all after it. `WorkCheckingPdfSignatureService` compares each signature and each document
 timestamp on its own instead. One that could not be compared counts as one whose pages all differ, if

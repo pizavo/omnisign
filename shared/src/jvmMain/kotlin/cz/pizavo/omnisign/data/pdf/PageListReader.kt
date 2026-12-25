@@ -15,7 +15,8 @@ import org.apache.pdfbox.pdmodel.PDPage
  * number of pages that every part of the page tree gives for itself, and fails when such a number is wrong. Here the
  * whole tree is read once instead, and what it says about its size does not matter; [PageComparison] looks at that. A
  * page that the tree names several times is as many pages, since a program shows it as often, and a part that lies
- * within itself is left out there.
+ * within itself is left out there. Programs do not agree on what is a page where the entries of one contradict each
+ * other. All that some of them show as a page is one here, so that nobody can add one that a validation does not see.
  */
 internal class PageListReader(document: DSSDocument, password: String?, memory: PdfMemoryUsageSetting) :
 	PdfBoxDocumentReader(document, password, memory) {
@@ -26,37 +27,63 @@ internal class PageListReader(document: DSSDocument, password: String?, memory: 
 
 	override fun getNumberOfPages(): Int = pages.size
 
-	override fun getPDPage(page: Int): PDPage = PDPage(pages[page - 1])
+	override fun getPDPage(page: Int): PDPage = PDPage(pages[page - 1].dictionary)
 
 	/**
-	 * The pages in their order. Every step on the way counts in [meter], as a few parts that each name another one
-	 * several times make up any number of pages.
+	 * How programs come to the [page], or `null` if there is none with this number: the number it has for a program
+	 * that skips parts of the tree by the number of pages each part gives, if such a program finds it at all, and
+	 * whether every program takes it for a page.
 	 */
-	private fun readPages(meter: ObjectMeter): List<COSDictionary> {
-		val found = mutableListOf<COSDictionary>()
+	fun wayTo(page: Int): Pair<Long?, Boolean>? = pages.getOrNull(page - 1)?.let { it.number to it.isPlain }
+
+	/**
+	 * The pages in their order, and with them whatever only some programs take for one. Every step on the way counts in
+	 * [meter], as a few parts that each name another one several times make up any number of pages.
+	 */
+	private fun readPages(meter: ObjectMeter): List<Leaf> {
+		val found = mutableListOf<Leaf>()
 		val above = mutableSetOf<COSDictionary>()
-		val read = DeepRecursiveFunction<COSDictionary, Unit> { part ->
+		var passed = 0L
+		val read = DeepRecursiveFunction<Pair<COSDictionary, Long>, Unit> { (part, last) ->
 			meter.add(STEP)
-			if (!part.isTreePart()) {
-				found += part
-			} else if (above.add(part)) {
-				part.getCOSArray(COSName.KIDS)?.forEach { kid ->
+			val kids = part.getCOSArray(COSName.KIDS)
+			if (kids == null || !part.isOnlyTreePart()) {
+				passed++
+				found += Leaf(part, passed.takeIf { it <= last }, part.isPlainPage())
+			}
+			if (kids != null && above.add(part)) {
+				val end = passed + part.getInt(COSName.COUNT, 0)
+				kids.forEach { kid ->
 					val named = if (kid is COSObject) kid.`object` else kid
-					if (named is COSDictionary) callRecursive(named)
+					if (named is COSDictionary) callRecursive(named to minOf(last, end))
 				}
+				passed = end
 				above -= part
 			}
 		}
-		pdDocument.documentCatalog.cosObject.getCOSDictionary(COSName.PAGES)?.let(read::invoke)
+		pdDocument.documentCatalog.cosObject.getCOSDictionary(COSName.PAGES)?.let { read(it to Long.MAX_VALUE) }
 		return found
 	}
 
-	/** Whether this is a part of the page tree and no page. PDFBox tells them apart in the same way. */
-	private fun COSDictionary.isTreePart(): Boolean =
-		getCOSName(COSName.TYPE) == COSName.PAGES || containsKey(COSName.KIDS)
+	/**
+	 * Whether every program takes this, which names other parts of the tree, for a part of it and no page. PDFBox and
+	 * Chrome go by what it names, MuPDF, pdf.js and others by its type first.
+	 */
+	private fun COSDictionary.isOnlyTreePart(): Boolean = when (getDictionaryObject(COSName.TYPE)) {
+		COSName.PAGES -> true
+		null -> !containsKey(COSName.MEDIA_BOX)
+		else -> false
+	}
+
+	/** Whether every program takes this for a page. */
+	private fun COSDictionary.isPlainPage(): Boolean =
+		getDictionaryObject(COSName.TYPE).let { it == null || it == COSName.PAGE } && !containsKey(COSName.KIDS)
+
+	/** A page with its [dictionary], as [wayTo] tells of it. */
+	private class Leaf(val dictionary: COSDictionary, val number: Long?, val isPlain: Boolean)
 
 	private companion object {
 		/** What a page takes in the list, and in those DSS makes of the pages while it compares two states. */
-		const val STEP = 64L
+		const val STEP = 128L
 	}
 }
