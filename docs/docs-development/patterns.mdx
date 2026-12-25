@@ -53,8 +53,8 @@ The `domain/port/` package is named after the pattern. It holds the interfaces `
 concrete class, `ConfigSerializerRegistry`, which is the dispatcher over the `ConfigSerializer` port
 rather than a port itself.
 
-**Problem.** Scheduling a renewal job means `schtasks` on Windows, `systemd` timers on Linux, and
-`launchd` on macOS. None of that may appear in the domain.
+**Problem.** Scheduling a renewal job means the Task Scheduler on Windows, `systemd` timers on Linux,
+and `launchd` on macOS. None of that may appear in the domain.
 
 `SchedulerPort` is the port. `SchedulerPortAdapter` is the adapter, delegating to an
 `OsSchedulerService` — one of `WindowsTaskSchedulerService`, `SystemdSchedulerService`, or
