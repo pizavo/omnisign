@@ -5,7 +5,7 @@ import kotlin.time.Instant
 /**
  * Certificate entry from a token.
  *
- * @property alias Certificate alias identifier.
+ * @property alias Certificate alias identifier, which no other certificate listed with this one has.
  * @property subjectDN Distinguished name of the certificate subject, as RFC 2253 writes it
  *   (`X500Principal.getName()`), the form [alias] takes its common name from.
  * @property issuerDN Distinguished name of the certificate issuer, in the same form.
@@ -30,6 +30,12 @@ import kotlin.time.Instant
  * @property keyAlgorithm Name of the algorithm of the certificate's key, such as `RSA` or `EC`, or
  *   `null` when it is unknown.
  * @property keySize Size of the certificate's key in bits, or `null` when it is unknown.
+ * @property otherAliases Further aliases that name this certificate and no other one listed with it,
+ *   such as one an earlier version listed it under.
+ * @property sharedAliases Aliases that name this certificate and another one listed with it, so that
+ *   neither can be chosen by them.
+ * @property fingerprint The SHA-256 fingerprint of the certificate in lower-case hexadecimal digits, which tells
+ *   it from any other one, or `null` when it is unknown.
  */
 data class CertificateEntry(
     val alias: String,
@@ -45,4 +51,7 @@ data class CertificateEntry(
     val pkcs11SlotId: Long? = null,
     val keyAlgorithm: String? = null,
     val keySize: Int? = null,
+    val otherAliases: Set<String> = emptySet(),
+    val sharedAliases: Set<String> = emptySet(),
+    val fingerprint: String? = null,
 )

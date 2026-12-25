@@ -1873,6 +1873,34 @@ class SigningViewModelTest : FunSpec({
 		}
 	}
 
+	test("signing names the selected certificate by its fingerprint and slot, so that no other one can sign") {
+		runTest(testDispatcher) {
+			val first = sampleCert.copy(alias = "first", tokenType = "PKCS11", pkcs11SlotId = 1L, fingerprint = "aa")
+			val second = first.copy(alias = "second", pkcs11SlotId = 2L, fingerprint = "bb")
+			coEvery { signingRepository.listAvailableCertificates(false) } returns
+					CertificateDiscoveryResult(certificates = listOf(first, second)).right()
+			val parameters = slot<SigningParameters>()
+			coEvery { signingRepository.signDocument(capture(parameters)) } returns
+					SigningResult(
+						outputBytes = ByteArray(0),
+						outputName = "test-signed.pdf",
+						signatureId = "sig-1",
+						signatureLevel = "PADES_BASELINE_B",
+					).right()
+
+			val vm = newViewModel()
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.updateState { it.copy(selectedAlias = "second") }
+			vm.sign()
+			advanceUntilIdle()
+
+			parameters.captured.certificateAlias shouldBe "second"
+			parameters.captured.certificateFingerprint shouldBe "bb"
+			parameters.captured.certificateSlotId shouldBe 2L
+		}
+	}
+
 	test("a certificate imported under an alias already listed replaces the listed one, and signs from its own file") {
 		runTest(testDispatcher) {
 			coEvery { signingRepository.listAvailableCertificates(false) } returns

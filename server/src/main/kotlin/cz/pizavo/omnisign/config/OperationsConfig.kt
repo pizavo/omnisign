@@ -19,9 +19,10 @@ package cz.pizavo.omnisign.config
  * @property certificateAliases When non-null, only these certificate aliases may be used
  *   for signing via the API. Provides defense-in-depth so that personal certificates
  *   installed on the server are never accidentally exposed. Aliases match exactly, in the form
- *   `GET /api/v1/certificates` lists them (`<CN>-<serialHex>@<source id>`), not a label given to
- *   the key. A sign request that names no alias signs with the only listed alias, and is rejected
- *   when the list holds several. When `null` and
+ *   `GET /api/v1/certificates` lists them (`<CN>-<serialHex>@<source id>`, with a short fingerprint
+ *   after the serial number where two certificates of one source share the rest), not a label given to
+ *   the key. An alias that two certificates share allows neither. A sign request that names no alias
+ *   signs with the only listed alias, and is rejected when the list holds several. When `null` and
  *   [AllowedOperation.SIGN] is in [allowed], all discovered signing certificates are
  *   available. An explicitly empty list while SIGN is enabled is rejected at startup by
  *   [validateOperationsConfig] — it would permit no certificate at all. Meaningless when

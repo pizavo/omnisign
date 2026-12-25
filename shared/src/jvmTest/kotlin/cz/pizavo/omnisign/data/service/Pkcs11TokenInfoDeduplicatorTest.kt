@@ -10,7 +10,8 @@ import io.kotest.matchers.shouldBe
 /**
  * Verifies [Pkcs11TokenInfoDeduplicator]: the serial-based collapse, the
  * direct-before-proxy-before-CryptoTokenKit-bridge ordering, the "identities required" rule,
- * proxy-path and bridge recognition, and serial normalisation.
+ * proxy-path and bridge recognition, serial normalisation, and the mark on a token that its library
+ * presents in several slots.
  */
 class Pkcs11TokenInfoDeduplicatorTest : FunSpec({
 
@@ -71,6 +72,28 @@ class Pkcs11TokenInfoDeduplicatorTest : FunSpec({
 		)
 
 		tokens.shouldHaveSize(1)
+	}
+
+	test("buildTokenInfoList marks the token that its own library presents in several slots, and no other") {
+		val d = Pkcs11TokenInfoDeduplicator()
+
+		val tokens = d.buildTokenInfoList(
+			listOf(
+				Triple(
+					"Lib A",
+					"/a.so",
+					listOf(
+						id("Dual", "SN1", "/a.so").copy(slotId = 1),
+						id("Dual PIN 2", "sn1 ", "/a.so").copy(slotId = 2),
+						id("Single", "SN2", "/a.so").copy(slotId = 3),
+					),
+				),
+				Triple("Lib B", "/b.so", listOf(id("Single", "SN2", "/b.so"))),
+			)
+		)
+
+		tokens.map { Triple(it.name, it.pkcs11SlotId, it.severalSlots) } shouldBe
+			listOf(Triple("Dual", 1L, true), Triple("Single", 3L, false))
 	}
 
 	test("buildTokenInfoList prefers a direct path over the p11-kit proxy for the same serial") {

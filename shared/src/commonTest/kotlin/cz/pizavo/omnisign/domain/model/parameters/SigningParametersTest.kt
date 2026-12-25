@@ -10,13 +10,15 @@ import cz.pizavo.omnisign.domain.model.config.service.OcspConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 
 /**
  * Verifies that [SigningParameters] prints none of the passwords it carries, its own or those of the configuration
- * it was resolved with, and that it tells an empty keystore password from none.
+ * it was resolved with, and that it tells an empty keystore password from none and one chosen certificate from
+ * another.
  */
 class SigningParametersTest : FunSpec({
 
@@ -53,5 +55,16 @@ class SigningParametersTest : FunSpec({
 		val none = SigningParameters(inputBytes = byteArrayOf(1), inputName = "contract.pdf")
 
 		none.copy(keystorePassword = "".sensitive()) shouldNotBe none
+	}
+
+	test("two certificates that share an alias are told apart by their fingerprints") {
+		val first = SigningParameters(
+			inputBytes = byteArrayOf(1), inputName = "contract.pdf", certificateAlias = "Jan-1f@card",
+			certificateFingerprint = "aa",
+		)
+
+		first.copy(certificateFingerprint = "bb") shouldNotBe first
+		first.copy(inputBytes = byteArrayOf(1)) shouldBe first
+		first.copy(inputBytes = byteArrayOf(1)).hashCode() shouldBe first.hashCode()
 	}
 })

@@ -185,6 +185,13 @@ sealed interface SigningError : OperationError, LocalizableError {
 			TokenAccessError(LocalizableText.of(MessageKey.SIGNING_NO_CERT_FOUND_FOR_ALIAS, alias))
 
 		/**
+		 * The requested [alias] names more than one certificate of its token, which is refused rather than
+		 * guessed at. [certificates] lists them, each by the alias of its own and its issuer.
+		 */
+		fun aliasNotUnique(alias: String, certificates: String): InvalidParameters =
+			InvalidParameters(LocalizableText.of(MessageKey.SIGNING_ALIAS_NOT_UNIQUE, alias, certificates))
+
+		/**
 		 * The PKCS#12 file holds more than one key, and no alias names the one to sign with, which is refused
 		 * rather than guessed at.
 		 */

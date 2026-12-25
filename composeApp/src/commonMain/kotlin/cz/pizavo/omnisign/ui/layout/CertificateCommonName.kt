@@ -8,7 +8,8 @@ import cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo
  * display in the certificate dropdown.
  *
  * Display-only: the certificate's identity for selection and signing-key resolution stays
- * the full unique [AvailableCertificateInfo.alias] (`CN-<serialHex>@<sourceId>`), so two
+ * the full unique [AvailableCertificateInfo.alias] (`CN-<serialHex>@<sourceId>`, with a short
+ * fingerprint after the serial number where two certificates of one source share that), so two
  * certificates that share a subject CN (a renewal overlap, or the same cert on two
  * sources) remain unambiguously resolvable even though they show the same name here — the
  * row disambiguates them visually by validity and source instead.
@@ -16,10 +17,10 @@ import cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo
  * Delegates extraction to [commonNameOf] — the single CN-from-DN implementation shared
  * with the signing-critical alias derivation, which reads the same RFC 2253 form of the
  * subject that [AvailableCertificateInfo.subjectDN] holds, so display and identity always
- * agree.  When the subject has no `CN=` RDN, or an empty one, the full subject DN is
+ * agree.  When the subject has no `CN=` RDN, or a blank one, the full subject DN is
  * returned so the label is never blank.
  *
  * @return The subject common name, or the full subject DN when no usable `CN=` is present.
  */
 internal fun AvailableCertificateInfo.commonName(): String =
-	commonNameOf(subjectDN)?.takeIf { it.isNotEmpty() } ?: subjectDN
+	commonNameOf(subjectDN) ?: subjectDN

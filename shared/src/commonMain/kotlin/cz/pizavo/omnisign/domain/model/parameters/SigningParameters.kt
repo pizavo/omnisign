@@ -25,6 +25,10 @@ import cz.pizavo.omnisign.domain.model.value.Sensitive
  *   available on JVM, or the only key of a [keystoreFile], and is refused for a keystore that holds
  *   several. On web, null leaves the choice to the server, which signs with its only allowed alias,
  *   or without an allowlist as the JVM does, and rejects the request when it allows several.
+ * @property certificateFingerprint The SHA-256 fingerprint of the chosen certificate, as the listing gave it
+ *   ([cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo.fingerprint]). With it, no other
+ *   certificate signs, even when [certificateAlias] names one more; null leaves the choice to the alias.
+ *   JVM-only: set by the desktop signing dialog, and ignored by the web target.
  * @property certificateSlotId For a PKCS#11 selection, the slot the chosen certificate lives in,
  *   so signing pins to the slot holding its private key on cards that present several
  *   token-present slots; null lets sign-time resolution locate the slot by [certificateAlias].
@@ -70,6 +74,7 @@ data class SigningParameters(
 	val inputBytes: ByteArray,
 	val inputName: String,
 	val certificateAlias: String? = null,
+	val certificateFingerprint: String? = null,
 	val certificateSlotId: Long? = null,
 	val keystoreFile: String? = null,
 	val keystorePassword: Sensitive<String>? = null,
@@ -93,6 +98,7 @@ data class SigningParameters(
 		return inputName == other.inputName &&
 			inputBytes.contentEquals(other.inputBytes) &&
 			certificateAlias == other.certificateAlias &&
+			certificateFingerprint == other.certificateFingerprint &&
 			certificateSlotId == other.certificateSlotId &&
 			keystoreFile == other.keystoreFile &&
 			keystorePassword == other.keystorePassword &&
@@ -115,6 +121,7 @@ data class SigningParameters(
 		var result = inputBytes.contentHashCode()
 		result = 31 * result + inputName.hashCode()
 		result = 31 * result + (certificateAlias?.hashCode() ?: 0)
+		result = 31 * result + (certificateFingerprint?.hashCode() ?: 0)
 		result = 31 * result + (certificateSlotId?.hashCode() ?: 0)
 		result = 31 * result + (keystoreFile?.hashCode() ?: 0)
 		result = 31 * result + (keystorePassword?.hashCode() ?: 0)

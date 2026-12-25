@@ -16,7 +16,16 @@ lists its certificates instead, as the [next section](#certificates-of-a-pkcs12-
 The **alias** shown here is the value to pass to [`sign --certificate <alias>`](sign). Its common
 name stands as the certificate holds it, where the subject escapes some characters with a backslash:
 the certificate whose subject is `CN=ACME\, s.r.o.,O=ACME,C=CZ` has an alias such as
-`ACME, s.r.o.-1f@windows-my`. Put such an alias in quotes on the command line.
+`ACME, s.r.o.-1f@windows-my`. Put such an alias in quotes on the command line. A certificate whose
+subject has no common name, or an empty one, is listed as `certificate-1f@windows-my`.
+
+An alias names a certificate by its common name, its serial number and the token or store that holds
+it. When two certificates of one token or store share the name and the number, as certificates from
+two issuers can, a short fingerprint after the serial number tells them apart:
+`Jan Novák-1f.3fa9c0d1@windows-my` and `Jan Novák-1f.77b2e04c@windows-my`. `sign` refuses the alias
+without the fingerprint while both are there, and its error lists the aliases and issuers of both. It
+does so after the PIN when the token shows one of the two only then. The alias with the fingerprint
+keeps working when only one of them is left.
 
 ```bash
 omnisign certificates list
@@ -43,8 +52,10 @@ If your token is not detected, register its PKCS#11 middleware library with
 
 A PKCS#12 file can hold several keys. OmniSign names the certificate of each
 `<common name>-<serial number in hex>@keystore-<file name>`; a label you gave the key yourself never
-matches. `sign --keystore` signs with the file's only key when `--certificate` is left out, and refuses
-a file that holds more than one key without it, so list the aliases and pass the one to sign with:
+matches. Two certificates of a file that share both have a short fingerprint after the serial number,
+as [on a token](#certificates-list). `sign --keystore` signs with the file's only key when
+`--certificate` is left out, and refuses a file that holds more than one key without it, so list the
+aliases and pass the one to sign with:
 
 ```bash
 omnisign certificates list --keystore signer.p12

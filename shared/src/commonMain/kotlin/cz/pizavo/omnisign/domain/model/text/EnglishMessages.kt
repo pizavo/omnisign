@@ -108,6 +108,9 @@ internal object EnglishMessages {
 			"No suitable certificate found"
 		MessageKey.SIGNING_NO_CERT_FOUND_FOR_ALIAS ->
 			"No suitable certificate found for alias '%1\$s'"
+		MessageKey.SIGNING_ALIAS_NOT_UNIQUE ->
+			"Alias '%1\$s' names more than one certificate: %2\$s. Choose one of them by its own alias, shown here " +
+				"with the certificate's issuer in brackets"
 		MessageKey.SIGNING_KEYSTORE_CERT_REQUIRED ->
 			"The PKCS#12 file holds more than one key, so the alias of the certificate to sign with is required"
 		MessageKey.SIGNING_REMOTE_SIGNING_FAILED ->

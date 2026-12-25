@@ -15,6 +15,8 @@ import cz.pizavo.omnisign.domain.model.config.enums.TokenType
  *   SunPKCS11 provider to the correct slot when constructing `Pkcs11SignatureToken`; without
  *   it, DSS defaults to slot 0, which fails on aggregator modules such as p11-kit-proxy where
  *   slot 0 is typically not the user-PIN-protected slot.  Null for non-PKCS#11 tokens.
+ * @property severalSlots Whether the library presents this PKCS#11 token in more slots than the one it is
+ *   pinned to, each of which may hold other certificates.
  */
 data class TokenInfo(
     val id: String,
@@ -23,4 +25,5 @@ data class TokenInfo(
     val path: String? = null,
     val requiresPin: Boolean = true,
     val pkcs11SlotId: Long? = null,
+    val severalSlots: Boolean = false,
 )

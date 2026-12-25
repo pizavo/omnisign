@@ -416,9 +416,9 @@ class SigningViewModel(
 	 * A certificate already listed under the alias of one of them is dropped from the list: one
 	 * imported before from this file, or from another file of the same name that holds a
 	 * certificate with the same common name and serial number, as the alias names the file by its
-	 * name only. Of two certificates in the file under one alias, only the first is listed, as
-	 * signing picks the first. The entry the list shows under an alias is then the one [sign]
-	 * signs with.
+	 * name only. Two certificates of the file have an alias each, so entries of the file under one
+	 * alias hold the same certificate, and only the first is listed. The entry the list shows under
+	 * an alias is then the one [sign] signs with.
 	 *
 	 * The best of the file's certificates, in [signingCertificateOrder], is then selected, as
 	 * [unlockToken] selects the best of the token's, so that the file just imported is the one Sign
@@ -486,7 +486,8 @@ class SigningViewModel(
 	 *
 	 * A certificate imported by [loadPkcs12File] signs from its file, given as
 	 * [SigningParameters.keystoreFile], which asks for the file's password again; any other is
-	 * looked up among the tokens.
+	 * looked up among the tokens. Either way no certificate signs but the one the dialog showed, given by
+	 * its fingerprint.
 	 */
 	fun sign() {
 		val ready = _state.value as? SigningDialogState.Ready ?: return
@@ -499,13 +500,13 @@ class SigningViewModel(
 
 		viewModelScope.launch {
 			withContext(ioDispatcher) {
-				val selectedSlot = ready.certificates
-					.firstOrNull { it.alias == ready.selectedAlias }?.pkcs11SlotId
+				val selected = ready.certificates.firstOrNull { it.alias == ready.selectedAlias }
 				val parameters = SigningParameters(
 					inputBytes = document.data,
 					inputName = document.name,
 					certificateAlias = ready.selectedAlias,
-					certificateSlotId = selectedSlot,
+					certificateFingerprint = selected?.fingerprint,
+					certificateSlotId = selected?.pkcs11SlotId,
 					keystoreFile = ready.selectedAlias?.let(ready.importedKeystores::get),
 					hashAlgorithm = ready.hashAlgorithm ?: config.hashAlgorithm,
 					signatureLevel = ready.effectiveSignatureLevel,

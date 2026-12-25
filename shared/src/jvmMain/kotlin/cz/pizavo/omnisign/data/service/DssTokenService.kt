@@ -265,7 +265,7 @@ class DssTokenService(
 	 */
 	private suspend fun unlockedCertificates(tokenInfo: TokenInfo): List<CertificateEntry>? {
 		if (tokenInfo.type != TokenType.PKCS11) return null
-		return sessionCache.get(tokenInfo.id)?.keys?.map { buildCertificateEntry(it.certificate.certificate, tokenInfo) }
+		return sessionCache.get(tokenInfo.id)?.keys?.let { certificateEntries(it, tokenInfo) }
 	}
 
 	/**
@@ -306,7 +306,7 @@ class DssTokenService(
 			val session = sessionCache.get(tokenInfo.id)
 				?: notAnswering(tokenInfo)?.let { return@withLock it.left() }
 				?: unlock(tokenInfo, password)
-			session.keys.map { buildCertificateEntry(it.certificate.certificate, tokenInfo) }.right()
+			certificateEntries(session.keys, tokenInfo).right()
 		} catch (e: CancellationException) {
 			throw e
 		} catch (e: Exception) {
@@ -421,7 +421,8 @@ class DssTokenService(
 	 * certificates are private objects would be listed as locked again after it was unlocked, and
 	 * unlocking it again would ask for a PIN that its open session leaves unchecked. The public
 	 * certificates the probe lists then follow, those already listed from the session left out, as
-	 * they have the same alias.
+	 * they have the same alias. The aliases are told apart among all of them ([CertificateAliases]), in
+	 * whichever slot each was found.
 	 *
 	 * The public ones are read by [publicCertificates]. It runs the out-of-process `--certs` probe
 	 * ([Pkcs11Prober.runCertProbe]) so a misbehaving
@@ -450,16 +451,17 @@ class DssTokenService(
 		tokenInfo: TokenInfo,
 	): OperationResult<List<CertificateEntry>> {
 		if (tokenInfo.type != TokenType.PKCS11) return emptyList<CertificateEntry>().right()
-		val unlocked = unlockedCertificates(tokenInfo).orEmpty()
-		return (unlocked + publicCertificates(tokenInfo)).distinctBy { it.alias }.right()
+		val unlocked = sessionCache.get(tokenInfo.id)?.keys.orEmpty().inPinnedSlot(tokenInfo)
+		return locatedEntries(unlocked + publicCertificates(tokenInfo), tokenInfo).distinctBy { it.alias }.right()
 	}
 
 	/**
 	 * The certificates the `--certs` probe lists as public objects in the slots of the PKCS#11
-	 * token [tokenInfo], as [listCertificatesNoLogin] describes, or an empty list when the token's
-	 * id carries no serial or a blank one, or the probe fails.
+	 * token [tokenInfo], as [listCertificatesNoLogin] describes, each with the exact slot it was
+	 * enumerated in, or an empty list when the token's id carries no serial or a blank one, or the
+	 * probe fails.
 	 */
-	private fun publicCertificates(tokenInfo: TokenInfo): List<CertificateEntry> {
+	private fun publicCertificates(tokenInfo: TokenInfo): List<Pair<X509Certificate, Long?>> {
 		val libraryPath = tokenInfo.path ?: return emptyList()
 		val serial = tokenInfo.pkcs11TokenSerial()?.let(::normalizeSerial)?.takeIf { it.isNotEmpty() }
 			?: return emptyList()
@@ -471,7 +473,7 @@ class DssTokenService(
 					.mapTo(mutableSetOf()) { it.slotId }
 				parseProbeNoLoginCerts(result.stdout)
 					.filter { it.slotId in ownSlots }
-					.map { it.toCertificateEntry(tokenInfo) }
+					.map { it.certificate to it.slotId }
 			} else {
 				emptyList()
 			}
@@ -524,7 +526,7 @@ class DssTokenService(
 		return try {
 			val token = createDssToken(tokenInfo, password)
 			val certificates = try {
-				token.keys.map { buildCertificateEntry(it.certificate.certificate, tokenInfo) }
+				certificateEntries(token.keys, tokenInfo)
 			} catch (e: Throwable) {
 				runCatching { token.close() }.exceptionOrNull()?.let(e::addSuppressed)
 				throw e
@@ -537,62 +539,58 @@ class DssTokenService(
 	}
 
 	/**
-	 * Build a [CertificateEntry] for [certToken] read from [tokenInfo], deriving the deterministic
-	 * alias, DN strings, validity window, key usages, and QC-statement flags.  Shared by the
-	 * logged-in enumeration paths ([loadCertificatesInternal] and [loadCertificatesUnlocking]) so
-	 * a certificate listed at unlock time resolves to the same alias the signature matches.
+	 * Build a [CertificateEntry] for the certificate of each of [keys], read together from [tokenInfo] at the slot
+	 * it is pinned to.  Shared by the logged-in enumeration paths ([loadCertificatesInternal],
+	 * [loadCertificatesUnlocking] and [unlockedCertificates]), so a certificate listed at unlock time resolves to
+	 * the same alias the signature matches.
 	 */
-	private fun buildCertificateEntry(certToken: X509Certificate, tokenInfo: TokenInfo): CertificateEntry {
-		val (isQualified, isQscd) = extractQcStatements(certToken)
-		return CertificateEntry(
-			alias = pkcs11CertAlias(certToken, tokenInfo),
-			subjectDN = certToken.subjectX500Principal.name,
-			issuerDN = certToken.issuerX500Principal.name,
-			serialNumber = certToken.serialNumber.toString(),
-			validFrom = certToken.notBefore.toKotlinInstant(),
-			validTo = certToken.notAfter.toKotlinInstant(),
-			keyUsages = extractKeyUsages(certToken.keyUsage),
-			tokenInfo = tokenInfo,
-			isQualified = isQualified,
-			isQscd = isQscd,
-			pkcs11SlotId = tokenInfo.pkcs11SlotId,
-			keyAlgorithm = certToken.publicKey.algorithm,
-			keySize = keySizeOf(certToken),
-		)
+	private fun certificateEntries(keys: List<DSSPrivateKeyEntry>, tokenInfo: TokenInfo): List<CertificateEntry> =
+		locatedEntries(keys.inPinnedSlot(tokenInfo), tokenInfo)
+
+	/** The certificate of each of these keys, with the slot that [tokenInfo] is pinned to. */
+	private fun List<DSSPrivateKeyEntry>.inPinnedSlot(tokenInfo: TokenInfo): List<Pair<X509Certificate, Long?>> =
+		map { it.certificate.certificate to tokenInfo.pkcs11SlotId }
+
+	/**
+	 * Build a [CertificateEntry] for each of [certificates], all those listed together from [tokenInfo], each
+	 * with the slot it was found in, or null outside PKCS#11, deriving the deterministic aliases
+	 * ([CertificateAliases]), DN strings, validity window, key usages, and QC-statement flags.
+	 *
+	 * [CertificateEntry.pkcs11SlotId] is the exact slot a certificate was found in, so a card that
+	 * exposes several token-present slots resolves each certificate to the slot that holds its key,
+	 * even though discovery collapses the card to a single [TokenInfo].
+	 */
+	private fun locatedEntries(
+		certificates: List<Pair<X509Certificate, Long?>>,
+		tokenInfo: TokenInfo,
+	): List<CertificateEntry> {
+		val aliases = CertificateAliases.of(certificates.map { it.first }, tokenInfo)
+		return certificates.zip(aliases) { (certificate, slotId), names ->
+			val (isQualified, isQscd) = extractQcStatements(certificate)
+			CertificateEntry(
+				alias = names.listed,
+				subjectDN = certificate.subjectX500Principal.name,
+				issuerDN = certificate.issuerX500Principal.name,
+				serialNumber = certificate.serialNumber.toString(),
+				validFrom = certificate.notBefore.toKotlinInstant(),
+				validTo = certificate.notAfter.toKotlinInstant(),
+				keyUsages = extractKeyUsages(certificate.keyUsage),
+				tokenInfo = tokenInfo,
+				isQualified = isQualified,
+				isQscd = isQscd,
+				pkcs11SlotId = slotId,
+				keyAlgorithm = certificate.publicKey.algorithm,
+				keySize = keySizeOf(certificate),
+				otherAliases = names.others,
+				sharedAliases = names.shared,
+				fingerprint = fingerprintOf(certificate),
+			)
+		}
 	}
 
 	/** The size of the key of [certificate] in bits as DSS counts it, or `null` when DSS cannot tell. */
 	private fun keySizeOf(certificate: X509Certificate): Int? =
 		DSSPKUtils.getPublicKeySize(certificate.publicKey).takeIf { it > 0 }
-
-	/**
-	 * Build a [CertificateEntry] from a no-login-parsed certificate, mirroring the field
-	 * derivation of [loadCertificatesInternal] (same alias, DN formatting, validity, key
-	 * usages, and QC-statement extraction) so the two paths are interchangeable.
-	 *
-	 * [CertificateEntry.pkcs11SlotId] is taken from the probe's per-certificate
-	 * [Pkcs11NoLoginParsedCert.slotId] — the exact slot the object was enumerated in — so a
-	 * card that exposes several token-present slots resolves each certificate to the slot
-	 * that holds its key, even though discovery collapses the card to a single [TokenInfo].
-	 */
-	private fun Pkcs11NoLoginParsedCert.toCertificateEntry(tokenInfo: TokenInfo): CertificateEntry {
-		val (isQualified, isQscd) = extractQcStatements(certificate)
-		return CertificateEntry(
-			alias = pkcs11CertAlias(certificate, tokenInfo),
-			subjectDN = certificate.subjectX500Principal.name,
-			issuerDN = certificate.issuerX500Principal.name,
-			serialNumber = certificate.serialNumber.toString(),
-			validFrom = certificate.notBefore.toKotlinInstant(),
-			validTo = certificate.notAfter.toKotlinInstant(),
-			keyUsages = extractKeyUsages(certificate.keyUsage),
-			tokenInfo = tokenInfo,
-			isQualified = isQualified,
-			isQscd = isQscd,
-			pkcs11SlotId = slotId,
-			keyAlgorithm = certificate.publicKey.algorithm,
-			keySize = keySizeOf(certificate),
-		)
-	}
 
 	/**
 	 * Convert the X.509 key usage bitmask returned by

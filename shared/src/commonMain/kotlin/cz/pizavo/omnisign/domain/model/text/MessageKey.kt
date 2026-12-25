@@ -118,6 +118,9 @@ enum class MessageKey {
 	/** No certificate matching the requested alias was found (arg: alias). */
 	SIGNING_NO_CERT_FOUND_FOR_ALIAS,
 
+	/** The requested alias names more than one certificate (args: alias, the certificates' own aliases and issuers). */
+	SIGNING_ALIAS_NOT_UNIQUE,
+
 	/** A PKCS#12 file holds more than one key, and no alias names the one to sign with. */
 	SIGNING_KEYSTORE_CERT_REQUIRED,
 

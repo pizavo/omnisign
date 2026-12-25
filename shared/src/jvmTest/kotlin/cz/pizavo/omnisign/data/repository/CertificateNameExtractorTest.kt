@@ -25,6 +25,11 @@ class CertificateNameExtractorTest : FunSpec({
 		val principal = X500Principal("O=Acme Corp, C=US")
 		extractSubjectCN(principal) shouldBe principal.name
 	}
+
+	test("falls back to the full DN when the CN is empty") {
+		val principal = X500Principal("CN=,O=Organisation,C=CZ")
+		extractSubjectCN(principal) shouldBe principal.name
+	}
 	
 	test("handles multi-valued DN with CN in the middle") {
 		val principal = X500Principal("C=CZ, CN=My Cert, O=Org")
