@@ -69,6 +69,16 @@ development: false
 #     limit: 200              # max requests per client per refillPeriodSeconds on API routes
 #     refillPeriodSeconds: 60
 
+# Requests with a document that the server handles at once, counted from their arrival to the
+# answer. Further ones are refused before the document is read: with 429 when their client has
+# perClient of them under way, with 503 when all clients together have total. A client is the
+# signed-in user or, without sign-in, an address or network as for rateLimiting.
+# The documents take up to total x maxFileSize of disk space in the temporary directory, about 10 GB
+# with these defaults. Set both to at least the number of the server's processors.
+# documentRequests:
+#   total: 100
+#   perClient: 50             # half of total, rounded up, unless set
+
 # ─────────────────────────────────────────────────────────────────────────────
 # SSO Authentication
 # ──────────────────────────────────────────────────────────────────────────────

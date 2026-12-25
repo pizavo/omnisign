@@ -135,6 +135,13 @@ internal object EnglishMessages {
 			"The server does not permit this operation. Reload the page to see which operations it permits"
 		MessageKey.SERVER_RATE_LIMIT_EXCEEDED ->
 			"The server has received too many requests from your network address. Wait a minute and try again"
+		MessageKey.SERVER_TOO_MANY_DOCUMENTS ->
+			"The server is still working on as many documents as it takes from one user or network address at a " +
+				"time. Wait until some of them are done and try again"
+		MessageKey.SERVER_BUSY ->
+			"The server has as many documents as it takes at a time. Wait a moment and try again"
+		MessageKey.SERVER_UPLOAD_TOO_SLOW ->
+			"The upload of the document stopped or was too slow. Check your connection and try again"
 		MessageKey.SERVER_TIMESTAMP_FAILED ->
 			"The server could not obtain a timestamp. Try again later, or ask the server's administrator to " +
 				"check the timestamp server it uses"

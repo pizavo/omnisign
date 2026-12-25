@@ -5,6 +5,7 @@ import cz.pizavo.omnisign.api.exception.FormFieldsTooLargeException
 import cz.pizavo.omnisign.api.exception.MalformedMultipartException
 import cz.pizavo.omnisign.api.exception.MultipleFilePartsException
 import cz.pizavo.omnisign.api.exception.TooManyPartsException
+import cz.pizavo.omnisign.api.exception.UploadTooSlowException
 import cz.pizavo.omnisign.api.model.FilePartData
 import cz.pizavo.omnisign.api.model.FormFieldData
 import io.kotest.assertions.throwables.shouldThrow
@@ -23,8 +24,14 @@ import io.ktor.http.HttpHeaders
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.InternalAPI
+import io.ktor.utils.io.writeFully
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.io.Buffer
 import java.io.File
 import java.io.IOException
@@ -32,13 +39,17 @@ import java.nio.file.attribute.PosixFilePermission
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.io.path.getPosixFilePermissions
 import kotlin.random.Random
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Verifies [MultipartFormReader]: what it reads from well-formed bodies, including ones written by
  * Ktor's client and ones that arrive a few bytes at a time, and that it holds a body to its limits,
  * refuses malformed ones and deletes the temporary file of a part it gives up on, or of a body its
- * caller stops waiting for. On a file system with POSIX permissions, the temporary file it makes by
- * default is one that only its owner may read or write.
+ * caller stops waiting for. It gives up a body that stops arriving or keeps to too low a rate, but not
+ * one that only takes long because it is large. On a file system with POSIX permissions, the temporary
+ * file it makes by default is one that only its owner may read or write.
  *
  * The limit on part headers is the reason the reader exists: Ktor's own parser keeps every header
  * line of a part, however many there are.
@@ -58,7 +69,9 @@ class MultipartFormReaderTest : FunSpec({
 		maxParts: Int = MAX_PARTS,
 		maxFieldBytes: Long = MAX_FIELD_BYTES,
 		boundary: String = BOUNDARY,
-	) = MultipartFormReader(body, boundary, maxFileSize, maxParts, maxFieldBytes) {
+		patience: Duration = 60.seconds,
+		minBytesPerSecond: Int = 1,
+	) = MultipartFormReader(body, boundary, maxFileSize, maxParts, maxFieldBytes, patience, minBytesPerSecond) {
 		File.createTempFile("reader-test-", ".pdf", directory).also { createdFiles += it }
 	}
 
@@ -283,6 +296,57 @@ class MultipartFormReaderTest : FunSpec({
 		val body = TrickleByteReadChannel(field("a", "value"), step = 4, failure = failure)
 
 		shouldThrow<IOException> { reader(body).readParts() }.message shouldBe failure.message
+	}
+
+	test("gives up a body that stops arriving, however fast it came before, and deletes the part's file") {
+		val body = ByteChannel(autoFlush = true)
+		body.writeFully(filePart("document.pdf", ByteArray(100_000)))
+
+		withTimeout(10.seconds) {
+			shouldThrow<UploadTooSlowException> { reader(body, patience = 200.milliseconds).readParts() }
+		}
+
+		createdFiles.single().exists() shouldBe false
+	}
+
+	test("gives up a body that keeps arriving, but below the lowest rate") {
+		coroutineScope {
+			val body = ByteChannel(autoFlush = true)
+			val sending = launch(Dispatchers.Default) {
+				body.writeFully(field("profile", "strict"))
+				repeat(200) {
+					delay(20.milliseconds)
+					body.writeFully(ascii("-"))
+				}
+				body.writeFully(ascii("\r\n") + closing())
+				body.flushAndClose()
+			}
+
+			shouldThrow<UploadTooSlowException> {
+				reader(body, patience = 500.milliseconds, minBytesPerSecond = 1_000_000).readParts()
+			}
+
+			sending.cancel()
+		}
+	}
+
+	test("reads a body that takes longer than its patience in all, but keeps to the lowest rate") {
+		coroutineScope {
+			val document = Random(3).nextBytes(30_000)
+			val body = ByteChannel(autoFlush = true)
+			launch(Dispatchers.Default) {
+				filePart("document.pdf", document).asList().chunked(1_000).forEach { piece ->
+					delay(100.milliseconds)
+					body.writeFully(piece.toByteArray())
+				}
+				body.writeFully(closing())
+				body.flushAndClose()
+			}
+
+			val parts = reader(body, patience = 2.seconds, minBytesPerSecond = 500).readParts()
+
+			parts.single().shouldBeInstanceOf<FilePartData>().file.readBytes() shouldBe document
+		}
 	}
 
 	test("refuses a boundary that RFC 2046 does not allow") {

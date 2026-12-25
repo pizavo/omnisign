@@ -300,6 +300,46 @@ every request in the zone with `429`, so that nobody could sign in, and a `refil
 or less would limit nothing. Either stops the server at startup with an error that names the key. To
 turn rate limiting off, remove the block.
 
+### `documentRequests`
+
+How many requests that carry a document the server handles at once: to validate, sign or timestamp one,
+or to inspect its timestamps. A request counts from the moment it arrives until it is answered, so while
+its document is uploaded, waits for its turn and is worked on. The limits always apply, with these
+values when the block is left out:
+
+```yaml
+documentRequests:
+  total: 100      # of all clients together
+  perClient: 50   # of one client; half of total, rounded up, unless set
+```
+
+A request over a limit is refused before its document is read, so nothing of it is stored. It is
+answered with `Retry-After` and with
+
+- `429` and `TOO_MANY_DOCUMENT_REQUESTS` when its client has `perClient` requests under way,
+- `503` and `SERVER_BUSY` when all clients together have `total`.
+
+**Disk space.** The server keeps the document of each such request in a temporary file. All of them
+together take at most `total` times [`maxFileSize`](#maxfilesize): about 10 GB by default. Lower
+`total` where the temporary directory has less room, and raise it with the disk behind it.
+
+**One client.** A client is the signed-in user or, without authentication, an address or network, as in
+[`rateLimiting`](#ratelimiting). Without sign-in, everyone behind one public address is therefore one
+client, and so is everyone who comes through a reverse proxy while [`proxy`](#proxy) is not enabled. An
+institution whose users meet the `429` should raise `perClient`. A program that sends many documents
+side by side should send no more than `perClient` at once, and wait as long as `Retry-After` says after
+a refusal.
+
+**Many processors.** The server works on as many documents at once as it has processors, so set `total`
+and `perClient` to at least that number, or some processors stay idle.
+
+Both values must be 1 or more, and `perClient` no larger than `total`. Any other value stops the server
+at startup with an error that names the key.
+
+**Slow uploads.** An upload may pause for a minute, and has to bring at least 1 KiB a second on average,
+or the server gives it up and answers `408` with `UPLOAD_TOO_SLOW`. The next request can then have its
+place.
+
 ### `auth`
 
 SSO authentication (OIDC providers) and JWT sessions. Covered in full
@@ -418,10 +458,11 @@ much, with `422 OVERSIZED_DOCUMENT`, whatever `maxFileSize` is (see
 [Memory of a document](security#document-memory)).
 
 The server holds a document in memory while it validates, signs or timestamps it, and works on at
-most as many documents at once as it has processors. Further requests wait their turn, with their
-uploads on disk. A free turn goes to the waiting client with the fewest documents in progress, so one
-client with many documents doesn't make everyone else wait for all of them. A client is the signed-in
-user, or without authentication an address or network, as in [`rateLimiting`](#ratelimiting).
+most as many documents at once as it has processors. Further requests, up to the limits of
+[`documentRequests`](#documentrequests), wait their turn, with their uploads on disk. A free turn goes
+to the waiting client with the fewest documents in progress, so one client with many documents doesn't
+make everyone else wait for all of them. A client is the signed-in user, or without authentication an
+address or network, as in [`rateLimiting`](#ratelimiting).
 
 A small document can take long to check as well, so its size isn't the only limit: a document may take
 at most one minute of [computing time](security#computing-time), and no setting changes that.

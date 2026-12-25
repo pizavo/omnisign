@@ -5,6 +5,7 @@ import cz.pizavo.omnisign.api.DocumentOperationLimiter
 import cz.pizavo.omnisign.api.asciiJson
 import cz.pizavo.omnisign.api.clientKey
 import cz.pizavo.omnisign.api.deleteFileParts
+import cz.pizavo.omnisign.api.documentPost
 import cz.pizavo.omnisign.api.exception.OperationException
 import cz.pizavo.omnisign.api.extractTextField
 import cz.pizavo.omnisign.api.model.FilePartData
@@ -15,8 +16,6 @@ import cz.pizavo.omnisign.api.parseEnumField
 import cz.pizavo.omnisign.api.parseEnumSetField
 import cz.pizavo.omnisign.api.receiveParts
 import cz.pizavo.omnisign.api.requireKnownProfile
-import cz.pizavo.omnisign.api.requireNoQueryProfile
-import cz.pizavo.omnisign.api.requireOperation
 import cz.pizavo.omnisign.api.withTrustedListFileNames
 import cz.pizavo.omnisign.config.AllowedOperation
 import cz.pizavo.omnisign.config.ServerConfig
@@ -96,7 +95,8 @@ import org.koin.ktor.ext.inject
  * failure deeper in the signing pipeline when no TSA was set up alongside the disabled operation.
  *
  * The file is read and signed through the [DocumentOperationLimiter], off the engine's call threads, when it is the
- * turn of the client that sent it ([clientKey]).
+ * turn of the client that sent it ([clientKey]). A request that comes while the client or the server already has as
+ * many documents here as it may is refused before its body is read ([documentPost]).
  *
  * On success the response is the signed PDF with `application/pdf` content type. A signature below the
  * effective level, for want of revocation data for example, is still a success: the header then carries
@@ -113,10 +113,7 @@ fun Route.signingRoutes() {
 	val secrets by inject<ServerSecrets>()
 	val operationLimiter by inject<DocumentOperationLimiter>()
 
-	post("/api/v1/sign") {
-		if (!call.requireOperation(AllowedOperation.SIGN, serverConfig)) return@post
-		if (!call.requireNoQueryProfile()) return@post
-
+	documentPost("/api/v1/sign", AllowedOperation.SIGN) post@{
 		val parts = call.receiveParts(serverConfig.maxFileSize)
 
 		try {

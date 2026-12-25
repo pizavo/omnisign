@@ -5,8 +5,8 @@ package cz.pizavo.omnisign.config
  *
  * Every config concept lives under a named block — `listen:` for the network bind,
  * `operations:` for the operation allowlist, plus `tls:` / `proxy:` / `cors:` / `auth:`
- * / `rateLimiting:` / `aia:` / `outboundProxy:` — so the schema is consistent and future field additions land in
- * the right block without reshaping the root.
+ * / `rateLimiting:` / `documentRequests:` / `aia:` / `outboundProxy:` — so the schema is consistent and future
+ * field additions land in the right block without reshaping the root.
  *
  * @property listen Network listener: bind host and plain-HTTP port. See [ListenConfig].
  * @property development When `true`, Ktor development mode is activated. This enables
@@ -26,6 +26,8 @@ package cz.pizavo.omnisign.config
  * @property cors Cross-Origin Resource Sharing configuration.
  * @property rateLimiting Request rate limiting per client for auth and API endpoints ([RateLimitConfig]).
  *   When `null`, rate limiting is disabled.
+ * @property documentRequests How many documents the server takes at a time, from one client and in all. See
+ *   [DocumentRequestsConfig].
  * @property maxFileSize Maximum upload file size in bytes. Defaults to 100 MB.
  * @property organizationName Optional deploy-time branding label of the operator running this server
  *   (e.g. `"Microsoft"`), surfaced in the `GET /api/v1/health` and `GET /api/v1/capabilities`
@@ -59,6 +61,7 @@ data class ServerConfig(
 	val tls: TlsConfig? = null,
 	val cors: CorsConfig? = null,
 	val rateLimiting: RateLimitConfig? = null,
+	val documentRequests: DocumentRequestsConfig = DocumentRequestsConfig(),
 	val maxFileSize: Long = 100L * 1024 * 1024,
 	val organizationName: String? = null,
 	val auth: AuthConfig? = null,

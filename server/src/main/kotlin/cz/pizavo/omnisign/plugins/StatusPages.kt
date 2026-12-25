@@ -5,7 +5,10 @@ import cz.pizavo.omnisign.api.exception.FormFieldsTooLargeException
 import cz.pizavo.omnisign.api.exception.MalformedMultipartException
 import cz.pizavo.omnisign.api.exception.MultipleFilePartsException
 import cz.pizavo.omnisign.api.exception.OperationException
+import cz.pizavo.omnisign.api.exception.ServerBusyException
+import cz.pizavo.omnisign.api.exception.TooManyDocumentRequestsException
 import cz.pizavo.omnisign.api.exception.TooManyPartsException
+import cz.pizavo.omnisign.api.exception.UploadTooSlowException
 import cz.pizavo.omnisign.api.model.responses.ApiError
 import cz.pizavo.omnisign.domain.model.error.*
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
@@ -17,6 +20,8 @@ import io.ktor.server.plugins.*
 import io.ktor.server.plugins.statuspages.*
 import io.ktor.server.request.*
 import io.ktor.server.response.*
+import io.ktor.utils.io.discard
+import kotlinx.io.IOException
 
 private val logger = KotlinLogging.logger {}
 
@@ -57,13 +62,21 @@ internal const val MALFORMED_URL =
 	"The URL of the request is not encoded correctly: each % in it has to be followed by two hexadecimal digits"
 
 /**
+ * After how many seconds `Retry-After` tells a client to send a document again that the server had no
+ * place for. Most documents are answered within seconds, and each answer frees a place.
+ */
+internal const val DOCUMENT_RETRY_AFTER_SECONDS = 10
+
+/**
  * Install Ktor [StatusPages] plugin that maps domain [OperationError] subtypes and
  * common exceptions to structured JSON error responses with appropriate HTTP status codes.
  *
  * In addition to exception handlers, a status-code handler for [HttpStatusCode.TooManyRequests]
  * ensures that responses produced by the [io.ktor.server.plugins.ratelimit.RateLimit] plugin
  * also carry a JSON [ApiError] body consistent with the rest of the API. The standard
- * `Retry-After` and `X-RateLimit-*` headers set by the rate limiter are preserved.
+ * `Retry-After` and `X-RateLimit-*` headers set by the rate limiter are preserved. Ktor calls no such
+ * handler for the answer to an exception, so the 429 of a [TooManyDocumentRequestsException] keeps its
+ * own code and message.
  *
  * Ktor's own request exceptions — [BadRequestException], [NotFoundException],
  * [UnsupportedMediaTypeException], [CannotTransformContentToTypeException], and
@@ -147,6 +160,17 @@ fun Application.configureStatusPages(development: Boolean = false) {
 				),
 			)
 		}
+		exception<TooManyDocumentRequestsException> { call, cause ->
+			call.response.header(HttpHeaders.RetryAfter, DOCUMENT_RETRY_AFTER_SECONDS)
+			call.refuseUpload(HttpStatusCode.TooManyRequests, "TOO_MANY_DOCUMENT_REQUESTS", cause)
+		}
+		exception<ServerBusyException> { call, cause ->
+			call.response.header(HttpHeaders.RetryAfter, DOCUMENT_RETRY_AFTER_SECONDS)
+			call.refuseUpload(HttpStatusCode.ServiceUnavailable, "SERVER_BUSY", cause)
+		}
+		exception<UploadTooSlowException> { call, cause ->
+			call.refuseUpload(HttpStatusCode.RequestTimeout, "UPLOAD_TOO_SLOW", cause)
+		}
 		exception<BadRequestException> { call, cause ->
 			call.respondRequestError(HttpStatusCode.BadRequest, "BAD_REQUEST", cause)
 		}
@@ -173,6 +197,24 @@ fun Application.configureStatusPages(development: Boolean = false) {
 				),
 			)
 		}
+	}
+}
+
+/**
+ * Answer a request whose upload the server does not take, or gave up, with [status] and an [ApiError]
+ * carrying [errorCode] and the message of [cause], then discard whatever else arrives of its body.
+ *
+ * Ktor's engine discards it only over HTTP/1.1, whose connection serves no other request before the body
+ * has arrived in full. Over HTTP/2 it holds each part of a body nobody reads in memory for as long as the
+ * connection lasts, and a client may send its whole document before it looks at the answer.
+ */
+private suspend fun ApplicationCall.refuseUpload(status: HttpStatusCode, errorCode: String, cause: RuntimeException) {
+	val message = cause.message ?: status.description
+	logger.warn { "$errorCode: $message" }
+	respond(status, ApiError(error = errorCode, message = message))
+	try {
+		request.receiveChannel().discard()
+	} catch (_: IOException) {
 	}
 }
 

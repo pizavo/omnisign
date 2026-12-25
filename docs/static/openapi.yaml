@@ -301,6 +301,8 @@ paths:
                   value: { error: CERTIFICATE_NOT_ALLOWED, message: "Certificate alias 'x' is not in the server's allowed list" }
         '404':
           $ref: '#/components/responses/ProfileNotFound'
+        '408':
+          $ref: '#/components/responses/UploadTooSlow'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -338,7 +340,7 @@ paths:
                 certificateRevoked:
                   value: { error: CERTIFICATE_REVOKED, message: "The certificate issued to Example Seal has been revoked or suspended, so the document was not signed: the signature would not validate. Sign with another certificate", details: "Subject: CN=Example Seal; serial number: 4660; issuer: CN=Example CA; revoked on: 2026-11-02T08:30:00Z; reason: keyCompromise" }
         '429':
-          $ref: '#/components/responses/RateLimited'
+          $ref: '#/components/responses/DocumentRequestsLimited'
         '500':
           $ref: '#/components/responses/InternalError'
         '502':
@@ -360,7 +362,14 @@ paths:
             The server cannot use its signing certificate (`TOKEN_ACCESS_ERROR`): its keystore is
             missing or does not open, its token does not answer or accept the PIN, or none of them
             holds a suitable certificate, for `certificateAlias` where the request names one. The
-            server's log has the details.
+            server's log has the details. Or it has as many requests with a document under way as it takes
+            at once (`SERVER_BUSY`): the document was not read, and `Retry-After` says when to send it
+            again.
+          headers:
+            Retry-After:
+              description: Sent with `SERVER_BUSY` only.
+              schema:
+                type: integer
           content:
             application/json:
               schema:
@@ -370,6 +379,8 @@ paths:
                   value: { error: TOKEN_ACCESS_ERROR, message: "No suitable certificate found for alias 'seal'" }
                 keystoreMissing:
                   value: { error: TOKEN_ACCESS_ERROR, message: "The server's signing keystore does not exist. The server's log says which file it is." }
+                serverBusy:
+                  value: { error: SERVER_BUSY, message: "The server is busy with as many documents as it takes at a time. Send this one again in a little while.", details: null }
 
   /api/v1/validate:
     post:
@@ -444,6 +455,8 @@ paths:
           $ref: '#/components/responses/OperationNotAllowed'
         '404':
           $ref: '#/components/responses/ProfileNotFound'
+        '408':
+          $ref: '#/components/responses/UploadTooSlow'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -465,9 +478,11 @@ paths:
                 documentTooCostly:
                   value: { error: DOCUMENT_TOO_COSTLY, message: "The document takes too much computing time to check", details: "It takes more than 1m of computing time to check this document." }
         '429':
-          $ref: '#/components/responses/RateLimited'
+          $ref: '#/components/responses/DocumentRequestsLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServerBusy'
 
   /api/v1/timestamp:
     post:
@@ -564,6 +579,8 @@ paths:
           $ref: '#/components/responses/OperationNotAllowed'
         '404':
           $ref: '#/components/responses/ProfileNotFound'
+        '408':
+          $ref: '#/components/responses/UploadTooSlow'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -587,7 +604,7 @@ paths:
                 documentTooCostly:
                   value: { error: DOCUMENT_TOO_COSTLY, message: "The document takes too much computing time to check", details: "It takes more than 1m of computing time to check this document." }
         '429':
-          $ref: '#/components/responses/RateLimited'
+          $ref: '#/components/responses/DocumentRequestsLimited'
         '500':
           $ref: '#/components/responses/InternalError'
         '502':
@@ -607,6 +624,8 @@ paths:
                   value: { error: TIMESTAMP_FAILED, message: "Timestamp server (https://tsa.example.com/tsr) failed to produce a timestamp token", details: null }
                 revocationInfo:
                   value: { error: REVOCATION_INFO_ERROR, message: "Failed to obtain revocation information" }
+        '503':
+          $ref: '#/components/responses/ServerBusy'
 
   /api/v1/timestamp/inspect:
     post:
@@ -671,6 +690,8 @@ paths:
           $ref: '#/components/responses/OperationNotAllowed'
         '404':
           $ref: '#/components/responses/ProfileNotFound'
+        '408':
+          $ref: '#/components/responses/UploadTooSlow'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -692,9 +713,11 @@ paths:
                 documentTooCostly:
                   value: { error: DOCUMENT_TOO_COSTLY, message: "The document takes too much computing time to check", details: "It takes more than 1m of computing time to check this document." }
         '429':
-          $ref: '#/components/responses/RateLimited'
+          $ref: '#/components/responses/DocumentRequestsLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServerBusy'
 
   /api/v1/certificates:
     get:
@@ -1422,6 +1445,50 @@ components:
           schema:
             $ref: '#/components/schemas/ApiError'
           example: { error: RATE_LIMIT_EXCEEDED, message: "Too many requests — please slow down and try again later.", details: null }
+    DocumentRequestsLimited:
+      description: >
+        Either the client has as many requests with a document under way as one client may have at once
+        (`TOO_MANY_DOCUMENT_REQUESTS`; `documentRequests.perClient` in the server config, 50 by default),
+        counting those that are uploaded, that wait for their turn and that are worked on. The document was
+        not read. A client is the signed-in user or, without sign-in, an address as for the rate limit. Or
+        the rate limit is exceeded (`RATE_LIMIT_EXCEEDED`): 200 requests / 60 s by default, on a server whose
+        config has a `rateLimiting` block. `Retry-After` says when to send the request again.
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          examples:
+            tooManyDocumentRequests:
+              value: { error: TOO_MANY_DOCUMENT_REQUESTS, message: "This server takes at most 50 documents from one client at a time, and that many of yours are still being uploaded, waiting or in work. Send this one again once one of them has been answered.", details: null }
+            rateLimited:
+              value: { error: RATE_LIMIT_EXCEEDED, message: "Too many requests — please slow down and try again later.", details: null }
+    ServerBusy:
+      description: >
+        The server has as many requests with a document under way as it takes at once, of all clients
+        together (`documentRequests.total` in the server config, 100 by default). The document was not
+        read. `Retry-After` says when to send it again.
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          example: { error: SERVER_BUSY, message: "The server is busy with as many documents as it takes at a time. Send this one again in a little while.", details: null }
+    UploadTooSlow:
+      description: >
+        The document arrived too slowly, and the server gave it up: an upload may pause for 60 seconds, and
+        has to bring at least 1 KiB a second on average.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          example: { error: UPLOAD_TOO_SLOW, message: "The upload stopped or was too slow, so the server gave it up. Check the connection and send the document again.", details: null }
     InternalError:
       description: >
         A fault of the server. `INTERNAL_ERROR` is an unhandled one, and `TRUST_STORE_FAILED` says

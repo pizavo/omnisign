@@ -3,6 +3,7 @@ package cz.pizavo.omnisign
 import cz.pizavo.omnisign.api.model.responses.HealthResponse
 import cz.pizavo.omnisign.config.AllowedOperation
 import cz.pizavo.omnisign.config.CorsConfig
+import cz.pizavo.omnisign.config.DocumentRequestsConfig
 import cz.pizavo.omnisign.config.ListenConfig
 import cz.pizavo.omnisign.config.OperationsConfig
 import cz.pizavo.omnisign.config.OutboundProxyConfig
@@ -24,8 +25,8 @@ import kotlinx.serialization.json.Json
 /**
  * Verifies the Ktor application module bootstraps correctly and system routes respond, and that it
  * refuses to start with a `tls` block whose protocol versions the server cannot offer, or with a
- * `rateLimiting` zone that would refuse every request or limit none, or with an `outboundProxy` block
- * it cannot use.
+ * `rateLimiting` zone that would refuse every request or limit none, or with a `documentRequests` limit
+ * that would refuse every document, or with an `outboundProxy` block it cannot use.
  */
 class ApplicationTest : FunSpec({
 
@@ -104,6 +105,28 @@ class ApplicationTest : FunSpec({
 			}
 			ex.message!! shouldContain key
 		}
+	}
+
+	test("the module refuses to start when a documentRequests limit is 0") {
+		val secrets = ServerSecrets(
+			jwtSecret = null,
+			tlsKeystorePassword = null,
+			tlsPrivateKeyPassword = null,
+			signingKeystorePassword = null,
+			oidcClientSecrets = emptyMap(),
+		)
+		val config = ServerConfig(
+			listen = ListenConfig(host = "127.0.0.1"),
+			cors = CorsConfig(allowedOrigins = listOf("*")),
+			documentRequests = DocumentRequestsConfig(total = 0),
+		)
+		val ex = shouldThrow<IllegalArgumentException> {
+			testApplication {
+				application { module(config, secrets) }
+				startApplication()
+			}
+		}
+		ex.message!! shouldContain "documentRequests.total"
 	}
 
 	test("the module refuses to start when the outboundProxy block holds a host it cannot use") {

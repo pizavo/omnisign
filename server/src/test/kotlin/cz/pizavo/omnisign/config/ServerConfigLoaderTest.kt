@@ -413,6 +413,22 @@ class ServerConfigLoaderTest : FunSpec({
 		config.rateLimiting.shouldBeNull()
 	}
 
+	test("load parses the documentRequests block, and gives one client half of a total set alone") {
+		val limits = mapOf(
+			"documentRequests:\n  total: 400\n  perClient: 40" to DocumentRequestsConfig(total = 400, perClient = 40),
+			"documentRequests:\n  total: 30" to DocumentRequestsConfig(total = 30, perClient = 15),
+			"documentRequests:\n  perClient: 10" to DocumentRequestsConfig(total = 100, perClient = 10),
+			"development: false" to DocumentRequestsConfig(total = 100, perClient = 50),
+		)
+		for ((yaml, expected) in limits) {
+			val tmpFile = File.createTempFile("server-dr-", ".yml")
+			tmpFile.deleteOnExit()
+			tmpFile.writeText(yaml)
+
+			loader.load(tmpFile.absolutePath).documentRequests shouldBe expected
+		}
+	}
+
 	test("load parses hsts block nested under tls") {
 		val yaml = """
 			tls:

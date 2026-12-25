@@ -154,6 +154,15 @@ enum class MessageKey {
 	/** Web target: the server refused the request because too many came from the same network address. */
 	SERVER_RATE_LIMIT_EXCEEDED,
 
+	/** Web target: the server already has as many documents as it takes from one user or network address at a time. */
+	SERVER_TOO_MANY_DOCUMENTS,
+
+	/** Web target: the server already has as many documents as it takes from everyone together at a time. */
+	SERVER_BUSY,
+
+	/** Web target: the server gave up an upload that stopped or was too slow. */
+	SERVER_UPLOAD_TOO_SLOW,
+
 	/** Web target: the server could not obtain a timestamp for the signature or the extension. */
 	SERVER_TIMESTAMP_FAILED,
 

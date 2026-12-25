@@ -17,6 +17,7 @@ import cz.pizavo.omnisign.config.unsatisfiableSigningTargets
 import cz.pizavo.omnisign.config.unusedTlsBlockNotice
 import cz.pizavo.omnisign.config.validateAuthConfig
 import cz.pizavo.omnisign.config.validateCorsConfig
+import cz.pizavo.omnisign.config.validateDocumentRequestsConfig
 import cz.pizavo.omnisign.config.validateOperationsConfig
 import cz.pizavo.omnisign.config.validateOutboundProxyConfig
 import cz.pizavo.omnisign.config.validateProxyConfig
@@ -274,6 +275,7 @@ fun Application.moduleWith(serverConfig: ServerConfig, secrets: ServerSecrets, h
 	validateTlsConfig(serverConfig)
 	validateOperationsConfig(serverConfig.operations)
 	validateRateLimitConfig(serverConfig.rateLimiting)
+	validateDocumentRequestsConfig(serverConfig.documentRequests)
 	validateOutboundProxyConfig(serverConfig.outboundProxy)
 	serverConfig.operations.signingKeystorePath?.let { path ->
 		require(File(path).isFile) {

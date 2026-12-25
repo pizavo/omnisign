@@ -134,6 +134,12 @@ class ServerErrorMappingTest : FunSpec({
 		serverErrorText("RATE_LIMIT_EXCEEDED") shouldBe LocalizableText.of(MessageKey.SERVER_RATE_LIMIT_EXCEEDED)
 	}
 
+	test("serverErrorText keys a document the server has no place for and an upload it gave up as too slow") {
+		serverErrorText("TOO_MANY_DOCUMENT_REQUESTS") shouldBe LocalizableText.of(MessageKey.SERVER_TOO_MANY_DOCUMENTS)
+		serverErrorText("SERVER_BUSY") shouldBe LocalizableText.of(MessageKey.SERVER_BUSY)
+		serverErrorText("UPLOAD_TOO_SLOW") shouldBe LocalizableText.of(MessageKey.SERVER_UPLOAD_TOO_SLOW)
+	}
+
 	test("serverErrorText sends the user to the administrator when the server cannot read its trusted certificates") {
 		serverErrorText("TRUST_STORE_FAILED") shouldBe LocalizableText.of(MessageKey.SERVER_TRUST_STORE_FAILED)
 	}

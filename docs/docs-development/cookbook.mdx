@@ -152,8 +152,8 @@ distinguishes a configuration failure from a validation one — add it with
    and fails until a new one is added to its list.
 
 ```kotlin
-post("/api/v1/sign") {
-    if (!call.requireOperation(AllowedOperation.SIGN, serverConfig)) return@post
+get("/api/v1/certificates") {
+    if (!call.requireOperation(AllowedOperation.SIGN, serverConfig)) return@get
     // ...
 }
 ```
@@ -162,6 +162,18 @@ Routes mount the full versioned path themselves — there is no route-base prefi
 
 `requireOperation` responds `403` and returns `false` when the operation is not enabled, so the guard
 is a single early return.
+
+Mount a route that receives a document with `documentPost` instead of `post`. It checks the operation,
+refuses a `profile` in the query, and then gives the request one of the places that
+[`documentRequests`](/server/configuration#documentrequests) limits, all before the handler reads the
+body:
+
+```kotlin
+documentPost("/api/v1/sign", AllowedOperation.SIGN) {
+    val parts = call.receiveParts(serverConfig.maxFileSize)
+    // ...
+}
+```
 
 :::danger[Never rely on the client hiding a button]
 The web client reads `GET /api/v1/capabilities` and hides affordances it cannot use, but that is a

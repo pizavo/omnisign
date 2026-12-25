@@ -5,6 +5,7 @@ import cz.pizavo.omnisign.api.DocumentOperationLimiter
 import cz.pizavo.omnisign.api.asciiJson
 import cz.pizavo.omnisign.api.clientKey
 import cz.pizavo.omnisign.api.deleteFileParts
+import cz.pizavo.omnisign.api.documentPost
 import cz.pizavo.omnisign.api.exception.OperationException
 import cz.pizavo.omnisign.api.extractTextField
 import cz.pizavo.omnisign.api.model.FilePartData
@@ -14,8 +15,6 @@ import cz.pizavo.omnisign.api.parseEnumField
 import cz.pizavo.omnisign.api.parseEnumSetField
 import cz.pizavo.omnisign.api.receiveParts
 import cz.pizavo.omnisign.api.requireKnownProfile
-import cz.pizavo.omnisign.api.requireNoQueryProfile
-import cz.pizavo.omnisign.api.requireOperation
 import cz.pizavo.omnisign.api.withTrustedListFileNames
 import cz.pizavo.omnisign.config.AllowedOperation
 import cz.pizavo.omnisign.config.ServerConfig
@@ -80,7 +79,9 @@ import org.koin.ktor.ext.inject
  * permission since it only exists to inform timestamping decisions.
  *
  * Both routes read and process the file through the [DocumentOperationLimiter], off the engine's
- * call threads, when it is the turn of the client that sent it ([clientKey]).
+ * call threads, when it is the turn of the client that sent it ([clientKey]). A request that comes
+ * while the client or the server already has as many documents here as it may is refused before its
+ * body is read ([documentPost]).
  */
 fun Route.timestampRoutes() {
 	val extendUseCase by inject<ExtendDocumentUseCase>()
@@ -89,10 +90,7 @@ fun Route.timestampRoutes() {
 	val serverConfig by inject<ServerConfig>()
 	val operationLimiter by inject<DocumentOperationLimiter>()
 
-	post("/api/v1/timestamp") {
-		if (!call.requireOperation(AllowedOperation.TIMESTAMP, serverConfig)) return@post
-		if (!call.requireNoQueryProfile()) return@post
-
+	documentPost("/api/v1/timestamp", AllowedOperation.TIMESTAMP) post@{
 		val parts = call.receiveParts(serverConfig.maxFileSize)
 
 		try {
@@ -172,10 +170,7 @@ fun Route.timestampRoutes() {
 		}
 	}
 
-	post("/api/v1/timestamp/inspect") {
-		if (!call.requireOperation(AllowedOperation.TIMESTAMP, serverConfig)) return@post
-		if (!call.requireNoQueryProfile()) return@post
-
+	documentPost("/api/v1/timestamp/inspect", AllowedOperation.TIMESTAMP) post@{
 		val parts = call.receiveParts(serverConfig.maxFileSize)
 
 		try {

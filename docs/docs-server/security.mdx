@@ -353,9 +353,18 @@ server shares the turns among its clients is described under [Other hardening](#
   or one of its documents is finished. A client with none in progress therefore waits only until each
   client that waited before it has had one turn, however many documents the others have waiting. While
   nobody else waits, one client may take every turn. A client is the signed-in user or, without
-  authentication, an address or network, as for [rate limiting](#rate-limiting). The uploads of
-  waiting requests take up disk space, so set `rateLimiting` on a server that anyone can reach: its
-  `api` zone limits how many documents a client can send.
+  authentication, an address or network, as for [rate limiting](#rate-limiting).
+- The uploads of waiting requests take up disk space, so the server bounds how many requests with a
+  document it handles at once: 100, and 50 of one client, unless
+  [`documentRequests`](configuration#documentrequests) says otherwise. It refuses any further one
+  before it reads the document, with `429` and `TOO_MANY_DOCUMENT_REQUESTS` or with `503` and
+  `SERVER_BUSY`. Documents therefore take at most `total` times `maxFileSize` of disk space. A request
+  that is not signed in, or asks for an operation the server does not allow, never counts.
+- An upload that pauses for more than a minute, or brings less than 1 KiB a second on average, is
+  given up with `408` and `UPLOAD_TOO_SLOW`, so a client that has gone away cannot keep its place. A
+  client that does send, only slowly, keeps it. On a server that anyone can reach, let a reverse proxy
+  take the uploads in first, as nginx does by default (`proxy_request_buffering on`), or require
+  sign-in.
 - Every response carries `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
   `Referrer-Policy: strict-origin-when-cross-origin`, and
   `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`. No `X-Powered-By` is sent,

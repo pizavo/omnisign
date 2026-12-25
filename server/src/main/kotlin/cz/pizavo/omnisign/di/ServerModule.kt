@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.di
 
 import cz.pizavo.omnisign.api.DocumentOperationLimiter
+import cz.pizavo.omnisign.api.DocumentRequestPlaces
 import cz.pizavo.omnisign.auth.EmptyCredentialStore
 import cz.pizavo.omnisign.auth.ExposedHandoffCodeStore
 import cz.pizavo.omnisign.auth.ExposedLoginRequestStore
@@ -92,6 +93,8 @@ import java.nio.file.Path
  * - [DocumentOperationLimiter], which runs the document operations of the validation, signing and
  *   timestamp routes off the engine's call threads, at most one per processor at a time, and shares
  *   the turns out among the clients.
+ * - [DocumentRequestPlaces], which refuses a request to one of those routes before its upload is read when
+ *   its client or the server has as many documents as [ServerConfig.documentRequests] allows.
  * - [OutboundHttpClient], which sends the requests to the identity providers through the
  *   `outboundProxy` of `server.yml` by the rules of the other online requests, and shares their
  *   [cz.pizavo.omnisign.data.repository.ProxyLoginGuard].
@@ -178,6 +181,7 @@ fun serverModule(serverConfig: ServerConfig, secrets: ServerSecrets, signingConf
 		ConfigArchiveUseCase(exported, ExportImportConfigUseCase(exported, get(), get()), get())
 	}
 	single { DocumentOperationLimiter(Runtime.getRuntime().availableProcessors()) }
+	single { DocumentRequestPlaces(serverConfig.documentRequests) }
 
 	single<TrustStore> { FileTrustStore(serverTrustDir(serverConfig)) }
 	single { TrustReconciler(get()) }

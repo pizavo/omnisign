@@ -5,6 +5,9 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.pizavo.omnisign.api.exception.OperationException
+import cz.pizavo.omnisign.api.exception.ServerBusyException
+import cz.pizavo.omnisign.api.exception.TooManyDocumentRequestsException
+import cz.pizavo.omnisign.api.exception.UploadTooSlowException
 import cz.pizavo.omnisign.api.model.responses.ApiError
 import cz.pizavo.omnisign.domain.model.error.ArchivingError
 import cz.pizavo.omnisign.domain.model.error.SigningError
@@ -358,6 +361,48 @@ class StatusPagesTest : FunSpec({
 			response.status shouldBe HttpStatusCode.TooManyRequests
 			val body = Json.decodeFromString<ApiError>(response.bodyAsText())
 			body.error shouldBe "RATE_LIMIT_EXCEEDED"
+		}
+	}
+
+	test("a document of a client that has as many here as it may returns 429 with a code of its own and Retry-After") {
+		testApplication {
+			configureTestApp { throw TooManyDocumentRequestsException(limit = 7) }
+
+			val response = client.get("/test")
+
+			response.status shouldBe HttpStatusCode.TooManyRequests
+			response.headers.getAll(HttpHeaders.RetryAfter) shouldBe listOf("10")
+			val body = Json.decodeFromString<ApiError>(response.bodyAsText())
+			body.error shouldBe "TOO_MANY_DOCUMENT_REQUESTS"
+			body.message shouldContain "at most 7 documents from one client at a time"
+			body.message shouldContain "Send this one again"
+		}
+	}
+
+	test("a document the server has no place for returns 503 SERVER_BUSY and Retry-After") {
+		testApplication {
+			configureTestApp { throw ServerBusyException() }
+
+			val response = client.get("/test")
+
+			response.status shouldBe HttpStatusCode.ServiceUnavailable
+			response.headers.getAll(HttpHeaders.RetryAfter) shouldBe listOf("10")
+			val body = Json.decodeFromString<ApiError>(response.bodyAsText())
+			body.error shouldBe "SERVER_BUSY"
+			body.message shouldContain "Send this one again"
+		}
+	}
+
+	test("an upload that stopped or was too slow returns 408 UPLOAD_TOO_SLOW") {
+		testApplication {
+			configureTestApp { throw UploadTooSlowException() }
+
+			val response = client.get("/test")
+
+			response.status shouldBe HttpStatusCode.RequestTimeout
+			val body = Json.decodeFromString<ApiError>(response.bodyAsText())
+			body.error shouldBe "UPLOAD_TOO_SLOW"
+			body.message shouldContain "send the document again"
 		}
 	}
 })

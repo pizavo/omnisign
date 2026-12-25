@@ -5,6 +5,7 @@ import cz.pizavo.omnisign.api.exception.FormFieldsTooLargeException
 import cz.pizavo.omnisign.api.exception.MalformedMultipartException
 import cz.pizavo.omnisign.api.exception.MultipleFilePartsException
 import cz.pizavo.omnisign.api.exception.TooManyPartsException
+import cz.pizavo.omnisign.api.exception.UploadTooSlowException
 import cz.pizavo.omnisign.api.model.FilePartData
 import cz.pizavo.omnisign.api.model.FormFieldData
 import io.ktor.http.ContentDisposition
@@ -13,12 +14,16 @@ import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.Buffer
 import kotlinx.io.readByteArray
 import kotlinx.io.readString
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.io.path.createTempFile
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /**
  * Reads the parts of a `multipart/form-data` body from [body], holding at most [maxFieldBytes] of
@@ -44,6 +49,12 @@ import kotlin.io.path.createTempFile
  * - A body with no boundary line has no parts, but once a part has begun, the body must reach the
  *   closing boundary.
  *
+ * The server sets no time limit on a request, and a client that vanished without closing its connection
+ * looks like one that is only slow. The reader therefore waits for the client's bytes no longer than
+ * [patience] allows. Waiting uses it up, and every [minBytesPerSecond] that arrive give a second of it
+ * back, so an upload may pause for a while but not stay below that rate. The time the server itself
+ * takes does not count.
+ *
  * Call [readParts] once.
  *
  * @param body The request body.
@@ -52,6 +63,8 @@ import kotlin.io.path.createTempFile
  * @param maxParts The most parts the body may have, the file included.
  * @param maxFieldBytes The most bytes that the form fields and the header blocks of all parts may
  *   take together.
+ * @param patience How long the reader waits for a client that sends nothing.
+ * @param minBytesPerSecond The lowest rate a client may send at for longer than [patience].
  * @param createSpoolFile Creates the file that the file part is streamed to: by default a new file in
  *   the system's temporary directory, made by [kotlin.io.path.createTempFile], which gives it the POSIX
  *   permissions `rw-------`. [java.io.File.createTempFile] would leave it readable by every local account
@@ -65,6 +78,8 @@ internal class MultipartFormReader(
 	private val maxFileSize: Long,
 	private val maxParts: Int,
 	private val maxFieldBytes: Long,
+	private val patience: Duration = 60.seconds,
+	private val minBytesPerSecond: Int = 1024,
 	private val createSpoolFile: () -> File = { createTempFile("omnisign-upload-", ".pdf").toFile() },
 ) {
 
@@ -102,6 +117,11 @@ internal class MultipartFormReader(
 	 */
 	private var fieldBytesLeft = maxFieldBytes
 
+	/**
+	 * How much of [patience] is left for the next bytes of [body].
+	 */
+	private var patienceLeft = patience
+
 	init {
 		if (!isValidBoundary(boundary)) {
 			throw MalformedMultipartException(INVALID_BOUNDARY)
@@ -132,6 +152,7 @@ internal class MultipartFormReader(
 	 * @throws TooManyPartsException If the body has more than [maxParts] parts.
 	 * @throws MultipleFilePartsException If more than one part names a file.
 	 * @throws FileTooLargeException If the file part has more than [maxFileSize] bytes.
+	 * @throws UploadTooSlowException If the client uses up the [patience].
 	 */
 	suspend fun readParts(): List<Any> {
 		var parts: List<Any> = emptyList()
@@ -411,17 +432,22 @@ internal class MultipartFormReader(
 	 * than read as the end of the body.
 	 *
 	 * @return `false` if the body has ended.
+	 * @throws UploadTooSlowException If nothing more arrives while [patienceLeft] lasts.
 	 */
 	private suspend fun fill(): Boolean {
 		buffer.copyInto(buffer, destinationOffset = 0, startIndex = position, endIndex = limit)
 		limit -= position
 		position = 0
-		val read = body.readAvailable(buffer, limit, buffer.size - limit)
+		val waiting = TimeSource.Monotonic.markNow()
+		val read = withTimeoutOrNull(patienceLeft) { body.readAvailable(buffer, limit, buffer.size - limit) }
+			?: throw UploadTooSlowException()
 		if (read == -1) {
 			body.closedCause?.let { throw it }
 			return false
 		}
 		limit += read
+		val earned = (read.toDouble() / minBytesPerSecond).seconds
+		patienceLeft = minOf(patience, patienceLeft - waiting.elapsedNow() + earned)
 		return true
 	}
 

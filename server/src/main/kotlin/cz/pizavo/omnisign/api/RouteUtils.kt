@@ -8,6 +8,7 @@ import cz.pizavo.omnisign.api.exception.FormFieldsTooLargeException
 import cz.pizavo.omnisign.api.exception.MalformedMultipartException
 import cz.pizavo.omnisign.api.exception.MultipleFilePartsException
 import cz.pizavo.omnisign.api.exception.TooManyPartsException
+import cz.pizavo.omnisign.api.exception.UploadTooSlowException
 import cz.pizavo.omnisign.api.model.FilePartData
 import cz.pizavo.omnisign.api.model.FormFieldData
 import cz.pizavo.omnisign.api.model.responses.ApiError
@@ -71,6 +72,7 @@ fun requestBodyLimit(maxFileSize: Long): Long =
  * @throws FileTooLargeException If the file part exceeds [maxFileSize].
  * @throws MultipleFilePartsException If more than one file part is present.
  * @throws TooManyPartsException If the request carries more than [MAX_MULTIPART_PARTS] parts.
+ * @throws UploadTooSlowException If the body stops arriving, or arrives too slowly.
  * @throws PayloadTooLargeException If the request body exceeds [requestBodyLimit].
  */
 suspend fun RoutingCall.receiveParts(maxFileSize: Long): List<Any> {
@@ -163,7 +165,7 @@ suspend fun RoutingCall.requireKnownProfile(profileName: String?, appConfig: App
  * Check that the request does not name a profile in its query string and, if it does, respond with
  * `400 Bad Request` and an [ApiError] with code `PROFILE_IN_QUERY`. An operation reads its profile
  * only from the `profile` form field, so it would otherwise leave such a profile out and run on the
- * global defaults. The check reads no body, so an operation makes it before [receiveParts], and the
+ * global defaults. The check reads no body, so [documentPost] makes it before [receiveParts], and the
  * upload of a refused request is never stored.
  *
  * @return `true` if the query string names no profile, and the handler may proceed; `false` if the
