@@ -1674,7 +1674,7 @@ class DssSigningRepository(
 				null
 			}
 
-			AlgorithmStatus.VALID -> null
+			AlgorithmStatus.VALID, AlgorithmStatus.EXPIRED_SILENT -> null
 		}
 	}
 

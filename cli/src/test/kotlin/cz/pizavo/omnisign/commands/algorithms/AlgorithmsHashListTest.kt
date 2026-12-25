@@ -8,6 +8,7 @@ import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
+import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
@@ -46,7 +47,8 @@ import kotlin.time.Clock
  * An `--algo-expiry-override` of the global configuration or of the profile, the active one or the
  * one `--profile` names, replaces the date of the default validation policy, as it does before
  * signing, and is marked as an override. An algorithm whose date has come is marked expired and is
- * not recommended; one an override gives a later date is no longer marked. With `--json` the same
+ * not recommended, also under a severity that lets it sign without a word; one an override gives a later
+ * date is no longer marked. With `--json` the same
  * listing is a JSON object, and stdout holds nothing else, a failure included.
  */
 class AlgorithmsHashListTest : FunSpec({
@@ -103,6 +105,22 @@ class AlgorithmsHashListTest : FunSpec({
 		lines shouldContain "  SHA256 ❌ EXPIRED"
 		lines shouldContain "    Expired: 2020-01-01 (expiration date override)"
 		lines shouldContain "  Recommended: SHA384, SHA512, SHA3_256, SHA3_512"
+	}
+
+	test("marks an expired algorithm also under a severity that lets it sign without a word") {
+		for (level in listOf(AlgorithmConstraintLevel.INFORM, AlgorithmConstraintLevel.IGNORE)) {
+			val constraints = AlgorithmConstraintsConfig(
+				expirationLevel = level,
+				expirationDateOverrides = mapOf("SHA256" to "2020-01-01"),
+			)
+			val validation = ValidationConfig(algorithmConstraints = constraints)
+
+			val lines = list(AppConfig(global = GlobalConfig(validation = validation)))
+
+			lines shouldContain "  SHA256 ❌ EXPIRED"
+			lines shouldContain "  RIPEMD160 ❌ EXPIRED"
+			lines shouldContain "  Recommended: SHA384, SHA512, SHA3_256, SHA3_512"
+		}
 	}
 
 	test("gives an algorithm the later date an override sets, and no longer marks it expired") {

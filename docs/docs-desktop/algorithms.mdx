@@ -45,8 +45,8 @@ hash algorithm set for it, and setting SHA-256 for that server resolves it.
 
 Any algorithm in the table above can be set, and the same rules apply as to the signature's: a
 disabled algorithm cannot be chosen, and one that has expired, below, refuses the timestamp unless
-its expiration level is WARN. OmniSign computes this hash itself, so the Windows Certificate Store's
-limits do not apply to it.
+its expiration level is WARN, which shows a warning, or INFORM, which says nothing. OmniSign computes
+this hash itself, so the Windows Certificate Store's limits do not apply to it.
 
 ### ETSI expiration dates
 

@@ -21,7 +21,7 @@ import kotlinx.datetime.LocalDate
  * Verifies that [TimestampHashAlgorithmGuard] holds the hash algorithm of a configuration's timestamp
  * server to the rules of the signature's: refused when disabled or expired under a FAIL level, with
  * the user's expiration date overrides taking precedence over the policy's, allowed with a warning
- * when expired under a WARN level, and allowed silently otherwise.
+ * when expired under a WARN level, and allowed silently under a level below it, or otherwise.
  */
 class TimestampHashAlgorithmGuardTest : FunSpec({
 
@@ -90,6 +90,15 @@ class TimestampHashAlgorithmGuardTest : FunSpec({
 		warnings.single().english() shouldBe
 				"Timestamp hash algorithm RIPEMD160 expired on 2014-08-01 per ETSI TS 119 312. " +
 				"Timestamps made with it may fail validation."
+	}
+
+	test("an expired hash algorithm is allowed without a warning under a level below WARN") {
+		for (level in listOf(AlgorithmConstraintLevel.INFORM, AlgorithmConstraintLevel.IGNORE)) {
+			val warnings = mutableListOf<LocalizableText>()
+			val silent = AlgorithmConstraintsConfig(expirationLevel = level)
+			guard.refusal(config(HashAlgorithm.RIPEMD160, silent), warnings, today).shouldBeNull()
+			warnings.shouldBeEmpty()
+		}
 	}
 
 	test("an expiration date the user overrides is the one that counts, both ways") {

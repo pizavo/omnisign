@@ -103,7 +103,8 @@ supports only `SHA256` refuses any other with the RFC 3161 failure `badAlg`, whi
 error names along with the algorithm to set. Any of the hash algorithms the signature offers can be
 set, and a request that would timestamp is refused when it is in `disabledHashAlgorithms`, the
 server's or one the request adds, or when the validation policy has expired it while
-`algorithmConstraints.expirationLevel` is `FAIL`; under `WARN` the response carries a warning.
+`algorithmConstraints.expirationLevel` is `FAIL`; under `WARN` the response carries a warning, and
+under `INFORM` and `IGNORE` it says nothing.
 
 `global` takes no `proxy`, and startup fails on one: the proxy of the server's online requests is
 the [`outboundProxy`](configuration#outboundproxy) block of `server.yml`.
@@ -190,9 +191,10 @@ The check made before signing judges the hash algorithm and the signing key, by 
 `expirationLevel` applies to a date on or before the policy update date, and
 `expirationLevelAfterUpdate` to a later one. Under `FAIL` a sign request is refused with
 `422 EXPIRED_ALGORITHM` or `422 EXPIRED_KEY`, whose message names the date; under `WARN` it is signed,
-and the `X-OmniSign-Result` header carries a warning. With the default settings a 2048-bit RSA key
-signs with a warning from 2027-01-01 on. This check goes by the dates of the default policy with your
-overrides, and does not read a custom policy file.
+and the `X-OmniSign-Result` header carries a warning; under `INFORM` and `IGNORE` it is signed
+without one. With the default settings a 2048-bit RSA key signs with a warning from 2027-01-01 on.
+This check goes by the dates of the default policy with your overrides, and does not read a custom
+policy file.
 
 A `defaultEncryptionAlgorithm`, or a profile's `encryptionAlgorithm`, has to suit the signing key:
 `RSA_SSA_PSS` can take the place of `RSA` on an RSA key, and `PLAIN_ECDSA` that of `ECDSA` on an EC

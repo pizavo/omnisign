@@ -39,11 +39,6 @@ class AlgorithmExpirationCheckerTest : FunSpec({
 	
 	val nullConfig = AlgorithmConstraintsConfig()
 	
-	val allIgnoreConfig = AlgorithmConstraintsConfig(
-		expirationLevel = AlgorithmConstraintLevel.IGNORE,
-		expirationLevelAfterUpdate = AlgorithmConstraintLevel.IGNORE
-	)
-	
 	val today = LocalDate(2026, 3, 1)
 
 	val dayAfterDefaultUpdate = AlgorithmExpirationChecker.DEFAULT_UPDATE_DATE + DatePeriod(days = 1)
@@ -95,8 +90,31 @@ class AlgorithmExpirationCheckerTest : FunSpec({
 			AlgorithmStatus.EXPIRED_WARN
 	}
 	
-	test("RIPEMD160 expired before updateDate uses expirationLevel IGNORE as WARN") {
-		checker.check(HashAlgorithm.RIPEMD160, allIgnoreConfig, today) shouldBe
+	test("a level below WARN has the algorithm expire in silence, before and after updateDate") {
+		listOf(AlgorithmConstraintLevel.INFORM, AlgorithmConstraintLevel.IGNORE).forEach { level ->
+			withClue(level) {
+				val before = AlgorithmConstraintsConfig(expirationLevel = level)
+				checker.check(HashAlgorithm.RIPEMD160, before, today) shouldBe AlgorithmStatus.EXPIRED_SILENT
+
+				val after = AlgorithmConstraintsConfig(
+					expirationLevelAfterUpdate = level,
+					expirationDateOverrides = mapOf("RIPEMD160" to dayAfterDefaultUpdate.toString()),
+				)
+				checker.check(HashAlgorithm.RIPEMD160, after, dayAfterDefaultUpdate) shouldBe
+					AlgorithmStatus.EXPIRED_SILENT
+			}
+		}
+	}
+
+	test("a level the configuration leaves unset is the default policy's, whatever the other one is") {
+		val silentAfter = AlgorithmConstraintsConfig(expirationLevelAfterUpdate = AlgorithmConstraintLevel.IGNORE)
+		checker.check(HashAlgorithm.RIPEMD160, silentAfter, today) shouldBe AlgorithmStatus.EXPIRED_FAIL
+
+		val silentBefore = AlgorithmConstraintsConfig(
+			expirationLevel = AlgorithmConstraintLevel.IGNORE,
+			expirationDateOverrides = mapOf("RIPEMD160" to dayAfterDefaultUpdate.toString()),
+		)
+		checker.check(HashAlgorithm.RIPEMD160, silentBefore, dayAfterDefaultUpdate) shouldBe
 			AlgorithmStatus.EXPIRED_WARN
 	}
 	

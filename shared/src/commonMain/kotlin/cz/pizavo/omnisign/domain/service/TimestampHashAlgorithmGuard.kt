@@ -29,7 +29,7 @@ class TimestampHashAlgorithmGuard(
 	 *
 	 * An algorithm whose expiration date has passed under a WARN level is allowed, and a warning
 	 * saying so, [MessageKey.TIMESTAMP_ALGORITHM_EXPIRED] as in the refusal under a FAIL level, is
-	 * added to [warnings].
+	 * added to [warnings]. Under a level below WARN it is allowed without one.
 	 */
 	fun refusal(
 		config: ResolvedConfig,
@@ -61,7 +61,7 @@ class TimestampHashAlgorithmGuard(
 				null
 			}
 
-			AlgorithmStatus.VALID -> null
+			AlgorithmStatus.VALID, AlgorithmStatus.EXPIRED_SILENT -> null
 		}
 	}
 }
