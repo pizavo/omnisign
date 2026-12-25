@@ -112,6 +112,11 @@ class DssSigningRepository(
 	private val workLimits: DocumentWorkLimits = DocumentWorkLimits.FOR_ANYONES_DOCUMENTS,
 ) : SigningRepository {
 	
+	/**
+	 * The tokens the last discovery found, among which [unlockToken] looks. It is volatile, as an unlock can run on
+	 * another thread than the discovery, and so can several discoveries at once. Each replaces the list as a whole.
+	 */
+	@Volatile
 	private var discoveredTokens: List<TokenInfo> = emptyList()
 	
 	/**
