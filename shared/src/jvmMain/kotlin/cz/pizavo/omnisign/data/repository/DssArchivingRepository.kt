@@ -256,8 +256,12 @@ class DssArchivingRepository(
 				).left()
 			}
 			
-			if (documentInputErrorDetector.isEncrypted(e)) {
+			if (documentInputErrorDetector.isEncrypted(e, parameters.inputBytes)) {
 				return ArchivingError.pdfEncrypted(details = details, cause = e).left()
+			}
+
+			if (documentInputErrorDetector.isDamaged(e, parameters.inputBytes)) {
+				return ArchivingError.malformedPdf(details = details, cause = e).left()
 			}
 
 			if (signatureSpaceErrorDetector.isSignatureTooLarge(e)) {
@@ -1370,9 +1374,10 @@ class DssArchivingRepository(
 	 * inspection with the store's error, which the extension the dialog offers would fail with too.
 	 *
 	 * An input without a PDF header, or a PDF too damaged to open, fails with
-	 * [ArchivingError.MalformedDocument], and a PDF that does not open without its password with
-	 * [ArchivingError.EncryptedDocument], so that neither reads as a fault of OmniSign. An encrypted PDF
-	 * that opens without a password, as one with an owner password alone does, is inspected as any other.
+	 * [ArchivingError.MalformedDocument], and a PDF that does not open without its password, or without the
+	 * certificate it is encrypted for, with [ArchivingError.EncryptedDocument], so that neither reads as a
+	 * fault of OmniSign. An encrypted PDF that opens without a password, as one with an owner password alone
+	 * does, is inspected as any other.
 	 *
 	 * The presence of a `/DSS` dictionary is deliberately **not** consulted, not even as a fallback.
 	 * That dictionary can be present and hold nothing usable — certificates but no revocation data,
@@ -1409,7 +1414,8 @@ class DssArchivingRepository(
 			throw e
 		} catch (e: Exception) {
 			when {
-				documentInputErrorDetector.isEncrypted(e) -> ArchivingError.pdfEncrypted(details = e.message, cause = e)
+				documentInputErrorDetector.isEncrypted(e, inputBytes) ->
+					ArchivingError.pdfEncrypted(details = e.message, cause = e)
 
 				documentInputErrorDetector.isDamaged(e, inputBytes) ->
 					ArchivingError.malformedPdf(details = e.message, cause = e)

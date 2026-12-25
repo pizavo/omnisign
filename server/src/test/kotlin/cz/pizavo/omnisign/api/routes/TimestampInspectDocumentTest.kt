@@ -9,6 +9,7 @@ import cz.pizavo.omnisign.config.ServerConfig
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
+import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ArchivingError
 import cz.pizavo.omnisign.domain.model.result.DocumentTimestampInfo
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
@@ -31,6 +32,7 @@ import org.koin.ktor.ext.getKoin
  * Verifies how `POST /api/v1/timestamp/inspect` answers for a document it cannot inspect, with the
  * inspection the server really runs: a PDF that needs a password and a file that is no PDF, or a damaged
  * one, are the request's fault and answered as the extension answers them, not as a fault of the server.
+ * For a damaged one that answer of `POST /api/v1/timestamp` is verified here too.
  */
 class TimestampInspectDocumentTest : FunSpec({
 
@@ -57,8 +59,15 @@ class TimestampInspectDocumentTest : FunSpec({
 	val passwordNeeded = "/ID [<00> <00>] /Encrypt " +
 		"<</Filter /Standard /V 1 /R 2 /P -4 /O <${"11".repeat(32)}> /U <${"22".repeat(32)}>>>"
 
-	/** Run the server, which reaches no trusted list, post [document] to the route and hand the answer to [check]. */
-	fun inspect(document: String, check: suspend (HttpResponse) -> Unit) = testApplication {
+	/**
+	 * Run the server, which reaches no trusted list, post [document] to [route], the inspection's unless another
+	 * is given, and hand the answer to [check]. The timestamp server of its configuration is one nobody runs.
+	 */
+	fun inspect(
+		document: String,
+		route: String = "/api/v1/timestamp/inspect",
+		check: suspend (HttpResponse) -> Unit,
+	) = testApplication {
 		application {
 			module(
 				ServerConfig(
@@ -73,15 +82,19 @@ class TimestampInspectDocumentTest : FunSpec({
 					module {
 						single<ConfigRepository> {
 							mockk {
-								coEvery { getCurrentConfig() } returns
-									AppConfig(global = GlobalConfig(validation = ValidationConfig(useEuLotl = false)))
+								coEvery { getCurrentConfig() } returns AppConfig(
+									global = GlobalConfig(
+										timestampServer = TimestampServerConfig(url = "http://127.0.0.1:9/"),
+										validation = ValidationConfig(useEuLotl = false),
+									),
+								)
 							}
 						}
 					},
 				),
 			)
 		}
-		val response = client.post("/api/v1/timestamp/inspect") {
+		val response = client.post(route) {
 			setBody(
 				MultiPartFormDataContent(
 					formData {
@@ -126,6 +139,15 @@ class TimestampInspectDocumentTest : FunSpec({
 				message = ArchivingError.malformedPdf().message,
 				details = "Page tree root must be a dictionary",
 			)
+		}
+	}
+
+	test("a PDF cut short is answered with 400 MALFORMED_DOCUMENT when it is to be extended too") {
+		inspect(pdf().substringBefore("2 0 obj"), route = "/api/v1/timestamp") { response ->
+			response.status shouldBe HttpStatusCode.BadRequest
+			val error = json.decodeFromString<ApiError>(response.bodyAsText())
+			error.error shouldBe "MALFORMED_DOCUMENT"
+			error.message shouldBe ArchivingError.malformedPdf().message
 		}
 	}
 

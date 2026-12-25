@@ -86,11 +86,10 @@ sealed interface SigningError : OperationError, LocalizableError {
 	) : SigningError
 
 	/**
-	 * The input is not a PDF: it carries no `%PDF-` header, so it is rejected before DSS is invoked.
-	 *
-	 * A structural pre-check (`DocumentInputErrorDetector.looksLikePdf`)
-	 * rejects headerless input; a header-bearing but otherwise unsignable document surfaces as the
-	 * generic [SigningFailed] instead.
+	 * The input is not a PDF: it carries no `%PDF-` header, so it is rejected before DSS is invoked
+	 * (`DocumentInputErrorDetector.looksLikePdf`), or it carries one and is too damaged to open
+	 * (`DocumentInputErrorDetector.isDamaged`). A document that opens and is unsignable for another reason
+	 * surfaces as the generic [SigningFailed] instead.
 	 */
 	data class MalformedDocument(
 		override val text: LocalizableText,

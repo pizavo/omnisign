@@ -365,10 +365,12 @@ class DssSigningRepository(
 					details = details,
 					cause = e,
 				).left()
-			} else if (documentInputErrorDetector.isEncrypted(e)) {
+			} else if (documentInputErrorDetector.isEncrypted(e, parameters.inputBytes)) {
 				SigningError.pdfEncrypted(details = details, cause = e).left()
 			} else if (documentInputErrorDetector.isLocked(e)) {
 				SigningError.pdfLocked(details = details, cause = e).left()
+			} else if (documentInputErrorDetector.isDamaged(e, parameters.inputBytes)) {
+				SigningError.malformedDocument(details = details, cause = e).left()
 			} else if (signatureSpaceErrorDetector.isSignatureTooLarge(e)) {
 				SigningError.signatureTooLarge(details = details, cause = e).left()
 			} else {

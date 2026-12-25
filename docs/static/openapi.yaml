@@ -256,8 +256,8 @@ paths:
           description: >
             Missing file, no certificate alias although the server allows several or its
             keystore holds several keys (`INVALID_PARAMETERS`), an alias that names more than one
-            certificate (`INVALID_PARAMETERS`), malformed
-            (non-PDF) document, an unknown algorithm name (`INVALID_ALGORITHM`) or signature level
+            certificate (`INVALID_PARAMETERS`), a document that is no PDF or is too damaged to read
+            (`MALFORMED_DOCUMENT`), an unknown algorithm name (`INVALID_ALGORITHM`) or signature level
             (`INVALID_SIGNATURE_LEVEL`), a `noTimestamp` that is neither `true` nor `false`
             (`INVALID_BOOLEAN`), more than one file part
             (`TOO_MANY_FILES`), more than 32 parts (`TOO_MANY_PARTS`), a body that is not
@@ -285,7 +285,7 @@ paths:
                 certificateAliasNotUnique:
                   value: { error: INVALID_PARAMETERS, message: "Alias 'University Seal-1f3a@pkcs11-5A3C0F12' names more than one certificate: University Seal-1f3a.3fa9c0d1@pkcs11-5A3C0F12 (First CA); University Seal-1f3a.77b2e04c@pkcs11-5A3C0F12 (Second CA). Choose one of them by its own alias, shown here with the certificate's issuer in brackets" }
                 malformed:
-                  value: { error: MALFORMED_DOCUMENT, message: "The upload is not a valid PDF" }
+                  value: { error: MALFORMED_DOCUMENT, message: "The file is not a valid PDF or could not be parsed", details: "input has no %PDF- header" }
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -560,7 +560,8 @@ paths:
                 format: binary
         '400':
           description: >
-            Missing file, malformed (non-PDF) document, an unknown algorithm name
+            Missing file, a document that is no PDF or is too damaged to read
+            (`MALFORMED_DOCUMENT`), an unknown algorithm name
             (`INVALID_ALGORITHM`) or target level (`INVALID_SIGNATURE_LEVEL`), more than one
             file part (`TOO_MANY_FILES`), more than 32 parts (`TOO_MANY_PARTS`), a body that is
             not well-formed multipart or has a part header line longer than 8 KiB
@@ -698,10 +699,10 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           description: >
-            The PDF needs a password to open (`ENCRYPTED_DOCUMENT`), the requested profile's
-            configuration does not resolve (`INVALID_CONFIGURATION`), the document would take up more
-            of the server's memory than one document may (`OVERSIZED_DOCUMENT`), or the document takes
-            more than the minute of computing time that one document may
+            The PDF needs a password or the key of a certificate to open (`ENCRYPTED_DOCUMENT`), the
+            requested profile's configuration does not resolve (`INVALID_CONFIGURATION`), the document
+            would take up more of the server's memory than one document may (`OVERSIZED_DOCUMENT`), or
+            the document takes more than the minute of computing time that one document may
             (`DOCUMENT_TOO_COSTLY`). An encrypted PDF that opens without a password is inspected.
           content:
             application/json:

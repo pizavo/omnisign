@@ -7,8 +7,11 @@ import eu.europa.esig.dss.pades.exception.InvalidPasswordException
 import eu.europa.esig.dss.pades.exception.ProtectedDocumentException
 import eu.europa.esig.dss.spi.exception.IllegalInputException
 import org.apache.pdfbox.Loader
+import org.apache.pdfbox.cos.COSName
 import org.apache.pdfbox.io.RandomAccessRead
+import org.apache.pdfbox.pdfparser.PDFParser
 import org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException as PdfBoxInvalidPasswordException
+import org.apache.pdfbox.pdmodel.encryption.StandardSecurityHandler
 import java.io.IOException
 
 /**
@@ -26,9 +29,9 @@ import java.io.IOException
  * PDF", "no signature to extend", a malformed byte range, …), so classifying that type as
  * "malformed" is deliberately avoided: it cannot tell a corrupt file apart from a valid one the
  * operation simply cannot be applied to. Such residual failures surface as the operation's generic
- * error instead. [isUnreadable], for validation, and [isDamaged], for the inspection behind the
- * timestamp dialog, therefore never go by an exception alone: they also look at the document, which has
- * to bear out that it is the one at fault.
+ * error instead. [isUnreadable], for validation, and [isDamaged], for the other operations, therefore
+ * never go by an exception alone: they also look at the document, which has to bear out that it is the
+ * one at fault.
  */
 class DocumentInputErrorDetector {
 
@@ -51,6 +54,15 @@ class DocumentInputErrorDetector {
 			}
 
 	/**
+	 * Whether [exception], with which an operation on the document [bytes] ended, is the encryption of that
+	 * document, be it with a password, which [isEncrypted] tells by the exception alone, or for the holders
+	 * of certificates. For the latter PDFBox throws an `IOException` like that for a damaged document, as it
+	 * would need a key store to open it, so there [bytes] have to bear it out.
+	 */
+	fun isEncrypted(exception: Throwable, bytes: ByteArray): Boolean =
+		isEncrypted(exception) || (hasInputOutputError(exception) && isEncryptedWithoutPassword(bytes))
+
+	/**
 	 * Whether [exception] — or any exception in its cause chain — is the [SignatureRestrictionException]
 	 * raised when the document's certification or an earlier signature's lock forbids a new signature.
 	 */
@@ -63,7 +75,7 @@ class DocumentInputErrorDetector {
 	 *
 	 * This is a structural plausibility check, not a full parse: it confirms the input is a PDF, not
 	 * that its body is well-formed. A header-bearing but otherwise broken document is left for DSS to
-	 * reject (and surfaces as the operation's generic failure).
+	 * reject, and [isDamaged] then tells it by.
 	 */
 	fun looksLikePdf(bytes: ByteArray): Boolean {
 		val header = PDF_HEADER.toByteArray(Charsets.US_ASCII)
@@ -105,7 +117,11 @@ class DocumentInputErrorDetector {
 	 * first.
 	 */
 	fun isDamaged(exception: Throwable, bytes: ByteArray): Boolean =
-		generateSequence(exception) { it.cause }.any { it is IOException } && !opensInMemory(bytes)
+		hasInputOutputError(exception) && !opensInMemory(bytes)
+
+	/** Whether [exception], or any exception in its cause chain, is an `IOException`. */
+	private fun hasInputOutputError(exception: Throwable): Boolean =
+		generateSequence(exception) { it.cause }.any { it is IOException }
 
 	/** Whether [bytes] start with `%PDF-`, as DSS wants a PDF to, unlike [looksLikePdf]. */
 	private fun startsWithPdfHeader(bytes: ByteArray): Boolean =
@@ -125,6 +141,33 @@ class DocumentInputErrorDetector {
 			UnpackingBudget.current?.countObjects(InMemoryDocument(bytes))
 			read(WorkCheckingBytes(bytes))
 		}
+
+	/**
+	 * Whether the PDF [bytes] names another security handler for its encryption than the one for passwords,
+	 * as one encrypted for the holders of certificates does.
+	 */
+	private fun isEncryptedWithoutPassword(bytes: ByteArray): Boolean =
+		reading(bytes) { EncryptionHandlerReader(it).read() }.getOrNull()
+			.let { it != null && it != StandardSecurityHandler.FILTER }
+
+	/** Reads which security handler the PDF in [source] names for its encryption, whether or not it can be decrypted. */
+	private class EncryptionHandlerReader(source: RandomAccessRead) : PDFParser(source) {
+		private var handler: String? = null
+
+		/** The name of the security handler, or `null` when the PDF is not encrypted or its trailer cannot be read. */
+		fun read(): String? {
+			runCatching { parse().close() }
+			return handler
+		}
+
+		override fun initialParse() {
+			try {
+				super.initialParse()
+			} finally {
+				handler = document?.encryptionDictionary?.getNameAsString(COSName.FILTER)
+			}
+		}
+	}
 
 	companion object {
 		/** The header every PDF starts with. */
