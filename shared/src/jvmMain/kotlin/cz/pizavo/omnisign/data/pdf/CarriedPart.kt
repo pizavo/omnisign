@@ -12,6 +12,6 @@ enum class CarriedPart(val message: MessageKey) {
 	/** The files that are attached to the document, such as the data of an invoice. */
 	ATTACHMENTS(MessageKey.VALIDATION_ATTACHMENTS_CHANGED),
 
-	/** The scripts that a program runs when it opens the document. */
+	/** The scripts and the other actions that a program runs when it opens the document or somebody uses a form. */
 	SCRIPTS(MessageKey.VALIDATION_SCRIPTS_CHANGED),
 }

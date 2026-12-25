@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.data.pdf
 
 import org.apache.pdfbox.cos.COSBase
+import org.apache.pdfbox.cos.COSBoolean
 import org.apache.pdfbox.cos.COSDictionary
 import org.apache.pdfbox.cos.COSName
 import org.apache.pdfbox.cos.COSString
@@ -17,7 +18,8 @@ internal class NamedPlaces(private val catalog: COSDictionary) {
 
 	/**
 	 * All that the document has under [name], a string or a name, as programs differ in which one they take when there
-	 * are several. What is neither stands for no place.
+	 * are several. A place that some do not find, by where it lies in the tree, is followed by `false`. What is neither
+	 * a string nor a name stands for no place.
 	 */
 	fun under(name: COSBase?): List<COSBase?> = name.key()?.let { places[it] }.orEmpty()
 
@@ -36,7 +38,11 @@ internal class NamedPlaces(private val catalog: COSDictionary) {
 			meter.add(PLACE)
 			keep(name, place)
 		}
-		NameTree(catalog.getCOSDictionary(COSName.NAMES)?.getCOSDictionary(COSName.DESTS)).forEach(meter, ::keep)
+		NameTree(catalog.getCOSDictionary(COSName.NAMES)?.getCOSDictionary(COSName.DESTS))
+			.forEach(meter) { name, place, isReached ->
+				keep(name, place)
+				if (!isReached) keep(name, COSBoolean.FALSE)
+			}
 		return found
 	}
 

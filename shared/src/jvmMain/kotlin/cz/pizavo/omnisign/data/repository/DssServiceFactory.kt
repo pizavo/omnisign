@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.repository
 
+import cz.pizavo.omnisign.data.pdf.ObjectChangesFilter
 import cz.pizavo.omnisign.data.repository.DssServiceFactory.Companion.AIA_CA_ISSUERS_PROPERTY
 import cz.pizavo.omnisign.data.repository.DssServiceFactory.Companion.ALLOWED_AIA_LOCATIONS_PROPERTY
 import cz.pizavo.omnisign.data.repository.DssServiceFactory.Companion.DIGICERT_AIA_REPOSITORY
@@ -29,6 +30,7 @@ import eu.europa.esig.dss.model.tsl.TLValidationJobSummary
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
 import eu.europa.esig.dss.pdf.PdfMemoryUsageSetting
 import eu.europa.esig.dss.pdf.modifications.DefaultPdfDifferencesFinder
+import eu.europa.esig.dss.pdf.modifications.DefaultPdfObjectModificationsFinder
 import eu.europa.esig.dss.pdf.pdfbox.PdfBoxNativeObjectFactory
 import eu.europa.esig.dss.service.http.commons.*
 import eu.europa.esig.dss.service.http.proxy.ProxyConfig
@@ -683,6 +685,8 @@ class DssServiceFactory(
 	 * state, with whatever memory they ask for. The factory turns that off. Only a validation report
 	 * says what the comparison finds, so [DssValidationRepository] alone sets another, which draws
 	 * nothing: [PageComparison][cz.pizavo.omnisign.data.pdf.PageComparison].
+	 *
+	 * What DSS finds changed in the objects of a document goes through an [ObjectChangesFilter].
 	 */
 	fun buildPdfObjectFactory(): PdfBoxNativeObjectFactory =
 		WorkCheckingPdfObjectFactory().apply {
@@ -692,6 +696,9 @@ class DssServiceFactory(
 			setPdfPermissionsChecker(SignatureRestrictionChecker())
 			setPdfDifferencesFinder(
 				DefaultPdfDifferencesFinder().apply { setMaximalPagesAmountForVisualComparison(0) }
+			)
+			setPdfObjectModificationsFinder(
+				DefaultPdfObjectModificationsFinder().apply { pdfObjectModificationsFilter = ObjectChangesFilter() }
 			)
 		}
 	

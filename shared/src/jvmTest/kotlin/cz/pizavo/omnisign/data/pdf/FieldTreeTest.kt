@@ -4,6 +4,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
 import org.apache.pdfbox.cos.COSArray
 import org.apache.pdfbox.cos.COSBase
@@ -47,6 +48,15 @@ class FieldTreeTest : FunSpec({
 		above(part, first) shouldContainExactly listOf("first", "second")
 	}
 
+	test("all that the form lists, directly or through others, is there once") {
+		val top = field("top", field("between", part), part)
+		val form = COSDictionary().apply { setItem(COSName.FIELDS, COSArray(listOf(top, part, COSInteger.ONE))) }
+
+		FieldTree(form).all.map { it.getString(COSName.T) } shouldContainExactlyInAnyOrder
+			listOf("top", "between", "part")
+		FieldTree(null).all.shouldBeEmpty()
+	}
+
 	test("many fields that share one long list are refused before that fills the memory") {
 		val shared = COSArray(List(1_000) { field("part") })
 		val fields = Array(1_000) { field("field").apply { setItem(COSName.KIDS, shared) } }
@@ -55,5 +65,13 @@ class FieldTreeTest : FunSpec({
 		budget.during { above(part, field("one", part)) shouldContainExactly listOf("one") }
 		budget.during { shouldThrow<ObjectsTooLargeException> { above(part, *fields) } }
 		budget.exceeded shouldBe true
+	}
+
+	test("what is in a shared list and is no field counts like one, as it has to be looked at each time") {
+		val shared = COSArray(List(1_000) { COSInteger.ONE })
+		val fields = Array(1_000) { field("field").apply { setItem(COSName.KIDS, shared) } }
+		val budget = UnpackingBudget(UnpackingLimits(stream = 1_000_000, together = 1_000_000, objects = 1_000_000))
+
+		budget.during { shouldThrow<ObjectsTooLargeException> { above(part, *fields) } }
 	}
 })

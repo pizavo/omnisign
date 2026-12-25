@@ -16,6 +16,9 @@ internal class FieldTree(private val form: COSDictionary?) {
 		UnpackingBudget.current?.countAlone(::readListing) ?: readListing(ObjectMeter(Long.MAX_VALUE))
 	}
 
+	/** All that the form lists, and all that one of these lists, each once and in no order. */
+	val all: Set<COSDictionary> get() = listing.all
+
 	/**
 	 * The fields that list [part], and those that list one of these, each once and the nearest first. Each counts
 	 * towards the computing time of the document, as there can be many above each of many annotations.
@@ -25,7 +28,7 @@ internal class FieldTree(private val form: COSDictionary?) {
 		val found = LinkedHashSet<COSDictionary>()
 		val next = ArrayDeque(listOf(part))
 		while (next.isNotEmpty()) {
-			listing[next.removeFirst()].orEmpty().forEach { field ->
+			listing.above[next.removeFirst()].orEmpty().forEach { field ->
 				work?.step()
 				if (found.add(field)) next += field
 			}
@@ -36,26 +39,32 @@ internal class FieldTree(private val form: COSDictionary?) {
 	/**
 	 * Read which fields list each part. Every item of a list counts in [meter], as many fields can share one list.
 	 */
-	private fun readListing(meter: ObjectMeter): Map<COSDictionary, List<COSDictionary>> {
+	private fun readListing(meter: ObjectMeter): Listing {
 		val found = IdentityHashMap<COSDictionary, MutableList<COSDictionary>>()
-		val next = ArrayDeque(form?.partsUnder(COSName.FIELDS).orEmpty())
+		val next = ArrayDeque(form?.partsUnder(COSName.FIELDS, meter).orEmpty())
 		val seen = IdentityHashMap<COSDictionary, Unit>()
 		while (next.isNotEmpty()) {
 			val field = next.removeFirst()
 			if (seen.put(field, Unit) != null) continue
-			field.partsUnder(COSName.KIDS).forEach { part ->
-				meter.add(ITEM)
+			field.partsUnder(COSName.KIDS, meter).forEach { part ->
 				found.getOrPut(part) { ArrayList(1) } += field
 				next += part
 			}
 		}
-		return found
+		return Listing(found, seen.keys)
 	}
 
-	/** The dictionaries in the list that this has under [key]. */
-	private fun COSDictionary.partsUnder(key: COSName): List<COSDictionary> =
-		getCOSArray(key)?.let { list -> (0 until list.size()).mapNotNull { list.getObject(it) as? COSDictionary } }
-			.orEmpty()
+	/** The dictionaries in the list that this has under [key]. All that is in the list counts in [meter]. */
+	private fun COSDictionary.partsUnder(key: COSName, meter: ObjectMeter): List<COSDictionary> {
+		val list = getCOSArray(key) ?: return emptyList()
+		return (0 until list.size()).mapNotNull { index ->
+			meter.add(ITEM)
+			list.getObject(index) as? COSDictionary
+		}
+	}
+
+	/** What is there: [all] of it, and for each what is right [above] it. */
+	private class Listing(val above: Map<COSDictionary, List<COSDictionary>>, val all: Set<COSDictionary>)
 
 	private companion object {
 		/** What an item of a list takes here. */

@@ -38,9 +38,10 @@ internal class PageFingerprints(document: PDDocument) {
 	private val form = catalog.getCOSDictionary(COSName.ACRO_FORM)
 	private val styles = TextStyles(form, fingerprints)
 	private val fields = FieldTree(form)
-	private val fieldsAbove = IdentityHashMap<COSDictionary, COSString>()
+	private val entriesAbove = IdentityHashMap<COSDictionary, COSString>()
 	private val fieldsListing = IdentityHashMap<COSDictionary, COSString>()
 	private val passedOn = IdentityHashMap<COSDictionary, Map<COSName, String>>()
+	private val shownBelow = IdentityHashMap<COSDictionary, COSString>()
 	private val notTurned = fingerprints.of(COSInteger.ZERO)
 
 	/**
@@ -77,6 +78,8 @@ internal class PageFingerprints(document: PDDocument) {
 	 *
 	 * What is there again further up counts once, and what every program takes when there is nothing counts as if it
 	 * were there. A program that signs a page, as Acrobat does, may write into it what it took from above it before.
+	 *
+	 * No page can take annotations from above it, but pdf.js shows those of a part above it on a page without any.
 	 */
 	private fun inherited(parts: List<COSDictionary>): COSArray {
 		val work = DocumentWork.current()
@@ -91,8 +94,15 @@ internal class PageFingerprints(document: PDDocument) {
 				sizes,
 				found.mapNotNull { it[COSName.CROP_BOX] } + sizes,
 				found.mapNotNull { it[COSName.ROTATE] } + notTurned,
-			).map { values -> COSArray(values.distinct().map(::COSString)) },
+			).map { values -> COSArray(values.distinct().map(::COSString)) } +
+				COSArray(parts.drop(1).filter { it.containsKey(COSName.ANNOTS) }.map(::shownBelow)),
 		)
+	}
+
+	/** The fingerprint of the annotations that [part], which is above a page, has itself. */
+	private fun shownBelow(part: COSDictionary): COSString = shownBelow.getOrPut(part) {
+		val annotations = COSDictionary().apply { setItem(COSName.ANNOTS, part.getItem(COSName.ANNOTS)) }
+		COSString(fingerprints.ofPart(annotations))
 	}
 
 	/** The fingerprints of what [part], a page or a part of the page tree, has for itself and for all below it. */
@@ -115,6 +125,7 @@ internal class PageFingerprints(document: PDDocument) {
 		val field = FormField(annotation)
 		val isWidget = annotation is PDAnnotationWidget
 		val hasText = isWidget && !field.isSignature || annotation is PDAnnotationFreeText
+		val comment = if (annotation is PDAnnotationPopup) entries.getCOSDictionary(COSName.PARENT) else null
 		val elsewhere = if (annotation is PDAnnotationPopup) LEADS_ELSEWHERE - COSName.PARENT else LEADS_ELSEWHERE
 		val listing = fields.above(entries) - field.levels.toSet()
 		return fingerprints.of(
@@ -126,7 +137,8 @@ internal class PageFingerprints(document: PDDocument) {
 			COSBoolean.getBoolean(isWidget || annotation.appearance?.normalAppearance != null),
 			entriesOf(entries, elsewhere),
 			*(if (hasText) styles.of(field) else emptyList()).toTypedArray(),
-			*field.levels.drop(1).map { fieldsAbove.getOrPut(it) { entriesOf(it) } }.toTypedArray(),
+			*(field.levels.drop(1) + listOfNotNull(comment)).map { entriesAbove.getOrPut(it) { entriesOf(it) } }
+				.toTypedArray(),
 			*listing.map { fieldsListing.getOrPut(it) { listed(it) } }.toTypedArray(),
 		)
 	}
@@ -173,7 +185,7 @@ internal class PageFingerprints(document: PDDocument) {
 
 		/**
 		 * The page, the fields and the window of an annotation. What the window of a comment has as its parent is not
-		 * among these for the window, as it shows the words of that comment.
+		 * among these for the window, as it shows the words of that comment, which need not be on any page.
 		 */
 		val LEADS_ELSEWHERE = setOf(COSName.P, COSName.PARENT, COSName.KIDS, COSName.POPUP)
 

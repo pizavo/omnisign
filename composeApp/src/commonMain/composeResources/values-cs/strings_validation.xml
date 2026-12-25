@@ -59,7 +59,7 @@
 	<string name="validation_trusted_certificate_unreadable">Důvěryhodný certifikát %1$s nelze přečíst, proto tato zpráva vznikla bez něj. Podpis nebo časové razítko, které se o něj opírá, se zde považuje za nedůvěryhodné.</string>
 	<string name="validation_state_not_compared">OmniSign nedokázal porovnat dokument s tím, co bylo podepsáno nebo opatřeno časovým razítkem, a proto nepozná, zda byl dokument poté změněn.</string>
 	<string name="validation_attachments_changed">Přílohy dokumentu nejsou stejné jako v době, kdy vznikl tento podpis nebo časové razítko. Mohly být přidány, vyměněny nebo odstraněny.</string>
-	<string name="validation_scripts_changed">Skripty v dokumentu nejsou stejné jako v době, kdy vznikl tento podpis nebo časové razítko. Mohou měnit to, co program zobrazuje.</string>
+	<string name="validation_scripts_changed">Skripty nebo jiné akce v dokumentu nejsou stejné jako v době, kdy vznikl tento podpis nebo časové razítko. Mohou měnit to, co program zobrazuje.</string>
 	<string name="report_title">OmniSign – Protokol o ověření platnosti</string>
 	<string name="report_label_overall_result">Celkový výsledek</string>
 	<string name="report_label_trust_tier">Důvěra</string>

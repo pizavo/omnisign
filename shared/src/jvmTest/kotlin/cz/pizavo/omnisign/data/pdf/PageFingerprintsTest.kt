@@ -274,7 +274,6 @@ class PageFingerprintsTest : FunSpec({
 			"an action" to { "A" to dictionary("S" to name("GoTo"), "D" to COSArray(listOf(it, name("Fit")))) },
 			"fields to send" to { "A" to dictionary("Fields" to COSArray(listOf(it))) },
 			"the comment it answers" to { "IRT" to it },
-			"the comment whose window it is" to { "Parent" to it },
 		).forEach { (what, entries) ->
 			withClue(what) {
 				leading(entries, "a") shouldBe leading(entries, "b")
@@ -282,6 +281,35 @@ class PageFingerprintsTest : FunSpec({
 			}
 		}
 		leading({ "A" to it }, "a") shouldNotBe leading({ "A" to it }, "b")
+	}
+
+	test("the window of a comment is told apart by the words of the comment, which need not be on a page") {
+		/** The fingerprints of the window of a comment with the number 7, which has [entries] itself. */
+		fun window(vararg entries: Pair<String, COSBase>, number: Long = 7) =
+			annotated("Popup", "Parent" to COSObject(dictionary(*entries), COSObjectKey(number, 0)))
+		val text = "Contents" to COSString("agreed")
+
+		window(text) shouldBe window(text, "M" to COSString("D:2026"))
+		window(text) shouldNotBe window("Contents" to COSString("refused"))
+		window(text) shouldNotBe window(text, number = 8)
+	}
+
+	test("a page is told apart by the annotations of the parts of the page tree above it") {
+		/** The fingerprints of a page below a part of the tree with an annotation of this [gray], if there is one. */
+		fun below(gray: String?, isNamed: Boolean): List<String> {
+			val stamp = dictionary("Subtype" to name("Stamp"), "Rect" to numbers(10, 10, 60, 30), look("$gray g"))
+			val part = if (gray == null) dictionary() else dictionary("Annots" to COSArray(listOf(stamp)))
+			return if (isNamed) fingerprints(part) {} else
+				fingerprints { page -> page.cosObject.getCOSDictionary(COSName.PARENT).addAll(part) }
+		}
+
+		listOf(true, false).forEach { isNamed ->
+			withClue(isNamed) {
+				below("0.2", isNamed) shouldBe below("0.2", isNamed)
+				below("0.2", isNamed) shouldNotBe below("0.9", isNamed)
+				below("0.2", isNamed) shouldNotBe below(gray = null, isNamed)
+			}
+		}
 	}
 
 	test("a link that names a place is told apart by where the document has that place") {

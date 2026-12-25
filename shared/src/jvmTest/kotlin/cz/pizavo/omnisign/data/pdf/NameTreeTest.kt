@@ -27,7 +27,7 @@ class NameTreeTest : FunSpec({
 
 	/** What the tree from [root] gives to a reader that may use [most] bytes. */
 	fun read(root: COSDictionary?, most: Long = Long.MAX_VALUE): List<Pair<COSBase?, COSBase?>> = buildList {
-		NameTree(root).forEach(ObjectMeter(most)) { name, value -> add(name to value) }
+		NameTree(root).forEach(ObjectMeter(most)) { name, value, _ -> add(name to value) }
 	}
 
 	val a = COSString("a")
@@ -44,6 +44,38 @@ class NameTreeTest : FunSpec({
 		read(part(listOf(COSName.A, COSInteger.ONE, b))) shouldContainExactly listOf(COSName.A to COSInteger.ONE)
 		read(COSDictionary()).shouldBeEmpty()
 		read(null).shouldBeEmpty()
+	}
+
+	test("a name that lies outside the limits of its part, or of one above that, is not reached by who looks for it") {
+		/** [part] of the tree, which gives the names from [first] to [last] for its own. */
+		fun limited(part: COSDictionary, vararg limits: COSBase) =
+			part.apply { setItem(COSName.LIMITS, COSArray(limits.toList())) }
+
+		/** The names in the tree from [root] that somebody who looks for them finds. */
+		fun reached(root: COSDictionary) = buildList {
+			NameTree(root).forEach(ObjectMeter(Long.MAX_VALUE)) { name, _, isReached ->
+				if (isReached) add((name as? COSString)?.string)
+			}
+		}
+		val c = COSString("c")
+
+		/** A part of the tree with all three names. */
+		fun all() = part(listOf(a, file, b, file, c, file))
+
+		reached(all()) shouldContainExactly listOf("a", "b", "c")
+		reached(limited(all(), b, b)) shouldContainExactly listOf("a", "b", "c")
+		reached(part(emptyList(), limited(all(), a, b))) shouldContainExactly listOf("a", "b")
+		reached(part(emptyList(), limited(all(), b, c))) shouldContainExactly listOf("b", "c")
+		listOf(listOf(a, c) to listOf(b, b), listOf(b, b) to listOf(a, c)).forEach { (inner, outer) ->
+			val between = part(emptyList(), limited(all(), *inner.toTypedArray()))
+			reached(part(emptyList(), limited(between, *outer.toTypedArray()))) shouldContainExactly listOf("b")
+		}
+		reached(part(emptyList(), limited(all(), COSString("Z"), COSString(byteArrayOf(-1))))) shouldContainExactly
+			listOf("a", "b", "c")
+		listOf(emptyArray(), arrayOf(a), arrayOf(COSInteger.ONE, COSInteger.ONE)).forEach { limits ->
+			reached(part(emptyList(), limited(all(), *limits))) shouldContainExactly listOf("a", "b", "c")
+		}
+		reached(part(emptyList(), limited(part(listOf(COSName.A, file)), b, c))) shouldContainExactly listOf(null)
 	}
 
 	test("a part of the tree that lies within itself is read once") {

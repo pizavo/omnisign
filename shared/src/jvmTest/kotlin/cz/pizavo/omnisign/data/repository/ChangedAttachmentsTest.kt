@@ -22,6 +22,7 @@ import org.apache.pdfbox.Loader
 import org.apache.pdfbox.cos.COSArray
 import org.apache.pdfbox.cos.COSBase
 import org.apache.pdfbox.cos.COSDictionary
+import org.apache.pdfbox.cos.COSInteger
 import org.apache.pdfbox.cos.COSName
 import org.apache.pdfbox.cos.COSString
 import org.apache.pdfbox.pdmodel.PDDocument
@@ -151,6 +152,50 @@ class ChangedAttachmentsTest : FunSpec({
 				}
 			}
 		}
+	}
+
+	test("a file or a script that came with an annotation or a field is told of, and another program that one starts") {
+		val launch = COSName.getPDFName("Launch")
+
+		/** An invoice with a bookmark that starts the program [name]. */
+		fun starting(name: String) = Loader.loadPDF(invoice()).use { document ->
+			val action = dictionary(COSName.S to launch, COSName.F to COSString(name))
+			val mark = dictionary(COSName.TITLE to COSString("mark"), COSName.A to action)
+			document.catalog().setItem(COSName.OUTLINES, dictionary(COSName.FIRST to mark, COSName.LAST to mark))
+			ByteArrayOutputStream().also { document.save(it) }.toByteArray()
+		}
+
+		/** This document with an annotation of the kind [subtype] that has [entry] added to its page. */
+		fun ByteArray.with(subtype: String, entry: PDDocument.() -> Pair<COSName, COSBase>) = changed {
+			val page = getPage(0).cosObject
+			val place = COSArray(listOf(10, 10, 30, 30).map { COSInteger.get(it.toLong()) })
+			val added = dictionary(
+				COSName.SUBTYPE to COSName.getPDFName(subtype), COSName.RECT to place, entry(),
+			)
+			page.setItem(COSName.ANNOTS, (page.getCOSArray(COSName.ANNOTS) ?: COSArray()).apply { add(added) })
+			listOf(page)
+		}
+		val signed = pki.signedPdf(signer, document = starting("a.pdf"))
+		val script = dictionary(COSName.S to COSName.JAVA_SCRIPT, COSName.getPDFName("JS") to COSString("app.alert(1)"))
+		val expected = signed.report().signatures.single().warnings
+
+		mapOf(
+			signed.with("FileAttachment") { COSName.FS to file("other") } to attachments,
+			signed.with("Widget") { COSName.AA to dictionary(COSName.getPDFName("PO") to script) } to scripts,
+		).forEach { (document, message) ->
+			withClue(message) {
+				own(document.report().signatures.single().warnings) shouldContainExactly listOf(message)
+			}
+		}
+		own(signed.with("Text") { COSName.CONTENTS to COSString("seen") }.report().signatures.single().warnings)
+			.shouldBeEmpty()
+		val other = signed.changed {
+			val action = catalog().getCOSDictionary(COSName.OUTLINES).getCOSDictionary(COSName.FIRST)
+				.getCOSDictionary(COSName.A)
+			action.setItem(COSName.F, COSString("b.exe"))
+			listOf(action)
+		}
+		(other.report().signatures.single().warnings - expected.toSet()) shouldHaveSize 1
 	}
 
 	test("each signature and timestamp is judged by what it covers") {

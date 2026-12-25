@@ -59,7 +59,7 @@
 	<string name="validation_trusted_certificate_unreadable">The trusted certificate %1$s could not be read, so this report was made without it. A signature or timestamp that relies on it counts as not trusted here.</string>
 	<string name="validation_state_not_compared">OmniSign could not compare the document with what was signed or timestamped, so it cannot tell whether the document was changed afterwards.</string>
 	<string name="validation_attachments_changed">The attachments of the document are not the same as when this signature or timestamp was made. They may have been added, exchanged or removed.</string>
-	<string name="validation_scripts_changed">The scripts in the document are not the same as when this signature or timestamp was made. They can change what a program shows.</string>
+	<string name="validation_scripts_changed">The scripts or other actions in the document are not the same as when this signature or timestamp was made. They can change what a program shows.</string>
 	<string name="report_title">OmniSign — Validation Report</string>
 	<string name="report_label_overall_result">Overall result</string>
 	<string name="report_label_trust_tier">Trust tier</string>

@@ -11,6 +11,7 @@ import eu.europa.esig.dss.pdf.modifications.PdfModification
 import eu.europa.esig.dss.pdf.pdfbox.PdfBoxDocumentReader
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.apache.pdfbox.cos.COSDictionary
+import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation
 
 private val logger = KotlinLogging.logger {}
@@ -70,7 +71,7 @@ class PageComparison : PdfDifferencesFinder by DefaultPdfDifferencesFinder() {
 		val signed = signedRevisionReader.ofPdfBox()
 		val final = finalRevisionReader.ofPdfBox()
 		val before = PageFingerprints(signed.pdDocument)
-		val now = last?.takeIf { it.reader === final } ?: LastState(final).also { last = it }
+		val now = last?.takeIf { it.reader === final } ?: LastState(final, ::carriedParts).also { last = it }
 		changedParts = changedParts(signed, now)
 		return (1..minOf(signed.numberOfPages, final.numberOfPages)).filter { number ->
 			DocumentWork.current()?.check()
@@ -87,11 +88,18 @@ class PageComparison : PdfDifferencesFinder by DefaultPdfDifferencesFinder() {
 
 	/** What the document carries in [last] that is not as it was in [signed], which is all of it if nobody can tell. */
 	private fun changedParts(signed: PdfBoxDocumentReader, last: LastState): Set<CarriedPart> = try {
-		CarriedParts(signed.pdDocument.documentCatalog.cosObject).changedIn(last.parts)
+		carriedParts(signed, signed.pdDocument).changedIn(last.parts)
 	} catch (e: Exception) {
 		allParts(e)
 	} catch (e: StackOverflowError) {
 		allParts(e)
+	}
+
+	/** What [document], which [reader] reads, carries. */
+	private fun carriedParts(reader: PdfBoxDocumentReader, document: PDDocument): CarriedParts {
+		val holders = (1..reader.numberOfPages).asSequence()
+			.flatMap { listOf(reader.getPDPage(it).cosObject) + reader.partsAbove(it) }
+		return CarriedParts(document.documentCatalog.cosObject, holders)
 	}
 
 	/** Take all that the document carries for changed, as [cause] keeps it from being read. */
@@ -161,9 +169,12 @@ class PageComparison : PdfDifferencesFinder by DefaultPdfDifferencesFinder() {
 	}
 
 	/** The last state of the document, which [reader] reads, and what every state before it is compared with. */
-	private class LastState(val reader: PdfBoxDocumentReader) {
+	private class LastState(
+		val reader: PdfBoxDocumentReader,
+		partsOf: (PdfBoxDocumentReader, PDDocument) -> CarriedParts,
+	) {
 		private val document = reader.pdDocument
 		val pages = PageFingerprints(document)
-		val parts by lazy { CarriedParts(document.documentCatalog.cosObject) }
+		val parts by lazy { partsOf(reader, document) }
 	}
 }

@@ -7,6 +7,7 @@ import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import org.apache.pdfbox.cos.COSArray
 import org.apache.pdfbox.cos.COSBase
+import org.apache.pdfbox.cos.COSBoolean
 import org.apache.pdfbox.cos.COSDictionary
 import org.apache.pdfbox.cos.COSInteger
 import org.apache.pdfbox.cos.COSName
@@ -49,6 +50,15 @@ class NamedPlacesTest : FunSpec({
 		under(COSInteger.ONE, older).shouldBeEmpty()
 		under(null, older).shouldBeEmpty()
 		under(COSString("a"), COSDictionary()).shouldBeEmpty()
+	}
+
+	test("a place that a program does not find by the limits of its part of the tree is marked") {
+		val part = part(named("a", "b"))
+		part.setItem(COSName.LIMITS, COSArray(listOf(COSString("b"), COSString("c"))))
+		val places = NamedPlaces(catalog(part(named("a"), part)))
+
+		places.under(COSString("a")) shouldContainExactly listOf(COSInteger.ZERO, COSInteger.ZERO, COSBoolean.FALSE)
+		places.under(COSString("b")) shouldContainExactly listOf(COSInteger.ONE)
 	}
 
 	test("a name without a place, and a tree that names itself, do no harm") {

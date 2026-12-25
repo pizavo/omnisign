@@ -615,8 +615,8 @@ internal object EnglishMessages {
 			"The attachments of the document are not the same as when this signature or timestamp was made. " +
 				"They may have been added, exchanged or removed."
 		MessageKey.VALIDATION_SCRIPTS_CHANGED ->
-			"The scripts in the document are not the same as when this signature or timestamp was made. " +
-				"They can change what a program shows."
+			"The scripts or other actions in the document are not the same as when this signature or timestamp was " +
+				"made. They can change what a program shows."
 		MessageKey.REPORT_TITLE ->
 			"OmniSign — Validation Report"
 		MessageKey.REPORT_LABEL_DOCUMENT ->

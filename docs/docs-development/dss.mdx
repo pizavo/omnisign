@@ -555,19 +555,27 @@ in `/Rect [50 400 150 420 0]`, for example, and takes nothing from a part of the
 the same from it (`plainRectangle`), and otherwise as it is written, and a look counts wherever some
 program may find room for it. What a page can take from above it counts for every part of the page tree
 on both ways there: the one that the `/Parent` entries give and the one through the `/Kids`. The fields
-above an annotation count on both ways as well (`FormField`, `FieldTree`). A page that has for itself now
+above an annotation count on both ways as well (`FormField`, `FieldTree`). The annotations of a part
+above a page count, as pdf.js shows them on a page without any. A page that has for itself now
 what it took from above it before stays the same, since Acrobat writes it that way when somebody signs.
 A style that is more than a few names, numbers and operators may be drawn with any font of the form.
 Keep to this when you add an entry: compare what is there, and use what PDFBox makes of it only on top.
 Two things still get past it, because PDFBox drops them while it reads the file: an entry that stands
 twice in one dictionary, of which it keeps the last, and a number it repairs, such as `--16.33`.
 
-DSS also compares the objects of both states, but it sorts every change below the catalog's `/Names`
-into the ones that come with filling in a form, which its default policy lets pass, and leaves out a
-changed `/F`, which is where a file has its data. So an attached file could be exchanged and a script
-added without a word. `CarriedParts` compares both on their own, `PageComparison.carriedChanges` keeps
-what it finds for each signature and document timestamp, and `withCarriedChanges` adds the warnings to
-the report. No policy decides on these.
+DSS also compares the objects of both states, but it sorts every change below the catalog's `/Names`,
+and whatever is added to a page or a form, into the ones that come with filling in a form, which its
+default policy lets pass. So an attached file could be exchanged and a script added without a word.
+`CarriedParts` compares both on their own, in the document as a whole, in its annotations and in its form
+fields. What only leads to another place, as a link does, isn't among the actions it looks at.
+`PageComparison.carriedChanges` keeps what it finds for each signature and document timestamp, and
+`withCarriedChanges` adds the warnings to the report. No policy decides on these. In a tree of names it
+counts too which name a program finds by the limits of each part, and which of two equal names comes
+first (`NameTree`), since that decides which file or place it opens.
+
+DSS leaves out every changed `/F` besides, because that is where an annotation has its flags. A file has
+its name and its data there, such as the program that a bookmark starts. `ObjectChangesFilter`, which
+the factory sets, therefore leaves out changes of a number only.
 
 Nothing tells of a change in the XFA part of a form (`/AcroForm /XFA`). It belongs to no page, a program
 may write it anew when it signs the form, and DSS takes every stream that was replaced for a part of
