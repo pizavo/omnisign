@@ -1,11 +1,12 @@
 package cz.pizavo.omnisign.plugins
 
-import io.ktor.http.HttpHeaders
+import io.ktor.http.BadContentTypeFormatException
+import io.ktor.http.ContentType
 import io.ktor.server.application.*
 import io.ktor.server.application.hooks.ReceiveRequestBytes
 import io.ktor.server.plugins.PayloadTooLargeException
 import io.ktor.server.request.contentLength
-import io.ktor.server.request.header
+import io.ktor.server.request.contentType
 
 /**
  * The largest request body, in bytes, that is no upload: the JSON objects of the session endpoints, which hold a
@@ -49,6 +50,13 @@ fun Application.configureRequestBodyLimit(maxBytes: Long, maxSmallBytes: Long = 
 	})
 }
 
-/** Whether the request names a multipart type for its body, well-formed or not. */
-private fun ApplicationCall.isMultipart(): Boolean =
-	request.header(HttpHeaders.ContentType)?.trimStart()?.startsWith("multipart/", ignoreCase = true) == true
+/**
+ * Whether the request names a multipart type for its body. The header is read as Ktor reads it to choose what
+ * converts the body: of several types in one header the last one counts, so that `multipart/x, application/json`
+ * names no multipart body.
+ */
+private fun ApplicationCall.isMultipart(): Boolean = try {
+	request.contentType().match(ContentType.MultiPart.Any)
+} catch (_: BadContentTypeFormatException) {
+	false
+}

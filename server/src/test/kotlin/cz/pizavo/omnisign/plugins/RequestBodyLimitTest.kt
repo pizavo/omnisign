@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.plugins
 
 import cz.pizavo.omnisign.api.model.responses.ApiError
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.inspectors.forAll
 import io.kotest.matchers.shouldBe
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
@@ -110,6 +111,33 @@ class RequestBodyLimitTest : FunSpec({
 			client.post("/unread") { setBody(ByteArrayContent(ByteArray(SMALL_BODY_BYTES + 1))) }.shouldBePayloadTooLarge()
 			client.post("/length") { setBody(chunked(4 * SMALL_BODY_BYTES)) }
 				.bodyAsText() shouldBe (4 * SMALL_BODY_BYTES).toString()
+		}
+	}
+
+	test("of several content types in one header the last one says whether a body is an upload, as for Ktor") {
+		testApplication {
+			limitedApp(uploads = 4L * SMALL_BODY_BYTES)
+
+			/** The status of the answer to a body of more than 64 KiB whose `Content-Type` header is [type] as it stands. */
+			suspend fun answerTo(type: String): HttpStatusCode = client.post("/length") {
+				setBody(
+					object : OutgoingContent.ByteArrayContent() {
+						override val headers = headersOf(HttpHeaders.ContentType, type)
+
+						override fun bytes(): ByteArray = ByteArray(SMALL_BODY_BYTES + 1)
+					}
+				)
+			}.status
+
+			listOf(
+				"multipart/form-data" to HttpStatusCode.OK,
+				" Multipart/Mixed; boundary=a" to HttpStatusCode.OK,
+				"application/json, multipart/form-data" to HttpStatusCode.OK,
+				"multipart/form-data, application/json" to HttpStatusCode.PayloadTooLarge,
+				"multipart/x;q=1, text/plain" to HttpStatusCode.PayloadTooLarge,
+				"multipart" to HttpStatusCode.BadRequest,
+				"multipart/" to HttpStatusCode.BadRequest,
+			).forAll { (type, answer) -> answerTo(type) shouldBe answer }
 		}
 	}
 
