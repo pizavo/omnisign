@@ -243,13 +243,6 @@ class ExposedRefreshTokenStore(
             }
         }
 
-    override suspend fun deleteAllFor(userId: String): Int =
-        withContext(Dispatchers.IO) {
-            transaction(database) {
-                RefreshTokenHashes.deleteWhere { RefreshTokenHashes.userId eq userId }
-            }
-        }
-
     override suspend fun pruneExpired(): Int =
         withContext(Dispatchers.IO) {
             val now = clock.now().epochSeconds

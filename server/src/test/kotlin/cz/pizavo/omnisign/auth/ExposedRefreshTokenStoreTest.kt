@@ -125,20 +125,6 @@ class ExposedRefreshTokenStoreTest : FunSpec({
         }
     }
 
-    test("deleteAllFor wipes every refresh token for a single userId") {
-        withStore { store ->
-            store.issue(samplePrincipal, 1.days)
-            store.issue(samplePrincipal, 1.days)
-            store.issue(samplePrincipal.copy(userId = "u2"), 1.days)
-
-            val deleted = store.deleteAllFor("u1")
-            deleted shouldBe 2
-
-            store.deleteAllFor("u1") shouldBe 0
-            store.deleteAllFor("u2") shouldBe 1
-        }
-    }
-
     test("pruneExpired deletes only rows whose expiry is in the past") {
         withStore { store ->
             val fresh = store.issue(samplePrincipal, 1.days)
