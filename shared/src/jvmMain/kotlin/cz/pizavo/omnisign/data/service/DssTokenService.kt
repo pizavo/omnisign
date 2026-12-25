@@ -647,7 +647,7 @@ class DssTokenService(
 			val filePath = tokenInfo.path
 				?: throw IllegalArgumentException("Path required for file token '${tokenInfo.name}'")
 			val pwd = password ?: error("Password required for file token '${tokenInfo.name}'")
-			Pkcs12SignatureToken(File(filePath).inputStream(), KeyStore.PasswordProtection(pwd.value.toCharArray()))
+			KeystoreFileToken(File(filePath).inputStream(), KeyStore.PasswordProtection(pwd.value.toCharArray()))
 		}
 		TokenType.WINDOWS_MY -> MSCAPISignatureToken()
 		TokenType.MACOS_KEYCHAIN -> AppleSignatureToken()
