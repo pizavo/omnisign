@@ -478,6 +478,10 @@ paths:
         - `PADES_BASELINE_LTA` does what `PADES_BASELINE_LT` does and then adds an archival document
           timestamp, on a document that already has one too, which renews it.
 
+        An extension covers every signature of the document. One that is above `targetLevel` already
+        keeps its level, and when all of them are, the request is refused with
+        `422 TARGET_LEVEL_NOT_HIGHER`, as one for `PADES_BASELINE_B` always is.
+
         The TSA is always the server's configured one — clients cannot supply TSA credentials. Every
         target needs it, `PADES_BASELINE_LT` included.
       operationId: timestampDocument
@@ -558,7 +562,8 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           description: >
-            Invalid resolved configuration, an encrypted document, a document whose compressed data
+            Invalid resolved configuration, an encrypted document, a `targetLevel` that would add
+            nothing to the document (`TARGET_LEVEL_NOT_HIGHER`), a document whose compressed data
             unpacks to more than the server reads from one document (`OVERSIZED_DOCUMENT`), or one that
             takes more than the minute of computing time that one document may (`DOCUMENT_TOO_COSTLY`).
           content:
@@ -566,6 +571,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiError'
               examples:
+                nothingToExtend:
+                  value: { error: TARGET_LEVEL_NOT_HIGHER, message: "Every signature in the document is already above the level asked for, so there is nothing to extend" }
                 documentTooCostly:
                   value: { error: DOCUMENT_TOO_COSTLY, message: "The document takes too much computing time to check", details: "It takes more than 1m of computing time to check this document." }
         '429':

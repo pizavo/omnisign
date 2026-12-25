@@ -16,6 +16,9 @@ enum class MessageKey {
 	/** Extension target level is not higher than the document's current level. */
 	ARCHIVING_TARGET_LEVEL_NOT_HIGHER,
 
+	/** Every signature of the document is above the extension's target level already. */
+	ARCHIVING_SIGNATURES_ABOVE_TARGET,
+
 	/** Extension to the requested level needs a timestamp server, but none is configured (arg: target level). */
 	ARCHIVING_TSA_REQUIRED,
 

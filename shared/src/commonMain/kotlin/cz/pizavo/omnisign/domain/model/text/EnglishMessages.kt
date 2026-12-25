@@ -31,6 +31,8 @@ internal object EnglishMessages {
 	private fun template(key: MessageKey): String = when (key) {
 		MessageKey.ARCHIVING_TARGET_LEVEL_NOT_HIGHER ->
 			"Cannot extend to B-B: target level must be higher than the current level"
+		MessageKey.ARCHIVING_SIGNATURES_ABOVE_TARGET ->
+			"Every signature in the document is already above the level asked for, so there is nothing to extend"
 		MessageKey.ARCHIVING_TSA_REQUIRED ->
 			"A timestamp server must be configured for extension to %1\$s"
 		MessageKey.ARCHIVING_PDF_ENCRYPTED ->

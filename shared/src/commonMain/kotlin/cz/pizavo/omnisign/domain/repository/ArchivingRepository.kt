@@ -24,6 +24,11 @@ interface ArchivingRepository {
 	 * - B-LT → B-LTA (add archival document timestamp)
 	 * - B-LTA → B-LTA (archival renewal — re-timestamp before expiry)
 	 *
+	 * An extension covers every signature of the document, which may have different levels: afterwards each
+	 * has at least the target level, and one that was above it keeps its own. When every signature is above
+	 * it already, the extension is refused with a
+	 * [cz.pizavo.omnisign.domain.model.error.ArchivingError.TargetLevelNotHigher], as one to B-B always is.
+	 *
 	 * A TSA endpoint must be configured in [ArchivingParameters.resolvedConfig] for any
 	 * target level of B-T or above. The timestamps requested from it digest with the hash algorithm
 	 * it is set to, which the extension refuses with a
@@ -63,6 +68,10 @@ interface ArchivingRepository {
 	 *   ([RenewalAssessment.algorithmRefused]). Timestamps already covered by a current document
 	 *   timestamp are ignored, so a document is not re-timestamped on every run once an inner
 	 *   timestamp ages.
+	 *
+	 * A document is at the level of its lowest signature, and below B-LTA only the signatures that lack
+	 * what the step brings decide on it and on its deadline: the signing certificate of one that is
+	 * archived already may have expired long ago.
 	 *
 	 * When a renewal-relevant timestamp's signing certificate cannot be resolved — so its expiry is
 	 * unknown — the status cannot be determined and a

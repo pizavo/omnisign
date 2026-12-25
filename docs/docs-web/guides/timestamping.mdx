@@ -50,6 +50,11 @@ at B-LTA, its revocation data can no longer be refreshed on its own, and only th
 left: **Renew archival timestamp** at B-LTA, or **Add archival timestamp** for a B-T document that
 carries a document timestamp.
 
+A document can hold signatures of different levels, as when one person archives a contract and the next
+one signs it. The dialog then goes by the lowest of them, and an extension covers them all: each
+signature below the new level is brought up to it, and none loses the level it has. Such a contract is
+offered **Add archival timestamp**, which takes the whole document to B-LTA.
+
 There is no **Add to renewal job** checkbox — renewal jobs scan a local filesystem, which a browser
 does not have. Schedule automatic renewal from the
 [desktop app](/desktop/guides/settings#renewal-jobs) or the [CLI](/cli/) instead.

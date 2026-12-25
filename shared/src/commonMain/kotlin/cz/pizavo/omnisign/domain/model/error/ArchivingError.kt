@@ -36,6 +36,15 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 	) : ArchivingError
 
 	/**
+	 * The extension was refused because the level asked for would add nothing to the document.
+	 */
+	data class TargetLevelNotHigher(
+		override val text: LocalizableText,
+		override val details: String? = null,
+		override val cause: Throwable? = null,
+	) : ArchivingError
+
+	/**
 	 * The timestamp server could not be reached or returned an error during extension.
 	 *
 	 * @property kind How the request failed, or `null` when the caller did not classify it. A batch
@@ -118,9 +127,13 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 		fun documentTooCostly(details: String? = null, cause: Throwable? = null): DocumentTooCostly =
 			DocumentTooCostly(LocalizableText.of(MessageKey.DOCUMENT_TOO_COSTLY), details, cause)
 
-		/** Extension target level is not higher than the document's current level. */
-		fun targetLevelNotHigher(): ExtensionFailed =
-			ExtensionFailed(LocalizableText.of(MessageKey.ARCHIVING_TARGET_LEVEL_NOT_HIGHER))
+		/** Extension to B-B was asked for, the level every signature has at least. */
+		fun targetLevelNotHigher(): TargetLevelNotHigher =
+			TargetLevelNotHigher(LocalizableText.of(MessageKey.ARCHIVING_TARGET_LEVEL_NOT_HIGHER))
+
+		/** Every signature of the document is above the extension's target level already. */
+		fun signaturesAboveTarget(cause: Throwable? = null): TargetLevelNotHigher =
+			TargetLevelNotHigher(LocalizableText.of(MessageKey.ARCHIVING_SIGNATURES_ABOVE_TARGET), cause = cause)
 
 		/** Extension to [targetLevel] needs a timestamp server, but none is configured. */
 		fun timestampServerRequired(targetLevel: String): ExtensionFailed =

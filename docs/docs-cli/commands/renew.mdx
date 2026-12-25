@@ -31,6 +31,13 @@ Only the last row is the "wait until it is nearly expiring" case, and only it us
 buffer. The rows above it are **due immediately**: the material they need is available now and will
 not be later, so waiting only shrinks the window.
 
+A document with several signatures is as far as the lowest of them, as when a contract that was archived
+is signed again. Its step brings every signature to the level named, and none loses the one it has.
+Only the signatures that still lack something set its deadline. An archived one whose certificate has
+expired since does no harm, but once the certificate of a later one expires before that one is archived
+too, the whole document is terminal: the archival timestamp of the first can then no longer be renewed
+either.
+
 An algorithm ages out on its date in the default validation policy, or on the one an
 [expiration date override](../configuration/overview#expiration-date-overrides) gives it in the job's
 profile or the global configuration, as in validation. The date counts whatever severity an expired

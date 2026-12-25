@@ -16,6 +16,7 @@ import org.jetbrains.compose.resources.stringResource
 /** Compose Resource for each translated [MessageKey]; absent keys fall back to bundled English. */
 internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.ARCHIVING_TARGET_LEVEL_NOT_HIGHER to Res.string.err_archiving_target_level_not_higher,
+	MessageKey.ARCHIVING_SIGNATURES_ABOVE_TARGET to Res.string.err_archiving_signatures_above_target,
 	MessageKey.ARCHIVING_TSA_REQUIRED to Res.string.err_archiving_tsa_required,
 	MessageKey.ARCHIVING_PDF_ENCRYPTED to Res.string.err_archiving_pdf_encrypted,
 	MessageKey.ARCHIVING_MALFORMED_PDF to Res.string.err_archiving_malformed_pdf,

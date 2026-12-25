@@ -220,6 +220,11 @@ issued the certificate of the signer or of the timestamp server is not trusted: 
 `revocationDataMissing`, and the message as its first warning. An extension covers every signature in
 the document, so the lowest one counts.
 
+**The signatures of a document may have different levels**, as when one person archives a contract and
+the next one signs it. An extension brings each signature below `targetLevel` up to it, and none loses
+the level it has. When every signature is above `targetLevel` already, the extension would add nothing
+and is refused with `422 TARGET_LEVEL_NOT_HIGHER`.
+
 ### Trusted certificates
 
 `trustedCertificates` are declared **by reference** and reconciled into the server's writable

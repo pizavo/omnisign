@@ -1,5 +1,6 @@
 <resources>
 	<string name="err_archiving_target_level_not_higher">Nie je možné rozšíriť na B-B: cieľová úroveň musí byť vyššia ako aktuálna úroveň</string>
+	<string name="err_archiving_signatures_above_target">Všetky podpisy v dokumente už majú vyššiu než požadovanú úroveň, takže nie je čo rozšíriť</string>
 	<string name="err_archiving_tsa_required">Na rozšírenie na %1$s musí byť nakonfigurovaný server časovej pečiatky</string>
 	<string name="err_archiving_pdf_encrypted">Súbor PDF je šifrovaný alebo chránený heslom a nie je možné ho rozšíriť</string>
 	<string name="err_archiving_malformed_pdf">Súbor nie je platný PDF alebo sa ho nepodarilo analyzovať</string>

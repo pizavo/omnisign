@@ -185,6 +185,15 @@ class StatusPagesDetailsTest : FunSpec({
 			ApiError(error = "EXPIRED_KEY", message = expired.message, details = "Sign with another certificate")
 	}
 
+	test("a level that would add nothing to the document is refused as unprocessable, with a code of its own") {
+		listOf(ArchivingError.signaturesAboveTarget(), ArchivingError.targetLevelNotHigher()).forEach { refusal ->
+			val (response, _) = answerTo(OperationException(refusal))
+
+			response.status shouldBe HttpStatusCode.UnprocessableEntity
+			response.error() shouldBe ApiError(error = "TARGET_LEVEL_NOT_HIGHER", message = refusal.message)
+		}
+	}
+
 	test("an illegal argument in the server's own code is an error of the server, logged and not sent") {
 		val fault = IllegalArgumentException("Illegal char <:> at index 2: C:\\omnisign\\seal.p12")
 

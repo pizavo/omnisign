@@ -343,6 +343,9 @@ class DssServiceFactory(
 	/**
 	 * Shared body of [buildSigningCertificateVerifier] and [buildExtendCertificateVerifier].
 	 *
+	 * Signing at B-LT or higher extends every signature the document holds, as an extension does, so
+	 * neither stops because one of them already has a higher level (see [EmbeddedEvidenceRecordAlert]).
+	 *
 	 * @param reportMissingRevocationData Whether the two revocation alerts stay active. `false` for
 	 *   signing, where they precede the step that embeds the data; `true` for augmentation, where
 	 *   they are the only signal that the step achieved nothing.
@@ -354,6 +357,7 @@ class DssServiceFactory(
 		reportMissingRevocationData: Boolean,
 	): CertificateVerifierResult {
 		val cv = newVerifier()
+		cv.augmentationAlertOnHigherSignatureLevel = EmbeddedEvidenceRecordAlert()
 		if (config?.validation?.allowExpiredCertificate == true) {
 			cv.alertOnExpiredCertificate = null
 		}

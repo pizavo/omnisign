@@ -47,6 +47,21 @@ omnisign timestamp -f signed-lt.pdf -o signed-lta.pdf --level PADES_BASELINE_LTA
 omnisign timestamp -f signed-lta.pdf -o signed-renewed.pdf --level PADES_BASELINE_LTA
 ```
 
+## Documents with several signatures
+
+An extension covers every signature in the document, and they may have different levels, as when one
+person archives a contract and the next one signs it. `timestamp` brings each signature below the level
+asked for up to it. One already at that level or above keeps its level, or gains one from a timestamp
+the extension adds.
+
+When every signature is above the level asked for already, an extension would add nothing. `timestamp`
+then refuses it, writes nothing and exits with status 1:
+
+```text
+❌ Extension Error: Every signature in the document is already above the level asked for, so there is
+nothing to extend
+```
+
 ## When the level is not reached
 
 `timestamp` reads the level the document reached back from it and compares it with the level asked for.

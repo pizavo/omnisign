@@ -65,11 +65,16 @@ current document:
 :::note
 The available options depend on the document's current level. For example, once a document
 already has a document timestamp (B-LTA), the long-term validation option is no longer offered —
-extending back to B-LT would be a level degradation DSS rejects — so only archival renewal
-remains. A B-T document that carries a document timestamp, as a B-T extension by the CLI, the
+its signatures are above B-LT already, so extending it there would add nothing — and only archival
+renewal remains. A B-T document that carries a document timestamp, as a B-T extension by the CLI, the
 server or this dialog's fallback adds one, is not offered that option either, and the dialog
 selects the archival one, which adds the revocation data as well.
 :::
+
+A document can hold signatures of different levels, as when one person archives a contract and the next
+one signs it. The dialog then goes by the lowest of them, and an extension covers them all: each
+signature below the new level is brought up to it, and none loses the level it has. Such a contract is
+offered **Add archival timestamp**, which takes the whole document to B-LTA.
 
 ## 4. Add to renewal job
 

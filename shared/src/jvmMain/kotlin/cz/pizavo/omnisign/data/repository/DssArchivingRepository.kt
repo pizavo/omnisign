@@ -130,6 +130,10 @@ class DssArchivingRepository(
 	/**
 	 * Do what [extendDocument] does, except for the limits on what the document unpacks to.
 	 *
+	 * An extension covers every signature of the document. One that is above that level already does not stop it
+	 * while another gains from it, but a document whose signatures all are is refused before the timestamp server
+	 * is asked for anything.
+	 *
 	 * The trust anchors are read before the document is parsed or the timestamp server is asked for
 	 * anything. An extension without the certificates the user trusts would leave out the revocation data
 	 * of every chain they anchor, and would call that expected.
@@ -169,6 +173,10 @@ class DssArchivingRepository(
 			val statusAlert = CollectingStatusAlert()
 			val (service, verifier, tlWarnings, revocationDownloads) =
 				buildExtendService(resolvedConfig, anchors, tsConfig, statusAlert)
+			val work = DocumentWork(workLimits)
+			if (work.run { everySignatureAbove(parameters.targetLevel, parameters.inputBytes, verifier) }) {
+				return ArchivingError.signaturesAboveTarget().left()
+			}
 			val extendParams = PAdESSignatureParameters().apply {
 				setSignatureLevel(dssLevel)
 				dssServiceFactory.applyTimestampContentSize(this)
@@ -176,7 +184,6 @@ class DssArchivingRepository(
 			}
 			val logSession = logCapture.start()
 			try {
-				val work = DocumentWork(workLimits)
 				val extendedDocument = work.run {
 					service.extendDocument(InMemoryDocument(parameters.inputBytes, parameters.inputName), extendParams)
 				}
@@ -267,6 +274,20 @@ class DssArchivingRepository(
 	}
 	
 	/**
+	 * Whether every signature of [pdfBytes] already holds more than an extension to [targetLevel] adds, so
+	 * that one would add nothing. A document whose signatures cannot be read is left to DSS to refuse.
+	 */
+	private fun everySignatureAbove(
+		targetLevel: SignatureLevel,
+		pdfBytes: ByteArray,
+		verifier: CertificateVerifier,
+	): Boolean {
+		if (targetLevel >= SignatureLevel.PADES_BASELINE_LTA) return false
+		val lowest = readLevelOfAdditions(pdfBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
+		return lowest != null && lowest > targetLevel
+	}
+
+	/**
 	 * Assess [filePath] under the trust anchors and algorithm dates of [resolvedConfig], or of the
 	 * active profile when it is `null` (see [ArchivingRepository.needsArchivalRenewal]).
 	 *
@@ -356,16 +377,18 @@ class DssArchivingRepository(
 
 			val refused = refusedAnswers(diagnosticData, inspection.verifier, anchors.orEmpty())
 			val level = signatures.mapNotNull { it.signatureFormat?.toDomainOrNull() }.minOrNull()
+			val belowLt = signaturesBelow(SignatureLevel.PADES_BASELINE_LT, signatures)
+			val unsealed = signaturesBelow(SignatureLevel.PADES_BASELINE_LTA, signatures)
 			when {
 				level == null || level < SignatureLevel.PADES_BASELINE_LT ->
-					assessBelowLt(filePath, file, signatures, now, profile, algorithmDates, cacheable)
+					assessBelowLt(filePath, file, belowLt, now, profile, algorithmDates, cacheable)
 
 				level == SignatureLevel.PADES_BASELINE_LT &&
-					!signatures.all { hasUsableSigningCertificateRevocation(it, refused) } ->
-					assessUnusableRevocation(filePath, signatures)
+					!unsealed.all { hasUsableSigningCertificateRevocation(it, refused) } ->
+					assessUnusableRevocation(filePath, unsealed)
 
 				level == SignatureLevel.PADES_BASELINE_LT ->
-					assessLt(filePath, signatures, refused)
+					assessLt(filePath, unsealed, refused)
 
 				else -> assessArchival(
 					filePath, file, diagnosticData.getTimestampList(), now, renewalThreshold,
@@ -426,18 +449,32 @@ class DssArchivingRepository(
 		}.getOrNull()
 
 	/**
-	 * Assess a document that carries no usable long-term validation material.
+	 * The [signatures] below [level], which alone decide what their document needs to reach it, and by when.
 	 *
-	 * The deadline is the earliest signing-certificate expiry across the document's signatures: the
-	 * moment after which acceptable revocation data for that certificate can no longer be obtained.
-	 * Before it, the step is due now — waiting gains nothing and the window only shrinks. After it,
-	 * the document can never reach B-LT, so it is reported as [RenewalNeed.UNRECOVERABLE] rather
-	 * than as work that a later run might complete.
+	 * A signature at that level holds already what the step brings, so its signing certificate sets no
+	 * deadline: as a rule it has expired under an archive timestamp, which is what that timestamp is for. One
+	 * without a baseline level counts as below, since nothing shows that it holds more.
+	 */
+	private fun signaturesBelow(level: SignatureLevel, signatures: List<SignatureWrapper>): List<SignatureWrapper> =
+		signatures.filterNot { signature ->
+			signature.signatureFormat?.toDomainOrNull()?.let { it >= level } == true
+		}
+
+	/**
+	 * Assess a document in which [signatures], those below B-LT, carry no usable long-term validation
+	 * material.
 	 *
-	 * A signing certificate DSS could not resolve leaves the deadline unknown; that is reported as
-	 * undeterminable rather than guessed either way, matching how an unresolvable TSA certificate is
-	 * treated in [assessArchival].
+	 * The deadline is the earliest expiry of their signing certificates: the moment after which acceptable
+	 * revocation data for that certificate can no longer be obtained. Before it, the step is due now —
+	 * waiting gains nothing and the window only shrinks. After it, that signature can never reach B-LT, and
+	 * neither can the document, since DSS extends all of its signatures or none, so it is reported as
+	 * [RenewalNeed.UNRECOVERABLE] rather than as work that a later run might complete.
 	 *
+	 * A signing certificate of theirs that DSS could not resolve leaves the deadline unknown; that is
+	 * reported as undeterminable rather than guessed either way, matching how an unresolvable TSA
+	 * certificate is treated in [assessArchival].
+	 *
+	 * @param signatures The signatures below B-LT ([signaturesBelow]).
 	 * @param profile The profile whose trust anchors judged the level, recorded with a cached
 	 *   terminal verdict.
 	 * @param algorithmDates The dates the configuration holds algorithms to, recorded with it too.
@@ -480,14 +517,14 @@ class DssArchivingRepository(
 	}
 
 	/**
-	 * Assess a B-LT document whose embedded revocation data cannot actually be used, so it must be
-	 * replaced before anything is sealed over it.
+	 * Assess a B-LT document in which the embedded revocation data of one of [signatures], those below
+	 * B-LTA, cannot actually be used, so it must be replaced before anything is sealed over it.
 	 *
-	 * A B-LTA document whose revocation data this check doubts is not sent here but to
-	 * [assessArchival]. The refresh this reason asks for targets B-LT, a level below the document's,
-	 * which DSS refuses to extend to, and a B-LTA target would add an archive timestamp on every run
-	 * for as long as the doubt stays. Its archive timestamps are renewed as they age instead, and
-	 * [getDocumentTimestampInfo] still reports the doubted data as unusable.
+	 * A signature at B-LTA whose revocation data this check doubts sends no document here, and a document
+	 * that has only such signatures goes to [assessArchival]. The refresh this reason asks for targets
+	 * B-LT, a level below that of every signature, which [extendDocument] refuses, and a B-LTA target would
+	 * add an archive timestamp on every run for as long as the doubt stays. Its archive timestamps are
+	 * renewed as they age instead, and [getDocumentTimestampInfo] still reports the doubted data as unusable.
 	 *
 	 * This is the case the level cannot see. DSS's baseline-LT requirement counts revocation binaries
 	 * that are *present*; whether they are *acceptable* is decided separately, at validation time, by
@@ -626,7 +663,8 @@ class DssArchivingRepository(
 			.minOrNull()
 
 	/**
-	 * Assess a B-LT document: revocation data is embedded, but nothing proves when it existed.
+	 * Assess a B-LT document: revocation data is embedded, but nothing proves when that of [signatures],
+	 * those below B-LTA, existed. An archive timestamp seals the data of the others already.
 	 *
 	 * Both outcomes are due now, and they differ in what has to happen. When the embedded revocation
 	 * data predates the earliest timestamp that proves the signature existed ([bestSignatureTime]) it

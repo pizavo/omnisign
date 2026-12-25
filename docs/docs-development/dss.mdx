@@ -69,11 +69,21 @@ not cosmetic — they barely overlap:
 | `alertOnRevokedCertificate` | raised | raised | suppressed |
 | `alertOnExpiredCertificate` | DSS default (aborts) | DSS default (aborts) | suppressed |
 | `alertOnNotYetValidCertificate` | DSS default (aborts) | DSS default (aborts) | suppressed |
+| `augmentationAlertOnHigherSignatureLevel` | aborts for an evidence record only | aborts for an evidence record only | not used |
 
 Signing and extension share a body (`buildSigningCertificateVerifier` and
 `buildExtendCertificateVerifier` both delegate to one private builder); both set
 `isCheckRevocationForUntrustedChains = false` and honour `validation.allowExpiredCertificate` by
 clearing `alertOnExpiredCertificate`.
+
+Both also give `augmentationAlertOnHigherSignatureLevel` an `EmbeddedEvidenceRecordAlert`. DSS sends
+two complaints to that alert, and by default throws for both. The first is that one signature of the
+document is above the level a step adds, which would stop signing at B-LT beside an archived signature,
+extending such a document and renewing it, whatever the other signatures lack. The alert lets it pass.
+The second is that an evidence record embedded in a signature preserves it, which any addition could
+break, and for that the alert still throws. An extension for which every signature is above the target
+is refused by `DssArchivingRepository` itself, with `ArchivingError.TargetLevelNotHigher`, before it
+asks for a timestamp; it compares the target with `readLevelOfAdditions`.
 
 Signing suppresses the two revocation alerts because they fire in the verifier's pre-extension check,
 before the PAdES extension embeds CRL/OCSP data — on a signing operation that reaches B-LT or B-LTA
