@@ -59,6 +59,14 @@ class CountingParserTest : FunSpec({
 		isRefused(HandwrittenPdf.entries(300_000, width = 0), limit = 10_000_000) shouldBe true
 	}
 
+	test("an object that nothing names counts for its place, which PDFBox keeps when it searches the file") {
+		val objects = (10 until 10 + MANY)
+		val unnamed = HandwrittenPdf(*objects.map { it to "" }.toTypedArray()).plain(unlisted = objects.toSet())
+
+		sizeOf(unnamed).shouldBeBetween(MANY * 90L, MANY * 90L + 10_000)
+		sizeOf("%PDF-1.7 obj endobj obj\tobj oobj obobj o bj ob\nobj".encodeToByteArray()) shouldBe 4 * 90
+	}
+
 	test("objects count alike on their own, in a stream of objects, and where the table names no place for them") {
 		val pdf = HandwrittenPdf(3 to "<</Type/Page/Parent 2 0 R/X 5 0 R>>", 5 to arrays)
 

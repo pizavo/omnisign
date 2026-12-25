@@ -511,7 +511,8 @@ overlaps, or with one array or text that many others name. So `WorkCheckingPdfSi
 `CountingParser`, which is PDFBox's own parser with a hook for each object, reads the document as PDFBox
 would and keeps nothing, and an `ObjectMeter` ends the count as soon as there is too much. A stream of
 objects counts twice when the table names an object in it that it lacks, since PDFBox reads it again
-then and keeps the objects of both times. `KeptByDss`
+then and keeps the objects of both times. The place of every object in the file counts too, as PDFBox
+searches a damaged file for them and notes where each is. `KeptByDss`
 adds the texts DSS copies for each signature, field and annotation, and `MeasuredPdfDict` the
 certificates and revocation data DSS reads and keeps for each signature. After each comparison of two
 states, `keptSize` adds the pages and the paths of the objects that DSS names as changed.

@@ -32,6 +32,8 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
 	private val unread = ArrayDeque<COSObjectKey>()
 	private val keptByDss = KeptByDss(meter)
 
+	private val found = objectsIn(pdf)
+
 	/** Whether all objects have been counted, so that one which is read again for what DSS makes of it is not. */
 	private var isAllCounted = false
 
@@ -46,6 +48,7 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
 	 * @throws ObjectsTooLargeException When [meter] has enough.
 	 */
 	fun count() {
+		meter.add(ENTRY * found)
 		(attempt { parse() } ?: return).use {
 			document.xrefTable.entries.map { it.key to it.value }.forEach { (key, place) ->
 				if (place < 0) countPacked(-place, key) else read(key)
@@ -54,6 +57,18 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
 			isAllCounted = true
 			keptByDss.sources.forEach { attempt { keptByDss.count(it) } }
 		}
+	}
+
+	/**
+	 * How many objects PDFBox finds when it searches all of [pdf] for them, which one reference that leads nowhere is
+	 * enough for. It keeps the place of each then.
+	 */
+	private fun objectsIn(pdf: ByteArray): Int {
+		var count = 0
+		for (place in 1..pdf.size - MARK.size) {
+			if (isWhitespace(pdf[place - 1].toInt()) && MARK.indices.all { pdf[place + it] == MARK[it] }) count++
+		}
+		return count
 	}
 
 	/** Read the object with [key]. */
@@ -81,8 +96,8 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
 		val stream = document.getObjectFromPool(getObjectKey(number, 0)).`object` as? COSStream ?: return
 		val before = meter.counted
 		val objects = ObjectStream(stream)
-		val found = objects.parseAllObjects().filterValues { it != null }
-		if (!objects.hasDoubles) packed.keys += found.keys
+		val read = objects.parseAllObjects().filterValues { it != null }
+		if (!objects.hasDoubles) packed.keys += read.keys
 		packed.size = meter.counted - before
 	}
 
@@ -204,5 +219,8 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
 
 		/** What it takes for a name, besides its bytes. */
 		const val NAME = 140L
+
+		/** What stands in front of an object, behind its number and a space. */
+		val MARK = "obj".encodeToByteArray()
 	}
 }
