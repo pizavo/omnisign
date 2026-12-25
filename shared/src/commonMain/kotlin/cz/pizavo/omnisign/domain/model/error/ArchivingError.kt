@@ -45,6 +45,17 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 	) : ArchivingError
 
 	/**
+	 * The extension to B-T was refused because its timestamp would leave a signature that holds long-term
+	 * validation data without all of the data it then needs, and so below B-LT. An extension to B-LT or
+	 * B-LTA adds that data.
+	 */
+	data class LongTermDataLost(
+		override val text: LocalizableText,
+		override val details: String? = null,
+		override val cause: Throwable? = null,
+	) : ArchivingError
+
+	/**
 	 * The timestamp server could not be reached or returned an error during extension.
 	 *
 	 * @property kind How the request failed, or `null` when the caller did not classify it. A batch
@@ -134,6 +145,10 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 		/** Every signature of the document is above the extension's target level already. */
 		fun signaturesAboveTarget(cause: Throwable? = null): TargetLevelNotHigher =
 			TargetLevelNotHigher(LocalizableText.of(MessageKey.ARCHIVING_SIGNATURES_ABOVE_TARGET), cause = cause)
+
+		/** The timestamp of an extension to B-T takes long-term validation data away from a signature that had some. */
+		fun longTermDataLost(cause: Throwable? = null): LongTermDataLost =
+			LongTermDataLost(LocalizableText.of(MessageKey.ARCHIVING_LONG_TERM_DATA_LOST), cause = cause)
 
 		/** Extension to [targetLevel] needs a timestamp server, but none is configured. */
 		fun timestampServerRequired(targetLevel: String): ExtensionFailed =

@@ -28,6 +28,8 @@ interface ArchivingRepository {
 	 * has at least the target level, and one that was above it keeps its own. When every signature is above
 	 * it already, the extension is refused with a
 	 * [cz.pizavo.omnisign.domain.model.error.ArchivingError.TargetLevelNotHigher], as one to B-B always is.
+	 * One to B-T whose timestamp would take the long-term validation data of a signature away is refused with a
+	 * [cz.pizavo.omnisign.domain.model.error.ArchivingError.LongTermDataLost].
 	 *
 	 * A TSA endpoint must be configured in [ArchivingParameters.resolvedConfig] for any
 	 * target level of B-T or above. The timestamps requested from it digest with the hash algorithm

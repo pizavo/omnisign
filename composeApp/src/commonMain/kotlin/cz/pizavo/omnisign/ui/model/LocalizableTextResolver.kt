@@ -17,6 +17,7 @@ import org.jetbrains.compose.resources.stringResource
 internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.ARCHIVING_TARGET_LEVEL_NOT_HIGHER to Res.string.err_archiving_target_level_not_higher,
 	MessageKey.ARCHIVING_SIGNATURES_ABOVE_TARGET to Res.string.err_archiving_signatures_above_target,
+	MessageKey.ARCHIVING_LONG_TERM_DATA_LOST to Res.string.err_archiving_long_term_data_lost,
 	MessageKey.ARCHIVING_TSA_REQUIRED to Res.string.err_archiving_tsa_required,
 	MessageKey.ARCHIVING_PDF_ENCRYPTED to Res.string.err_archiving_pdf_encrypted,
 	MessageKey.ARCHIVING_MALFORMED_PDF to Res.string.err_archiving_malformed_pdf,

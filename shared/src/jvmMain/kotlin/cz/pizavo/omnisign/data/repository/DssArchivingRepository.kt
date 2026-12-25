@@ -185,7 +185,12 @@ class DssArchivingRepository(
 			val statusAlert = CollectingStatusAlert()
 			val (service, verifier, tlWarnings, revocationDownloads) =
 				buildExtendService(resolvedConfig, anchors, tsConfig, statusAlert)
-			if (everySignatureAbove(parameters.targetLevel, parameters.inputBytes, verifier)) {
+			val held = if (parameters.targetLevel < SignatureLevel.PADES_BASELINE_LTA) {
+				readLevelsOfAdditions(parameters.inputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
+			} else {
+				emptyMap()
+			}
+			if (held.isNotEmpty() && held.values.all { it > parameters.targetLevel }) {
 				return ArchivingError.signaturesAboveTarget().left()
 			}
 			val extendParams = PAdESSignatureParameters().apply {
@@ -202,6 +207,11 @@ class DssArchivingRepository(
 
 				val outputBytes = withContext(Dispatchers.IO) {
 					extendedDocument.openStream().use { it.readAllBytes() }
+				}
+				if (parameters.targetLevel == SignatureLevel.PADES_BASELINE_T &&
+					losesLongTermData(held, outputBytes, verifier)
+				) {
+					return ArchivingError.longTermDataLost().left()
 				}
 
 				val achieved = readPadesLevel(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
@@ -276,17 +286,28 @@ class DssArchivingRepository(
 	}
 	
 	/**
-	 * Whether every signature of [pdfBytes] already holds more than an extension to [targetLevel] adds, so
-	 * that one would add nothing. A document whose signatures cannot be read is left to DSS to refuse.
+	 * Whether a signature that [held] long-term validation data, which it does from B-LT on, no longer does in
+	 * the [extended] document, or cannot be found there.
+	 *
+	 * An extension to B-T can take a signature that far down. DSS reads one at B-LT only while the document
+	 * holds revocation data for the certificates of every timestamp but the last, and the document timestamp
+	 * the extension adds covers the one that was last until then. The extension brings no revocation data for
+	 * the certificate of that one, so unless the document has some already, as when both are of one authority,
+	 * every signature below the new timestamp drops to B-T. An extension to B-LT or B-LTA embeds that data, and
+	 * one that cannot falls short of its target, which is reported.
+	 *
+	 * @param held The level whose additions each signature held before, by its DSS identifier, as
+	 *   [readLevelsOfAdditions] gives it.
 	 */
-	private fun everySignatureAbove(
-		targetLevel: SignatureLevel,
-		pdfBytes: ByteArray,
+	private fun losesLongTermData(
+		held: Map<String, SignatureLevel>,
+		extended: ByteArray,
 		verifier: CertificateVerifier,
 	): Boolean {
-		if (targetLevel >= SignatureLevel.PADES_BASELINE_LTA) return false
-		val lowest = readLevelOfAdditions(pdfBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
-		return lowest != null && lowest > targetLevel
+		val withLongTermData = held.filterValues { it >= SignatureLevel.PADES_BASELINE_LT }.keys
+		if (withLongTermData.isEmpty()) return false
+		val holds = readLevelsOfAdditions(extended, verifier, dssServiceFactory.buildPdfObjectFactory())
+		return withLongTermData.any { id -> holds[id].let { it == null || it < SignatureLevel.PADES_BASELINE_LT } }
 	}
 
 	/**

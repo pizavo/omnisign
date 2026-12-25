@@ -55,6 +55,12 @@ one signs it. The dialog then goes by the lowest of them, and an extension cover
 signature below the new level is brought up to it, and none loses the level it has. Such a contract is
 offered **Add archival timestamp**, which takes the whole document to B-LTA.
 
+Continuing at B-T, which the dialog offers when no revocation data can be obtained, is not always
+possible for such a document. When its archival timestamp comes from another timestamp authority, one
+more timestamp without revocation data would take the archived signature back to B-T. The dialog then
+says that a signature would lose its long-term validation data, and nothing is changed. Extend the
+document again once revocation data can be obtained.
+
 There is no **Add to renewal job** checkbox — renewal jobs scan a local filesystem, which a browser
 does not have. Schedule automatic renewal from the
 [desktop app](/desktop/guides/settings#renewal-jobs) or the [CLI](/cli/) instead.

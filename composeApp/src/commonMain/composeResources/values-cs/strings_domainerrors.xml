@@ -1,6 +1,7 @@
 <resources>
 	<string name="err_archiving_target_level_not_higher">Nelze rozšířit na B-B: cílová úroveň musí být vyšší než aktuální úroveň</string>
 	<string name="err_archiving_signatures_above_target">Všechny podpisy v dokumentu už mají vyšší než požadovanou úroveň, takže není co rozšířit</string>
+	<string name="err_archiving_long_term_data_lost">Dokument nebyl rozšířen na B-T, protože podpis, který v něm už má data pro dlouhodobé ověření platnosti, by o ně přišel: nové časové razítko vyžaduje data o zneplatnění, která rozšíření na B-T nepřidává. Rozšiřte dokument na B-LT nebo B-LTA</string>
 	<string name="err_archiving_tsa_required">Pro rozšíření na úroveň %1$s musí být nakonfigurován server časových razítek</string>
 	<string name="err_archiving_pdf_encrypted">PDF je zašifrované nebo chráněné heslem a nelze jej rozšířit</string>
 	<string name="err_archiving_malformed_pdf">Soubor není platné PDF nebo se jej nepodařilo zpracovat</string>

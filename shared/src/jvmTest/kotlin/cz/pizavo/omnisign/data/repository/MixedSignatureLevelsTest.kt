@@ -16,6 +16,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel.PADES_BASELIN
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel.PADES_BASELINE_LTA
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel.PADES_BASELINE_T
 import cz.pizavo.omnisign.domain.model.config.literalRenewalGlob
+import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ArchivingError
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
 import cz.pizavo.omnisign.domain.model.parameters.ValidationParameters
@@ -95,6 +96,16 @@ class MixedSignatureLevelsTest : FunSpec({
 		.resolve(scene.global(validation = ValidationConfig(allowExpiredCertificate = true)), null, null)
 		.shouldBeRight()
 
+	/** An authority of timestamps beside that of the timestamp server of [scene], which every store trusts too. */
+	val otherAuthority = scene.authority("OmniSign Other Timestamp CA")
+
+	/** [lenient] with a timestamp server that [otherAuthority] issued the certificate of. */
+	val withOtherServer = ResolvedConfig.resolve(
+		scene.global(validation = ValidationConfig(allowExpiredCertificate = true))
+			.copy(timestampServer = TimestampServerConfig(url = scene.tsaOf(otherAuthority, "/other.crl").url)),
+		null, null,
+	).shouldBeRight()
+
 	/** A time before the CRLs were issued, so that they say something of a signature timestamped then. */
 	val beforeCrls = scene.crlsIssued - 30.minutes
 
@@ -111,9 +122,11 @@ class MixedSignatureLevelsTest : FunSpec({
 	/** The end of the validity of [signer]'s certificate. */
 	fun endOf(signer: TestPki.Leaf): Instant = signer.certificate.notAfter.toKotlinInstant()
 
-	/** A store that trusts the authority of the signers for them, and that of the timestamp server for timestamps. */
-	suspend fun authorities(): TrustStore = scene.trusting(scene.signerCa).also {
-		it.add(TrustScope.Global, scene.timestampCa.encoded, TrustedCertificateType.TSA).shouldBeRight()
+	/** A store that trusts the authority of the signers for them, and those of the timestamp servers for timestamps. */
+	suspend fun authorities(): TrustStore = scene.trusting(scene.signerCa).also { store ->
+		listOf(scene.timestampCa, otherAuthority.certificate).forEach {
+			store.add(TrustScope.Global, it.encoded, TrustedCertificateType.TSA).shouldBeRight()
+		}
 	}
 
 	/** What [signer] signing [document] at [level] gives under the configuration [under]. */
@@ -160,9 +173,10 @@ class MixedSignatureLevelsTest : FunSpec({
 
 	/**
 	 * A document that [signer] signed at [beforeCrls], as the signature states too, and that was archived at
-	 * [afterCrls]. OmniSign signs at the time it is asked, so DSS makes this signature.
+	 * [afterCrls] by the timestamp server of the configuration [archiving]. OmniSign signs at the time it is asked,
+	 * so DSS makes this signature.
 	 */
-	suspend fun archivedInTime(signer: TestPki.Leaf): ByteArray {
+	suspend fun archivedInTime(signer: TestPki.Leaf, archiving: ResolvedConfig = lenient): ByteArray {
 		val service = PAdESService(CommonCertificateVerifier(true).apply { alertOnExpiredCertificate = null })
 			.apply { setPdfObjFactory(PdfBoxNativeObjectFactory()) }
 		val document = InMemoryDocument(scene.plainPdf())
@@ -179,7 +193,8 @@ class MixedSignatureLevelsTest : FunSpec({
 			service.signDocument(document, parameters, signature).openStream().use { it.readBytes() }
 		}
 		scene.timestampTimes += listOf(beforeCrls, afterCrls)
-		return extend(signed, PADES_BASELINE_LTA, lenient).shouldBeRight().outputBytes
+		val withRevocationData = extend(signed, PADES_BASELINE_LT, lenient).shouldBeRight().outputBytes
+		return extend(withRevocationData, PADES_BASELINE_LTA, archiving).shouldBeRight().outputBytes
 			.also { scene.timestampTimes.shouldBeEmpty() }
 	}
 
@@ -307,6 +322,31 @@ class MixedSignatureLevelsTest : FunSpec({
 			refusal shouldBe ArchivingError.signaturesAboveTarget()
 			scene.tsa.requestedDigests.size shouldBe requested
 		}
+	}
+
+	test("an extension to B-T that would lower an archived signature is refused, while B-LT and B-LTA keep it") {
+		val document = sign(archivedInTime(signers[0], withOtherServer), signers[1], PADES_BASELINE_B).outputBytes
+		validLevelsOf(document) shouldBe listOf(PADES_BASELINE_LTA, PADES_BASELINE_B)
+
+		extend(document, PADES_BASELINE_T).shouldBeLeft() shouldBe ArchivingError.longTermDataLost()
+
+		listOf(PADES_BASELINE_LT, PADES_BASELINE_LTA).forEach { asked ->
+			val extended = extend(document, asked).shouldBeRight()
+			extended.fallsShortOf(asked).shouldBeFalse()
+			validLevelsOf(extended.outputBytes) shouldBe List(2) { PADES_BASELINE_LTA }
+		}
+	}
+
+	test("signing at B-T over the archive timestamp of another server lowers no signature, nor does the next step") {
+		val document = archivedInTime(signers[0], withOtherServer)
+
+		val signed = sign(document, signers[1], PADES_BASELINE_T).outputBytes
+		val inspected = scene.archiving(authorities()).getDocumentTimestampInfo(signed, config).shouldBeRight()
+
+		validLevelsOf(signed) shouldBe listOf(PADES_BASELINE_LTA, PADES_BASELINE_T)
+		inspected.level shouldBe PADES_BASELINE_T
+		extend(signed, PADES_BASELINE_T).shouldBeLeft() shouldBe ArchivingError.longTermDataLost()
+		validLevelsOf(extend(signed, PADES_BASELINE_LTA).shouldBeRight().outputBytes) shouldBe List(2) { PADES_BASELINE_LTA }
 	}
 
 	test("a document with an archived and an unarchived signature is inspected at the level of the lower one") {

@@ -83,7 +83,12 @@ extending such a document and renewing it, whatever the other signatures lack. T
 The second is that an evidence record embedded in a signature preserves it, which any addition could
 break, and for that the alert still throws. An extension for which every signature is above the target
 is refused by `DssArchivingRepository` itself, with `ArchivingError.TargetLevelNotHigher`, before it
-asks for a timestamp; it compares the target with `readLevelOfAdditions`.
+asks for a timestamp; it compares the target with `readLevelsOfAdditions`, which gives a level for each
+signature. An extension to B-T is judged by its result as well. DSS reads a signature at B-LT only while
+the document holds revocation data for the certificates of every timestamp but the last, so a document
+timestamp over an archive timestamp of another authority takes an archived signature back to B-T, and
+a step to B-T embeds nothing that would prevent it. `DssArchivingRepository` compares the levels
+before and after, and answers with `ArchivingError.LongTermDataLost` rather than with such a document.
 
 Signing suppresses the two revocation alerts because they fire in the verifier's pre-extension check,
 before the PAdES extension embeds CRL/OCSP data — on a signing operation that reaches B-LT or B-LTA

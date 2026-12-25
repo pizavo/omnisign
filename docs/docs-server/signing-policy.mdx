@@ -229,6 +229,11 @@ the next one signs it. An extension brings each signature below `targetLevel` up
 the level it has. When every signature is above `targetLevel` already, the extension would add nothing
 and is refused with `422 TARGET_LEVEL_NOT_HIGHER`.
 
+An extension to B-T adds a timestamp but no revocation data. Over an archival timestamp from another
+timestamp authority, it would take an archived signature back to B-T, since that signature then needs
+revocation data for the certificate of the timestamp that was the last one before. It is refused with
+`422 LONG_TERM_DATA_LOST`. Extend such a document to B-LT or B-LTA, which embeds that data.
+
 ### Trusted certificates
 
 `trustedCertificates` are declared **by reference** and reconciled into the server's writable

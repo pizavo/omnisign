@@ -119,11 +119,10 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 	)
 
 	/** The timestamp server, which signs with [timestampServer]. */
-	val tsa: LocalTestTsa = LocalTestTsa.start(
-		timestampServer.p12,
-		PASSWORD,
-		genTime = { Date(timestampTimes.poll()?.toEpochMilliseconds() ?: System.currentTimeMillis()) },
-	)
+	val tsa: LocalTestTsa = timestamping(timestampServer)
+
+	/** The timestamp servers [tsaOf] has made. */
+	private val otherServers = mutableListOf<LocalTestTsa>()
 
 	/** The factory OmniSign builds its verifiers with, its trusted lists left unloaded. */
 	val factory = DssServiceFactory(mockk<CredentialStore>(relaxed = true))
@@ -134,8 +133,29 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 	override fun close() {
 		factory.shutdownTrustedSources()
 		tsa.close()
+		otherServers.forEach { it.close() }
 		crlServer.stop(0)
 	}
+
+	/**
+	 * A timestamp server beside [tsa], which states the [timestampTimes] too. [authority] issued its certificate,
+	 * which is valid for [validForDays] days from now and whose CRL is published at [crl].
+	 */
+	fun tsaOf(authority: TestPki.Leaf, crl: String, validForDays: Int = 365): LocalTestTsa {
+		publish(crl, authority)
+		val server = TestPki(authority.certificate, authority.privateKey).issueLeaf(
+			"OmniSign Other Timestamp Server", daysFromNow(-3), daysFromNow(validForDays),
+			timeStamping = true, crlDistributionPoint = crlAddress(crl),
+		)
+		return timestamping(server).also { otherServers += it }
+	}
+
+	/** A timestamp server that signs with [server] and states the next of the [timestampTimes]. */
+	private fun timestamping(server: TestPki.Leaf): LocalTestTsa = LocalTestTsa.start(
+		server.p12,
+		PASSWORD,
+		genTime = { Date(timestampTimes.poll()?.toEpochMilliseconds() ?: System.currentTimeMillis()) },
+	)
 
 	/**
 	 * Publish at [path], in place of what is there, a CRL of [authority] that was produced [age] ago and names

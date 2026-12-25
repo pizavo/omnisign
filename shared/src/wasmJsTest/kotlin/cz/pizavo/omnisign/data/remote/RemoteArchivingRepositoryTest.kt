@@ -317,6 +317,14 @@ class RemoteArchivingRepositoryTest : FunSpec({
 		error.details shouldBe null
 	}
 
+	test("says that a signature would lose its long-term data when the server refuses the extension for that") {
+		val error = extensionRefusal("LONG_TERM_DATA_LOST", HttpStatusCode.UnprocessableEntity)
+
+		error.shouldBeInstanceOf<ArchivingError.LongTermDataLost>()
+		error.text shouldBe LocalizableText.of(MessageKey.ARCHIVING_LONG_TERM_DATA_LOST)
+		error.details shouldBe null
+	}
+
 	test("says that the server cannot read its trusted certificates when it extends no document for that") {
 		val error = extensionRefusal("TRUST_STORE_FAILED", HttpStatusCode.InternalServerError)
 

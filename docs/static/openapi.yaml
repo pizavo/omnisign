@@ -485,7 +485,10 @@ paths:
 
         An extension covers every signature of the document. One that is above `targetLevel` already
         keeps its level, and when all of them are, the request is refused with
-        `422 TARGET_LEVEL_NOT_HIGHER`, as one for `PADES_BASELINE_B` always is.
+        `422 TARGET_LEVEL_NOT_HIGHER`, as one for `PADES_BASELINE_B` always is. One for
+        `PADES_BASELINE_T` is refused with `422 LONG_TERM_DATA_LOST` when its timestamp would take a
+        signature that has long-term validation data back below `PADES_BASELINE_LT`. Ask for
+        `PADES_BASELINE_LT` or `PADES_BASELINE_LTA` then.
 
         The TSA is always the server's configured one — clients cannot supply TSA credentials. Every
         target needs it, `PADES_BASELINE_LT` included.
@@ -568,8 +571,9 @@ paths:
         '422':
           description: >
             Invalid resolved configuration, an encrypted document, a `targetLevel` that would add
-            nothing to the document (`TARGET_LEVEL_NOT_HIGHER`), a document that would take up more
-            of the server's memory than one document may (`OVERSIZED_DOCUMENT`), or one that takes more
+            nothing to the document (`TARGET_LEVEL_NOT_HIGHER`) or take long-term validation data away
+            from one of its signatures (`LONG_TERM_DATA_LOST`), a document that would take up more of
+            the server's memory than one document may (`OVERSIZED_DOCUMENT`), or one that takes more
             than the minute of computing time that one document may (`DOCUMENT_TOO_COSTLY`).
           content:
             application/json:
@@ -578,6 +582,8 @@ paths:
               examples:
                 nothingToExtend:
                   value: { error: TARGET_LEVEL_NOT_HIGHER, message: "Every signature in the document is already above the level asked for, so there is nothing to extend" }
+                longTermDataLost:
+                  value: { error: LONG_TERM_DATA_LOST, message: "The document was not extended to B-T, because a signature in it that has long-term validation data would lose it: the new timestamp calls for revocation data that an extension to B-T does not add. Extend the document to B-LT or B-LTA instead" }
                 documentTooCostly:
                   value: { error: DOCUMENT_TOO_COSTLY, message: "The document takes too much computing time to check", details: "It takes more than 1m of computing time to check this document." }
         '429':

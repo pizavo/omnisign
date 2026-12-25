@@ -194,6 +194,15 @@ class StatusPagesDetailsTest : FunSpec({
 		}
 	}
 
+	test("a timestamp that would take long-term data away is refused as unprocessable, with a code of its own") {
+		val refusal = ArchivingError.longTermDataLost()
+
+		val (response, _) = answerTo(OperationException(refusal))
+
+		response.status shouldBe HttpStatusCode.UnprocessableEntity
+		response.error() shouldBe ApiError(error = "LONG_TERM_DATA_LOST", message = refusal.message)
+	}
+
 	test("an illegal argument in the server's own code is an error of the server, logged and not sent") {
 		val fault = IllegalArgumentException("Illegal char <:> at index 2: C:\\omnisign\\seal.p12")
 

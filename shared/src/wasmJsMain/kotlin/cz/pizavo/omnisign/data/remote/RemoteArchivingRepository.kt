@@ -169,14 +169,15 @@ class RemoteArchivingRepository(
      * for: its revocation failure (`REVOCATION_INFO_ERROR`) as a local extension reports it, so that
      * the timestamp dialog offers to continue at B-T, or says why the revocation data could not be
      * refreshed, as on the desktop; an encrypted or malformed document as [documentError] does; a
-     * document whose signatures are all above the level asked for as a local extension reports it; a
-     * timestamp the server could not obtain as a keyed [ArchivingError.TimestampFailed]; and any other
-     * code as the generic remote failure.
+     * document whose signatures are all above the level asked for, or one of which would lose its long-term
+     * validation data, as a local extension reports it; a timestamp the server could not obtain as a keyed
+     * [ArchivingError.TimestampFailed]; and any other code as the generic remote failure.
      */
     private fun extensionError(code: String?, cause: Throwable): ArchivingError =
         when (code) {
             "REVOCATION_INFO_ERROR" -> ArchivingError.revocationInfoFailed(cause = cause)
             "TARGET_LEVEL_NOT_HIGHER" -> ArchivingError.signaturesAboveTarget(cause = cause)
+            "LONG_TERM_DATA_LOST" -> ArchivingError.longTermDataLost(cause = cause)
             "TIMESTAMP_FAILED" -> ArchivingError.remoteTimestampFailed(cause = cause)
             else -> documentError(code, cause) ?: ArchivingError.remoteExtensionFailed(cause = cause)
         }

@@ -33,6 +33,10 @@ internal object EnglishMessages {
 			"Cannot extend to B-B: target level must be higher than the current level"
 		MessageKey.ARCHIVING_SIGNATURES_ABOVE_TARGET ->
 			"Every signature in the document is already above the level asked for, so there is nothing to extend"
+		MessageKey.ARCHIVING_LONG_TERM_DATA_LOST ->
+			"The document was not extended to B-T, because a signature in it that has long-term validation data " +
+				"would lose it: the new timestamp calls for revocation data that an extension to B-T does not add. " +
+				"Extend the document to B-LT or B-LTA instead"
 		MessageKey.ARCHIVING_TSA_REQUIRED ->
 			"A timestamp server must be configured for extension to %1\$s"
 		MessageKey.ARCHIVING_PDF_ENCRYPTED ->
