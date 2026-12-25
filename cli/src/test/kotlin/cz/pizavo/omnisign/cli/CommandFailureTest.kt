@@ -58,6 +58,23 @@ class CommandFailureTest : FunSpec({
 		result.errorLines() shouldBe listOf("❌ Failed to save configuration")
 	}
 
+	test("escapes control characters in the details and the cause, and keeps their lines and tabs") {
+		val result = failingWith(
+			ConfigurationError.loadFailed(
+				details = "token 'Card\u001B[2K'\n\tslot 1",
+				cause = RuntimeException("no token\rCard\u0007"),
+			),
+		)
+
+		result.errorLines() shouldBe listOf(
+			"❌ Failed to load configuration",
+			"Details: token 'Card\\u001b[2K'",
+			"        slot 1",
+			"Cause: no token",
+			"Card\\u0007",
+		)
+	}
+
 	test("follows the message with the details and a cause that adds to them") {
 		val result = failingWith(
 			ConfigurationError.loadFailed(

@@ -18,6 +18,7 @@ import cz.pizavo.omnisign.domain.model.error.ArchivingError
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
 import cz.pizavo.omnisign.domain.model.result.*
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.port.RenewalCheckCache
@@ -207,7 +208,7 @@ class DssArchivingRepository(
 			val broken = signatures.brokenIds()
 			val held = signatures.filterNot { it.isBroken }.associate { it.id to it.level }
 			if (signatures.isNotEmpty() && held.isEmpty()) {
-				return ArchivingError.signaturesBroken(details = signatures.joinToString { it.signer }).left()
+				return ArchivingError.signaturesBroken(details = signatures.joinToString { shownInReport(it.signer) }).left()
 			}
 			if (held.isNotEmpty() && held.values.all { it > parameters.targetLevel }) {
 				return ArchivingError.signaturesAboveTarget().left()

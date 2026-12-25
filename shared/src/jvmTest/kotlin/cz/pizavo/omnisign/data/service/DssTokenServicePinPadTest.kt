@@ -184,6 +184,13 @@ class DssTokenServicePinPadTest : FunSpec({
 		verify(exactly = 0) { dialog.requestPassword(any(), any()) }
 	}
 
+	test("a listing without prompting names a token without the control characters in its name") {
+		val named = card.copy(name = "Card\u001B[2K")
+
+		service(FakePkcs11Token(ownPinPad = true), dialog("1234")).loadCertificatesSilent(named, null).shouldBeLeft()
+			.details shouldBe "PIN required for PKCS#11 token 'Card\\u001b[2K'"
+	}
+
 	listOf(null, "").forEach { pin ->
 		test("a listing without prompting with ${pin?.let { "an empty PIN" } ?: "no PIN"} does not start the PIN pad") {
 			val token = FakePkcs11Token(ownPinPad = true)

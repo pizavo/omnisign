@@ -336,6 +336,12 @@ class BrokenSignatureTest : FunSpec({
 		}
 	}
 
+	test("the refusal names the signers without the control characters in their names") {
+		val document = changedSince(scene.signer("A \u001B[2K First"))
+
+		extend(document, PADES_BASELINE_LTA).shouldBeLeft().details shouldBe "A \\u001b[2K First"
+	}
+
 	test("a broken signature below the level asked for is no reason to extend a document") {
 		val archived = scene.plainPdf().signedBy(second, PADES_BASELINE_LTA)
 		val document = archived.signedBy(first).withChangedSignature()

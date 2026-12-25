@@ -241,8 +241,8 @@ class ProxyOptions : OptionGroup(
 		credentialStore.setPassword(HttpProxyConfig.CREDENTIAL_SERVICE, key, password).getOrElse { error ->
 			val outcome = alreadyStored?.let { "no setting was saved. Only $it was stored in the keyring" }
 			command.echo("❌ ${error.message}, so ${outcome ?: "nothing was saved"}.", err = true)
-			error.details?.let { command.echo("Details: $it", err = true) }
-			error.cause?.message?.takeIf { it != error.details }?.let { command.echo("Cause: $it", err = true) }
+			error.details?.let { command.echo("Details: ${shownLines(it)}", err = true) }
+			error.cause?.message?.takeIf { it != error.details }?.let { command.echo("Cause: ${shownLines(it)}", err = true) }
 			command.echo("If the keyring is locked, unlock it and run the command again.", err = true)
 			throw ProgramResult(1)
 		}
