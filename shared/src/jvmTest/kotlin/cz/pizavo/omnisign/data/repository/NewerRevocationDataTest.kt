@@ -459,15 +459,19 @@ class NewerRevocationDataTest : FunSpec({
 		}
 
 	mapOf(
-		"a copy that an authority trusted for timestamps only made of the issuer's certificate" to timeRoot,
-		"a second certificate of the issuer from another trusted root" to otherRoot,
-	).entries.forEachIndexed { number, (what, other) ->
+		"a copy that an authority trusted for timestamps only made of the issuer's certificate" to
+			(timeRoot to lab.day(-300)),
+		"a second certificate of the issuer from another trusted root, which DSS takes for no issuer," to
+			(otherRoot to lab.day(1)),
+	).entries.forEachIndexed { number, (what, copy) ->
 		test("when $what lies in the answer alone, the revocation list decides")
 			.config(timeout = 2.minutes, blockingTest = true) {
+				val (other, from) = copy
 				val issuer = lab.authority("Twice issued $number", root)
 				val signer = lab.certificate("Signer", issuer)
 				val responder = lab.certificate("Responder", other, ocspSigning = true)
-				val answer = lab.ocspResponse(signer, issuer, responder, alongside = lab.copiesBy(other, issuer))
+				val copies = lab.copiesBy(other, issuer, from = from)
+				val answer = lab.ocspResponse(signer, issuer, responder, alongside = copies)
 				val document =
 					lab.withRevocationData(lab.signed(signer, stamper, age = 2), ocspResponses = listOf(answer))
 				val compared = lab.comparedAnswers

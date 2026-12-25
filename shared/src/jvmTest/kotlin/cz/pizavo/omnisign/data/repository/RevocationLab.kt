@@ -185,7 +185,8 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 	 *
 	 * Its revocation list is published, unless an OCSP responder at [ocspPath] answers for it, or beside that
 	 * one with [listed]. A certificate for [ocspSigning] needs no revocation data of its own with [noCheck].
-	 * With [issuerPath] it names that path as the one its issuer's certificate is published at.
+	 * With [issuerPath] it names that path as the one its issuer's certificate is published at. It is valid
+	 * [from] one day [until] another.
 	 */
 	fun certificate(
 		name: String,
@@ -198,6 +199,7 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 		ocspPath: String? = null,
 		issuerPath: String? = null,
 		listed: Boolean = ocspPath == null,
+		from: Date = day(-300),
 		until: Date = day(300),
 		key: KeyPair = newKey(),
 	): TestPki.Leaf {
@@ -205,7 +207,7 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 		val builder = JcaX509v3CertificateBuilder(
 			issuer?.let { JcaX509CertificateHolder(it.certificate).subject } ?: subject,
 			BigInteger.valueOf(System.nanoTime()),
-			day(-300),
+			from,
 			until,
 			subject,
 			key.public,
@@ -249,9 +251,16 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 	/** The key pair of [owner]. */
 	fun keyOf(owner: TestPki.Leaf): KeyPair = KeyPair(owner.certificate.publicKey, owner.privateKey)
 
-	/** A certificate authority called [name], issued by [issuer], or by itself without one, with the key [key]. */
-	fun authority(name: String, issuer: TestPki.Leaf? = null, key: KeyPair = newKey()): TestPki.Leaf =
-		certificate(name, issuer, BasicConstraints(true), authorityUsage, key = key)
+	/**
+	 * A certificate authority called [name], issued by [issuer], or by itself without one, with the key [key]
+	 * and a certificate that is valid [from] a day on.
+	 */
+	fun authority(
+		name: String,
+		issuer: TestPki.Leaf? = null,
+		key: KeyPair = newKey(),
+		from: Date = day(-300),
+	): TestPki.Leaf = certificate(name, issuer, BasicConstraints(true), authorityUsage, from = from, key = key)
 
 	/**
 	 * A certificate of version 1 for [name], issued by [issuer], or by itself without one. It knows no
@@ -269,10 +278,16 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 
 	/**
 	 * Certificates for the names and the keys of the [copied] authorities that [issuer] issued, though it
-	 * stands above none of them: anyone can issue such certificates.
+	 * stands above none of them: anyone can issue such certificates. DSS may take one that is valid already
+	 * for the genuine one, and never one that is valid only [from] a later day.
 	 */
-	fun copiesBy(issuer: TestPki.Leaf, vararg copied: TestPki.Leaf): List<TestPki.Leaf> =
-		copied.map { authority(it.certificate.subjectX500Principal.name.removePrefix("CN="), issuer, keyOf(it)) }
+	fun copiesBy(
+		issuer: TestPki.Leaf,
+		vararg copied: TestPki.Leaf,
+		from: Date = day(-300),
+	): List<TestPki.Leaf> = copied.map {
+		authority(it.certificate.subjectX500Principal.name.removePrefix("CN="), issuer, keyOf(it), from)
+	}
 
 	/**
 	 * What [responder] answers when asked about [subject], which [issuer] issued: that its certificate is good,

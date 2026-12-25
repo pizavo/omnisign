@@ -27,7 +27,9 @@ import java.util.Date
  * Both decide from the same certificates: those DSS has processed, which its report names, and the trusted
  * ones (see [knownCertificates]). A certificate that only lies in an answer, or in the document, decides
  * nothing. If it did here, an answer the verdict leaves out could keep the revocation list from being
- * downloaded, and the report would only say that nothing is known about the certificate.
+ * downloaded, and the report would only say that nothing is known about the certificate. DSS does process
+ * such a certificate once it takes it for the issuer of something, a downloaded revocation list for one,
+ * which it may where an authority has several certificates. One that a trusted authority issued counts then.
  *
  * Everything else is checked as DSS checks it by default, with the settings of
  * [RevocationDataVerifier.createDefaultRevocationDataVerifier], which has no way to be extended.
