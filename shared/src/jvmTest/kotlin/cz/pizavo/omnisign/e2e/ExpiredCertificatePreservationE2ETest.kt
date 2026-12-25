@@ -144,8 +144,13 @@ class ExpiredCertificatePreservationE2ETest : FunSpec({
 	 */
 	var crl: X509CRL = pki.buildCrl(thisUpdate = Date(now - day), nextUpdate = Date(now + 3650 * day))
 
+	/**
+	 * A verifier that trusts the CA and gets the [crl]. Like those of [DssServiceFactory], it can tell whether an
+	 * answer is genuine that does not count, without which no signature is given up for good.
+	 */
 	fun verifier(alert: StatusAlert?): CommonCertificateVerifier =
 		CommonCertificateVerifier().apply {
+			revocationDataVerifier = WorkCheckingRevocationDataVerifier()
 			setTrustedCertSources(
 				CommonTrustedCertificateSource().apply { addCertificate(DSSUtils.loadCertificate(caCert.encoded)) },
 			)
