@@ -82,7 +82,8 @@ val jvmRepositoryModule = module {
 			probeTimeout = get(),
 		)
 	}
-	single { Pkcs11NoLoginCertProbe() }
+	single { SunPkcs11LibraryNames() }
+	single { Pkcs11NoLoginCertProbe(libraryNames = get()) }
 	single {
 		Pkcs11DiagnosticsService(
 			deduplicator = get(),
@@ -120,6 +121,7 @@ val jvmRepositoryModule = module {
 			sessionCache = get(),
 			tokenLocks = get(),
 			probeTimeout = get(),
+			libraryNames = get(),
 		)
 	} bind TokenService::class
 	singleOf(::KeyringCredentialStore) bind CredentialStore::class

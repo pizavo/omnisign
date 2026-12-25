@@ -136,6 +136,12 @@ card in a reader, and expands the variables in its path, such as `%ProgramFiles%
 `path: '${PROGRAMFILES}\nCipher\nfast\toolkits\pkcs11\cknfast-64.dll'`: in double quotes, YAML takes
 a backslash for the start of an escape, so `\n` would become a line break.
 
+Keep a library on Windows in a folder whose path has only ASCII characters. The runtime cannot hand
+other ones to Windows unless the computer's language settings use UTF-8 for every program, so the server
+loads such a library by the short name Windows keeps for its folder. On a drive without short names it
+cannot be loaded: sign requests for its token fail, the token is named in the `tokenWarnings` of the
+certificate list, and the log names the library.
+
 Sign requests that use the same PKCS#11 token take turns: each waits until the key has signed for the
 one before it, but not for that one's timestamp. Requests for different tokens, and those signed from a
 keystore file, do not wait for each other. For the certificate list, a token that the server logs in to

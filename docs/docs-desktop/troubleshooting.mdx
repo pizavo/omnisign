@@ -167,6 +167,20 @@ Common fixes:
 5. **Load the key from a file instead.** If you have a `.p12` / `.pfx` export, use the import
    button <AppIcon name="upload" label="Import PKCS#12 file" /> in the signing dialog to sign without the token.
 
+## The path of a token's library cannot be used
+
+On Windows, the signing dialog can warn that a token cannot be used, because the path of its PKCS#11
+library has characters outside ASCII and Windows has no short name for it. The Java runtime cannot hand
+such a path, for example `D:\Čipová karta\token.dll`, to Windows unless the computer's language
+settings use UTF-8 for every program. OmniSign then loads the library by the short name that Windows
+keeps for each folder and file. Most computers keep them on drive `C:`, so a library in the **drop
+directory** works even when your account's name has such letters. A drive on which Windows makes no
+short names has none.
+
+Move the library, with the files it needs, to a folder whose path has only the letters A to Z, digits
+and spaces, such as `C:\pkcs11`, and add it from there under
+**Settings → Tokens → PKCS#11 Libraries**.
+
 ## A token does not answer
 
 A card, reader or its middleware can stop answering, for example in the middle of closing the token's

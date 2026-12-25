@@ -44,11 +44,13 @@ import javax.security.auth.callback.UnsupportedCallbackException
  * @property openKeyStore Opens the key store of the provider that the inline SunPKCS#11
  *   configuration it is given describes, or returns `null` when the JDK has no SunPKCS#11
  *   provider.
+ * @property libraryNames Finds the name by which the JDK can load a library.
  */
 class Pkcs11NoLoginCertProbe(
 	private val openKeyStore: (String) -> KeyStore? = { config ->
 		Security.getProvider("SunPKCS11")?.configure(config)?.let { KeyStore.getInstance("PKCS11", it) }
 	},
+	private val libraryNames: SunPkcs11LibraryNames = SunPkcs11LibraryNames(),
 ) {
 
 	/**
@@ -78,6 +80,7 @@ class Pkcs11NoLoginCertProbe(
 		)
 
 		if (!File(libraryPath).isFile) return notLoaded("library not found: $libraryPath")
+		if (libraryNames.loadableName(libraryPath) == null) return notLoaded(UNLOADABLE_PATH)
 
 		var pinRequested = false
 		val refusePin = CallbackHandler { callbacks ->
@@ -138,7 +141,8 @@ class Pkcs11NoLoginCertProbe(
 	 * `keyStoreCompatibilityMode=false` makes the key store refuse the PIN callback of a token
 	 * that takes its PIN on its own pad, where it would otherwise call `C_Login` with no PIN.
 	 *
-	 * The library path is a quoted value, written by [sunPkcs11LibraryText].  Unquoted,
+	 * The library is written by the name [libraryNames] finds for it, as a quoted value
+	 * ([sunPkcs11LibraryText]).  Unquoted,
 	 * SunPKCS#11 takes only ASCII letters, digits and the characters `:` `.` `_` `-` `/` `\` `$`
 	 * `*` `+` `~` `{` `}` as part of it, reads `#` as the start of a comment, and refuses any other
 	 * character, such as the brackets of `Program Files (x86)` or a letter like `á`.
@@ -148,7 +152,8 @@ class Pkcs11NoLoginCertProbe(
 		val salt = libraryPath.hashCode().toUInt().toString(RADIX_HEX)
 		return buildString {
 			append("--name=OmniSignNoLogin-").append(sanitized).append('-').append(salt).append('\n')
-			append("library=\"").append(sunPkcs11LibraryText(libraryPath)).append("\"\n")
+			append("library=\"").append(sunPkcs11LibraryText(libraryNames.requireLoadableName(libraryPath)))
+				.append("\"\n")
 			if (slotId != null) append("slot=").append(slotId).append('\n')
 			append("keyStoreCompatibilityMode=false\n")
 		}
@@ -165,5 +170,12 @@ class Pkcs11NoLoginCertProbe(
 		 */
 		const val LOGIN_REQUIRED = "the token requires a login (CKF_LOGIN_REQUIRED) before SunPKCS11's KeyStore " +
 			"lists anything; it asked for the PIN, and none was given"
+
+		/**
+		 * Why a token whose library the JDK cannot load by any name was not enumerated.
+		 */
+		const val UNLOADABLE_PATH = "the library's path has characters outside ASCII, which Java cannot hand to " +
+			"Windows here, and Windows keeps no short name for it; signing with this token fails for the same " +
+			"reason, so move the library to a folder whose path has only ASCII characters"
 	}
 }

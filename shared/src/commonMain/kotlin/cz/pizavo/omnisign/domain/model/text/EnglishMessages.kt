@@ -78,6 +78,10 @@ internal object EnglishMessages {
 		MessageKey.SIGNING_TOKEN_NOT_ANSWERING ->
 			"Token '%1\$s' does not answer, or another operation still uses it. Try again in a moment. If that " +
 				"does not help, unplug the token and plug it back in, or restart OmniSign"
+		MessageKey.SIGNING_LIBRARY_NOT_LOADABLE ->
+			"Token '%1\$s' cannot be used, because the path of its PKCS#11 library has characters outside ASCII, " +
+				"such as 'á', and Windows has no short name for it. Move the library and the files it needs to a " +
+				"folder whose path has only the letters A to Z, digits and spaces, and register it from there"
 		MessageKey.SIGNING_STORE_NOT_ANSWERING ->
 			"'%1\$s' does not answer. If a system window asks for a card, a PIN, a password or your consent, " +
 				"answer it and try again. If there is none, unplug the card or token and plug it back in, or " +

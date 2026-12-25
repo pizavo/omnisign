@@ -26,7 +26,8 @@ import javax.security.auth.login.LoginException
  * the security provider; a token that requires a login is reported as needing one and is sent no PIN; a token that
  * takes its PIN on its own pad is not asked to log in, so its pad never prompts; and a token that requires no login
  * is listed. It also verifies that the inline configuration names the library whole, whatever characters its path
- * holds, read back by the JDK's own parser ([libraryReadBySunPkcs11]).
+ * holds, read back by the JDK's own parser ([libraryReadBySunPkcs11]), and by its short path where the JDK cannot hand
+ * its own to Windows ([SunPkcs11LibraryNames]).
  *
  * The tokens are [FakeTokenKeyStore]s, which log in on load as SunPKCS#11's key store does in JDK 25
  * (`P11KeyStore.engineLoad` and `login`, and `SunPKCS11.login`), honouring `keyStoreCompatibilityMode` from the inline
@@ -123,12 +124,22 @@ class Pkcs11NoLoginCertProbeTest : FunSpec({
 	val provider = object : Provider("FakePkcs11", "1.0", "A provider whose key stores are fake tokens") {}
 
 	/** A probe whose key store is [token], opened with the configuration the probe passes. */
-	fun probeOver(token: FakeTokenKeyStore) = Pkcs11NoLoginCertProbe(
-		openKeyStore = { config ->
-			token.configuration = config
-			object : KeyStore(token, provider, "PKCS11") {}
-		},
-	)
+	fun probeOver(token: FakeTokenKeyStore, libraryNames: SunPkcs11LibraryNames = SunPkcs11LibraryNames()) =
+		Pkcs11NoLoginCertProbe(
+			openKeyStore = { config ->
+				token.configuration = config
+				object : KeyStore(token, provider, "PKCS11") {}
+			},
+			libraryNames = libraryNames,
+		)
+
+	/** The names of libraries on a Czech Windows, which gives each file [shortPath] as its short path. */
+	fun namesOnCzechWindows(shortPath: String?) =
+		SunPkcs11LibraryNames(onWindows = true, ansiCodePage = { 1250 }, shortPath = { shortPath })
+
+	/** An empty file standing in for a library, in a folder with letters outside ASCII. */
+	fun libraryOutsideAscii(): String =
+		tempdir().resolve("Jiří").apply { mkdirs() }.resolve("token.dll").apply { writeText("") }.path
 
 	/** An existing file standing in for a PKCS#11 library, which no fake token loads. */
 	fun library(): String = tempfile("fake-pkcs11", ".dll").absolutePath
@@ -158,7 +169,9 @@ class Pkcs11NoLoginCertProbeTest : FunSpec({
 			"/opt/line\nfeed and\rreturn.so",
 		)
 
-		paths.map { libraryReadBySunPkcs11(Pkcs11NoLoginCertProbe().buildInlineConfig("Card", it, 1L)) } shouldBe paths
+		val probe = Pkcs11NoLoginCertProbe(libraryNames = SunPkcs11LibraryNames(onWindows = false))
+
+		paths.map { libraryReadBySunPkcs11(probe.buildInlineConfig("Card", it, 1L)) } shouldBe paths
 	}
 
 	test("the key store is opened with the configuration of the library the probe was given") {
@@ -169,6 +182,41 @@ class Pkcs11NoLoginCertProbeTest : FunSpec({
 		probeOver(token).enumerate("Open token", library, 1L).loaded shouldBe true
 
 		libraryReadBySunPkcs11(token.configuration) shouldBe library
+	}
+
+	test("a library whose path the JDK cannot name to Windows is opened at its short path, and reported by its own") {
+		val token = FakeTokenKeyStore(loginRequired = false, protectedPath = false)
+		val library = libraryOutsideAscii()
+
+		val result = probeOver(token, namesOnCzechWindows("C:\\JI10BB~1\\token.dll")).enumerate("Card", library, 1L)
+
+		result.loaded shouldBe true
+		result.libraryPath shouldBe library
+		libraryReadBySunPkcs11(token.configuration) shouldBe "C:\\JI10BB~1\\token.dll"
+	}
+
+	test("a library that the JDK can load by no name is reported with the reason, and no key store is opened") {
+		val token = FakeTokenKeyStore(loginRequired = false, protectedPath = false)
+
+		val result = probeOver(token, namesOnCzechWindows(null)).enumerate("Card", libraryOutsideAscii(), 1L)
+
+		result.loaded shouldBe false
+		result.error!! shouldContain "characters outside ASCII"
+		token.configuration shouldBe ""
+	}
+
+	test("a library that loses its short path while the probe runs is not opened at its full path") {
+		val token = FakeTokenKeyStore(loginRequired = false, protectedPath = false)
+		val shortPaths = ArrayDeque(listOf("C:\\JI10BB~1\\token.dll", null))
+		val names = SunPkcs11LibraryNames(
+			onWindows = true, ansiCodePage = { 1250 }, shortPath = { shortPaths.removeFirst() },
+		)
+
+		val result = probeOver(token, names).enumerate("Card", libraryOutsideAscii(), 1L)
+
+		result.loaded shouldBe false
+		result.error!! shouldContain "can no longer be loaded"
+		token.configuration shouldBe ""
 	}
 
 	test("a token that requires a login is reported as needing one, and no PIN is sent to it") {

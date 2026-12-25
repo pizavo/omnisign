@@ -58,9 +58,11 @@ import kotlin.coroutines.cancellation.CancellationException
  * @property probeTimeout Process-global probe-timeout holder ([Pkcs11ProbeTimeout]); read when
  *   [listCertificatesNoLogin] spawns its probe, so that probe honours the configured
  *   `pkcs11ProbeTimeoutSeconds` as the discovery probes do.
+ * @property libraryNames Finds the name by which the JDK can load a token's library. A PKCS#11 token whose
+ *   library has none is refused before its PIN is asked for ([unloadable]).
  * @property openPkcs11Token Opens a PKCS#11 token at the slot its [TokenInfo] is pinned to, to log in with
  *   the PIN the [PasswordInputCallback] gives when the token asks for one; by default a DSS
- *   [Pkcs11SignatureToken] that loads the library at exactly the token's path.
+ *   [Pkcs11SignatureToken] that loads the library at exactly the token's path, by the name [libraryNames] gives.
  */
 class DssTokenService(
 	private val passwordCallback: PasswordCallback,
@@ -74,8 +76,9 @@ class DssTokenService(
 	private val sessionCache: Pkcs11SessionCache = Pkcs11SessionCache(),
 	private val tokenLocks: Pkcs11TokenLocks = Pkcs11TokenLocks(),
 	private val probeTimeout: Pkcs11ProbeTimeout = Pkcs11ProbeTimeout(),
+	private val libraryNames: SunPkcs11LibraryNames = SunPkcs11LibraryNames(),
 	private val openPkcs11Token: (TokenInfo, PasswordInputCallback) -> AbstractSignatureTokenConnection =
-		{ tokenInfo, callback -> pkcs11Token(tokenInfo, callback) },
+		{ tokenInfo, callback -> pkcs11Token(tokenInfo, callback, libraryNames) },
 ) : TokenService {
 
 	override val discoveryRunning: StateFlow<Boolean> = pkcs11Discoverer.discoveryRunning
@@ -196,12 +199,15 @@ class DssTokenService(
 	 * A token whose library the user registered as having its own PIN pad ([hasOwnPinPad]) is unlocked
 	 * with no PIN, which it asks for on that pad. When it has no pad after all, that login ends before
 	 * anything is sent to the token ([MissingTokenPinException]), and the user is asked for the PIN once.
+	 *
+	 * No PIN is asked for either for a token whose library the JDK cannot load ([unloadable]).
 	 */
 	override suspend fun loadCertificates(
 		tokenInfo: TokenInfo,
 		password: Sensitive<String>?,
 	): OperationResult<List<CertificateEntry>> {
 		unlockedCertificates(tokenInfo)?.let { return it.right() }
+		unloadable(tokenInfo)?.let { return it.left() }
 		currentCoroutineContext().ensureActive()
 		var missingPin: MissingTokenPinException? = null
 		if (password == null && hasOwnPinPad(tokenInfo)) {
@@ -322,6 +328,16 @@ class DssTokenService(
 		if (sessionCache.readyForLogin(tokenInfo.id)) null else SigningError.tokenNotAnswering(tokenInfo.name)
 
 	/**
+	 * The error that the JDK cannot load the library of the PKCS#11 token [tokenInfo] from where it lies
+	 * ([SunPkcs11LibraryNames.loadableName]), or null when it can, and for a token of another type.
+	 */
+	private fun unloadable(tokenInfo: TokenInfo): SigningError? {
+		if (tokenInfo.type != TokenType.PKCS11) return null
+		val path = tokenInfo.path ?: return null
+		return if (libraryNames.loadableName(path) == null) SigningError.libraryNotLoadable(tokenInfo.name) else null
+	}
+
+	/**
 	 * Open the PKCS#11 token [tokenInfo] with [password], read its keys in one login (`C_Login`), and
 	 * hold the logged-in session in the [sessionCache] under [TokenInfo.id].
 	 *
@@ -371,7 +387,8 @@ class DssTokenService(
 	 * unlock that uses the token, and then reads the session the unlock kept. A PKCS#11 token opened for
 	 * the listing is counted as logged out once it has closed ([Pkcs11SessionCache.invalidate]), however the
 	 * listing ended, so that the cache keeps no session that this has logged out. None is opened while an older
-	 * session of the token is still closing ([notAnswering]).
+	 * session of the token is still closing ([notAnswering]), nor one whose library the JDK cannot load
+	 * ([unloadable]).
 	 */
 	override suspend fun loadCertificatesSilent(
 		tokenInfo: TokenInfo,
@@ -379,6 +396,7 @@ class DssTokenService(
 	): OperationResult<List<CertificateEntry>> {
 		unlockedCertificates(tokenInfo)?.let { return it.right() }
 		if (tokenInfo.type != TokenType.PKCS11) return loadCertificatesInternal(tokenInfo, password)
+		unloadable(tokenInfo)?.let { return it.left() }
 		if (password?.value.isNullOrEmpty()) {
 			return SigningError.loadCertificatesFromTokenFailed(
 				tokenInfo.name,
@@ -470,12 +488,14 @@ class DssTokenService(
 	 *
 	 * The caller holds the lock of a PKCS#11 token ([Pkcs11TokenLocks]) from before this call until it has
 	 * closed the connection, as the lock could not outlast this call if it were taken here. Such a token is not
-	 * opened while an older session of it is still closing ([notAnswering]).
+	 * opened while an older session of it is still closing ([notAnswering]), nor when the JDK cannot load its
+	 * library ([unloadable]).
 	 */
 	override suspend fun openSigningToken(
 		tokenInfo: TokenInfo,
 		password: Sensitive<String>?,
 	): OperationResult<SigningToken> {
+		unloadable(tokenInfo)?.let { return it.left() }
 		if (tokenInfo.type == TokenType.PKCS11) notAnswering(tokenInfo)?.let { return it.left() }
 		return try {
 			DssSigningToken(createDssToken(tokenInfo, password)).right()
@@ -671,12 +691,17 @@ class DssTokenService(
 		 * when it is pinned to none, to log in with the PIN [callback] gives.
 		 *
 		 * DSS only doubles the backslashes of the library's path, so the JDK would read a line break in
-		 * `C:\Program Files\nCipher`. The token has the path written by [sunPkcs11LibraryText] instead.
+		 * `C:\Program Files\nCipher`. The token has the name [libraryNames] finds for the library instead,
+		 * written by [sunPkcs11LibraryText].
 		 */
-		fun pkcs11Token(tokenInfo: TokenInfo, callback: PasswordInputCallback): Pkcs11SignatureToken =
+		fun pkcs11Token(
+			tokenInfo: TokenInfo,
+			callback: PasswordInputCallback,
+			libraryNames: SunPkcs11LibraryNames,
+		): Pkcs11SignatureToken =
 			object : Pkcs11SignatureToken(tokenInfo.path, callback, tokenInfo.pkcs11SlotId?.toInt() ?: 0, -1, null) {
 				override fun escapePath(pathToEscape: String?): String =
-					pathToEscape?.let { sunPkcs11LibraryText(it) }.orEmpty()
+					pathToEscape?.let { sunPkcs11LibraryText(libraryNames.requireLoadableName(it)) }.orEmpty()
 			}
 
 		/**

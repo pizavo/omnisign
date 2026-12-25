@@ -79,6 +79,9 @@ enum class MessageKey {
 	/** A token does not answer, or another operation still uses it (arg: token name). */
 	SIGNING_TOKEN_NOT_ANSWERING,
 
+	/** The path of a token's PKCS#11 library keeps it from being loaded (arg: token name). */
+	SIGNING_LIBRARY_NOT_LOADABLE,
+
 	/** A certificate store of the operating system does not answer (arg: store name). */
 	SIGNING_STORE_NOT_ANSWERING,
 

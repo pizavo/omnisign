@@ -21,6 +21,13 @@ path. In a path you register yourself, OmniSign expands no variables, only your 
 `%ProgramFiles%` in the Command Prompt and `$env:ProgramFiles` in PowerShell. It uses the stored path
 exactly as it is, so a folder's name may contain a space, a bracket, `#`, `$` or even `${name}`.
 
+Letters outside ASCII, as in `C:\Users\Jiří\AppData\Roaming\omnisign\pkcs11`, work on Windows too.
+The runtime cannot hand such a path to Windows unless the computer's language settings use UTF-8 for
+every program, so OmniSign loads the library by the short name Windows keeps for the folder, such as
+`JI10BB~1`. A drive on which Windows makes no short names has none. A token of a library there is
+named in a warning that says so, no PIN is asked for it, and `sign` fails with the same message: move
+the library, with the files it needs, to a folder such as `C:\pkcs11`, and register it from there.
+
 A subcommand that fails says why on stderr and exits with status 1, whether no library has the
 given name or the configuration could not be saved.
 

@@ -7,6 +7,7 @@ import cz.pizavo.omnisign.ades.policy.SigningKeyExpirationChecker
 import cz.pizavo.omnisign.data.service.MissingTokenPinException
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
 import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
+import cz.pizavo.omnisign.data.service.SunPkcs11LibraryNames
 import cz.pizavo.omnisign.data.service.TokenListingAccess
 import cz.pizavo.omnisign.data.service.TokenListingLimit
 import cz.pizavo.omnisign.data.service.missingTokenPin
@@ -83,6 +84,9 @@ import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
  * A [CancellationException] is passed on rather than returned as a [SigningError]: cancelling the
  * coroutine an operation runs in, as closing the window or a client hanging up does, is no failure
  * of the operation. A JVM [Error] is returned as a [SigningError] (see [loggedDetailsOf]).
+ *
+ * @property libraryNames Tells whether the JDK can load the library of a PKCS#11 token from where it lies. A token
+ *   whose library it cannot load is refused before its PIN is asked for ([unusable]).
  */
 class DssSigningRepository(
 	private val tokenService: TokenService,
@@ -101,6 +105,7 @@ class DssSigningRepository(
 	private val tokenLocks: Pkcs11TokenLocks,
 	private val signingKeyExpirationChecker: SigningKeyExpirationChecker,
 	private val listingLimit: TokenListingLimit<List<CertificateEntry>?> = TokenListingLimit(),
+	private val libraryNames: SunPkcs11LibraryNames = SunPkcs11LibraryNames(),
 ) : SigningRepository {
 	
 	private var discoveredTokens: List<TokenInfo> = emptyList()
@@ -468,14 +473,16 @@ class DssSigningRepository(
 	 * Tokens that are physically absent are silently skipped. Load errors for PINless tokens
 	 * (e.g., OS key stores) are reported as warnings so the user can diagnose the issue, and so is a
 	 * token that does not answer, one whose session has still not closed ([Pkcs11SessionCache.isHanging])
-	 * included. It is not reported as locked, as its PIN would then be asked for in vain.
+	 * included. It is not reported as locked, as its PIN would then be asked for in vain. So is a token whose
+	 * library the JDK cannot load ([unusable]), whose public certificates are not offered either, as none of
+	 * them could sign.
 	 */
 	@Suppress("TooGenericExceptionCaught")
 	private suspend fun discoverTokenCertificatesSilent(token: TokenInfo): CertificateDiscoveryResult {
 		if (!tokenService.probeTokenPresent(token)) {
 			return CertificateDiscoveryResult(certificates = emptyList())
 		}
-		stillClosing(token)?.let { return inaccessible(token, it) }
+		unusable(token)?.let { return inaccessible(token, it) }
 		if (token.requiresPin) {
 			val storedPin = readStoredPin(token) ?: return discoverWithoutLogin(token)
 			currentCoroutineContext().ensureActive()
@@ -501,9 +508,19 @@ class DssSigningRepository(
 		)
 	}
 
-	/** The error that [token] does not answer, when a session of it has still not closed, or `null`. */
-	private suspend fun stillClosing(token: TokenInfo): OperationError? =
-		if (sessionCache.isHanging(token.id)) SigningError.tokenNotAnswering(token.name) else null
+	/**
+	 * Why [token] cannot be logged in to now, whatever its PIN: the JDK cannot load its PKCS#11 library from where
+	 * it lies ([SunPkcs11LibraryNames]), or a session of it has still not closed, so that it does not answer. Or
+	 * `null`, when neither is so.
+	 */
+	private suspend fun unusable(token: TokenInfo): OperationError? {
+		val library = token.path?.takeIf { token.type == TokenType.PKCS11 }
+		return when {
+			library != null && libraryNames.loadableName(library) == null -> SigningError.libraryNotLoadable(token.name)
+			sessionCache.isHanging(token.id) -> SigningError.tokenNotAnswering(token.name)
+			else -> null
+		}
+	}
 
 	/** Whether this is the error that a token does not answer ([SigningError.tokenNotAnswering]). */
 	private fun OperationError.isTokenNotAnswering(): Boolean =
@@ -634,7 +651,7 @@ class DssSigningRepository(
 		return try {
 			val token = discoveredTokens.find { it.id == tokenId }
 				?: return SigningError.tokenNotFound(tokenId).left()
-			stillClosing(token)?.let { return it.left() }
+			unusable(token)?.let { return it.left() }
 			val certsResult = tokenService.loadCertificates(token, null)
 			certsResult.map { certs -> certs.toAvailableCertificateInfoList(token) }
 		} catch (e: CancellationException) {
@@ -869,7 +886,8 @@ class DssSigningRepository(
 	 *
 	 * A signature cancelled by then, as while the token refused its stored PIN, ends cancelled instead of
 	 * prompting, as it does instead of opening the token ([resolveKeyFromSlot]). The PIN of a token that does not
-	 * answer is not asked for at all, as the token would not be logged in to with it.
+	 * answer, or whose library the JDK cannot load ([unusable]), is not asked for at all, as the token would not
+	 * be logged in to with it.
 	 *
 	 * @return A [ResolvedKey] when a matching certificate and key are found, `null` when they are not, or
 	 *   the error the token failed to open with.
@@ -879,7 +897,7 @@ class DssSigningRepository(
 		parameters: SigningParameters,
 		config: ResolvedConfig,
 	): OperationResult<ResolvedKey?> {
-		stillClosing(tokenInfo)?.let { return it.left() }
+		unusable(tokenInfo)?.let { return it.left() }
 		expiredKeyBeforePin(tokenInfo, parameters, config)?.let { return it.left() }
 		var missingPin: MissingTokenPinException? = null
 		if (tokenService.hasOwnPinPad(tokenInfo)) {

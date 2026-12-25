@@ -21,6 +21,7 @@
 	<string name="err_signing_list_certs_failed">Failed to list certificates</string>
 	<string name="err_signing_token_not_found">Token '%1$s' not found among discovered tokens</string>
 	<string name="err_signing_token_not_answering">Token '%1$s' does not answer, or another operation still uses it. Try again in a moment. If that does not help, unplug the token and plug it back in, or restart OmniSign</string>
+	<string name="err_signing_library_not_loadable">Token '%1$s' cannot be used, because the path of its PKCS#11 library has characters outside ASCII, such as 'á', and Windows has no short name for it. Move the library and the files it needs to a folder whose path has only the letters A to Z, digits and spaces, and register it from there</string>
 	<string name="err_signing_store_not_answering">'%1$s' does not answer. If a system window asks for a card, a PIN, a password or your consent, answer it and try again. If there is none, unplug the card or token and plug it back in, or restart OmniSign</string>
 	<string name="err_signing_unlock_token_failed">Failed to unlock token</string>
 	<string name="err_signing_password_entry_cancelled">Password entry cancelled</string>

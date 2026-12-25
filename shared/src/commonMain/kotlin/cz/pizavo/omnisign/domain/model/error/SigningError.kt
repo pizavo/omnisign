@@ -156,6 +156,10 @@ sealed interface SigningError : OperationError, LocalizableError {
 		fun tokenNotAnswering(tokenName: String): TokenAccessError =
 			TokenAccessError(LocalizableText.of(MessageKey.SIGNING_TOKEN_NOT_ANSWERING, tokenName))
 
+		/** The PKCS#11 library of the token named [tokenName] lies under a path that Java cannot hand to Windows. */
+		fun libraryNotLoadable(tokenName: String): TokenAccessError =
+			TokenAccessError(LocalizableText.of(MessageKey.SIGNING_LIBRARY_NOT_LOADABLE, tokenName))
+
 		/** The certificate store of the operating system named [storeName] does not answer. */
 		fun storeNotAnswering(storeName: String): TokenAccessError =
 			TokenAccessError(LocalizableText.of(MessageKey.SIGNING_STORE_NOT_ANSWERING, storeName))

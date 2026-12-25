@@ -355,7 +355,9 @@ that are not discovered automatically.
 Each entry is the absolute file path to the middleware shared library (`.dll`, `.so`, or
 `.dylib`). Enter the path in full, as OmniSign does not expand variables such as `%ProgramFiles%` in it.
 It uses the path exactly as you enter it, so a folder's name may contain a space, a bracket, `#`, `$`
-or even `${name}`.
+or even `${name}`. On Windows, letters outside ASCII in the path can keep the library from being
+loaded; see
+[Troubleshooting](../troubleshooting.mdx#the-path-of-a-tokens-library-cannot-be-used).
 
 On Windows, OmniSign also looks up the card in each reader among the smart cards that vendors have
 registered with Windows, and uses the PKCS#11 library registered for it. Variables in such a registered
