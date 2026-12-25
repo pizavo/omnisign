@@ -15,6 +15,7 @@ import org.apache.pdfbox.cos.COSInputStream
 import org.apache.pdfbox.cos.COSInteger
 import org.apache.pdfbox.cos.COSName
 import org.apache.pdfbox.cos.COSNull
+import org.apache.pdfbox.cos.COSNumber
 import org.apache.pdfbox.cos.COSObject
 import org.apache.pdfbox.cos.COSStream
 import org.apache.pdfbox.cos.COSString
@@ -84,6 +85,21 @@ class FingerprintsTest : FunSpec({
 		fingerprint(COSNull.NULL) shouldNotBe fingerprint(name("null"))
 		fingerprint(name("A"), name("B")) shouldNotBe fingerprint(name("A/B"))
 		fingerprint(name("A"), name("B")) shouldNotBe fingerprint(name("B"), name("A"))
+	}
+
+	test("a number is told apart by its value, and by how it is written when that is not how a PDF has it") {
+		/** The fingerprint of what PDFBox reads [text] as. */
+		fun number(text: String) = fingerprint(COSNumber.get(text))
+
+		listOf("0.5", "0.50", ".5", "+.5", "+0.5", "00.5").map(::number).toSet() shouldHaveSize 1
+		listOf("-5.0", "-5.").map(::number).toSet() shouldHaveSize 1
+		mapOf("100.0" to "1e2", "10000000000.0" to "1.0E10", "0.001" to "1e-3", "0.01" to "1.e-2").forEach {
+			withClue(it) {
+				COSNumber.get(it.key).floatValue() shouldBe COSNumber.get(it.value).floatValue()
+				number(it.key) shouldNotBe number(it.value)
+				number(it.value) shouldBe number(it.value)
+			}
+		}
 	}
 
 	test("names of different bytes are told apart, even if they read the same") {

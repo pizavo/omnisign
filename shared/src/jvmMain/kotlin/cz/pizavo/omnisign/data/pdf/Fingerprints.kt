@@ -12,6 +12,7 @@ import org.apache.pdfbox.cos.COSStream
 import org.apache.pdfbox.cos.COSString
 import org.apache.pdfbox.pdmodel.documentinterchange.markedcontent.PDPropertyList
 import org.apache.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentGroup
+import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 import java.util.IdentityHashMap
 
@@ -73,7 +74,7 @@ internal class Fingerprints(private val isEnabled: (PDOptionalContentGroup) -> B
 				add(value.bytes)
 			}
 			is COSInteger -> add("${value.longValue()}")
-			is COSFloat -> add("${value.floatValue()}")
+			is COSFloat -> add(value.oddlyWritten()?.let { "written $it" } ?: "${value.floatValue()}")
 			else -> add("$value")
 		}
 	}
@@ -108,6 +109,13 @@ internal class Fingerprints(private val isEnabled: (PDOptionalContentGroup) -> B
 	/** The fingerprint of [resource], which is worked out only once. */
 	private fun fingerprintOf(resource: COSBase?): String =
 		resources.getOrPut(resource) { fingerprint(listOf(resource), ofPages = false) }
+
+	/**
+	 * This number as the document has it, unless it is written as numbers are in a PDF. PDFBox reads one with an
+	 * exponent, for example, which a PDF must not have, and another program may take it for something else.
+	 */
+	private fun COSFloat.oddlyWritten(): String? =
+		ByteArrayOutputStream().also(::writePDF).toString(Charsets.ISO_8859_1).takeUnless(NUMBER::matches)
 
 	/** What this refers to, if it is a reference, or else itself. */
 	private fun COSBase?.resolved(): COSBase? = if (this is COSObject) getObject() else this
@@ -144,5 +152,8 @@ internal class Fingerprints(private val isEnabled: (PDOptionalContentGroup) -> B
 	private companion object {
 		const val ALGORITHM = "SHA-256"
 		const val BUFFER_SIZE = 8192
+
+		/** How a number that need not be whole is written in a PDF. */
+		val NUMBER = Regex("[+-]?(\\d+\\.?\\d*|\\.\\d+)")
 	}
 }
