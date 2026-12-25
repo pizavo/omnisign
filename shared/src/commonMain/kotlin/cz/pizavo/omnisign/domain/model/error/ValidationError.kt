@@ -70,7 +70,7 @@ sealed interface ValidationError : OperationError, LocalizableError {
 		fun policyFileNotSet(): InvalidPolicy =
 			InvalidPolicy(LocalizableText.of(MessageKey.VALIDATION_POLICY_FILE_NOT_SET))
 
-		/** The validation policy file at [path] does not exist, is not a regular file, or cannot be read. */
+		/** The validation policy file at [path] does not exist, is a folder or a special file, or cannot be read. */
 		fun policyFileUnreadable(path: String): InvalidPolicy =
 			InvalidPolicy(LocalizableText.of(MessageKey.VALIDATION_POLICY_FILE_UNREADABLE, path))
 

@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.domain.repository
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlin.time.Instant
 
 /**
@@ -21,6 +22,15 @@ import kotlin.time.Instant
  * the form [alias] takes its common name from, so the name
  * [cz.pizavo.omnisign.domain.model.value.commonNameOf] reads from [subjectDN] is the one in
  * [alias].
+ *
+ * [otherAliases] are further aliases that name this certificate and no other one of its source, such as one
+ * an earlier version listed it under, and signing takes them too. They serve to find a certificate by a saved
+ * alias, as a server's list of allowed ones does, and are not part of the serialized form.
+ *
+ * [fingerprint] is the SHA-256 fingerprint of the certificate in lower-case hexadecimal digits, or `null`
+ * when it is unknown, as in a listing a server sent, since it is not part of the serialized form either. The
+ * UI hands it back as [cz.pizavo.omnisign.domain.model.parameters.SigningParameters.certificateFingerprint],
+ * so that no other certificate with the same [alias] signs, such as one the token shows only after a login.
  *
  * [pkcs11SlotId] carries the PKCS#11 slot the certificate lives in (`null` for non-PKCS#11
  * sources) so the UI can hand it back as
@@ -44,6 +54,8 @@ data class AvailableCertificateInfo(
     val isQualified: Boolean? = null,
     val isQscd: Boolean? = null,
     val pkcs11SlotId: Long? = null,
+    @Transient val otherAliases: Set<String> = emptySet(),
+    @Transient val fingerprint: String? = null,
 )
 
 /**

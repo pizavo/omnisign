@@ -1,6 +1,6 @@
 package cz.pizavo.omnisign.data.service
 
-import cz.pizavo.omnisign.data.repository.selectSigningKey
+import cz.pizavo.omnisign.data.repository.selectSigningKeyByAlias
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
 import cz.pizavo.omnisign.domain.model.value.commonNameOf
 import cz.pizavo.omnisign.domain.model.value.sensitive
@@ -37,7 +37,7 @@ import kotlin.io.path.outputStream
  * Verifies that [DssTokenService] gives the subject and the issuer of a certificate it lists in
  * the RFC 2253 form its alias takes the common name from, so that the name the certificate
  * dropdown shows, which [commonNameOf] reads from the subject, is the one in the alias, and so
- * that [selectSigningKey] finds a listed certificate's own key by its issuer.
+ * that [selectSigningKeyByAlias] finds a listed certificate's own key by its alias.
  *
  * The certificates are issued here by a CA whose organisation name holds a comma, which the
  * RFC 1779 form `X500Principal.toString()` puts in quotes where RFC 2253 escapes it, and one
@@ -147,8 +147,8 @@ class DssTokenServiceCertificateNamesTest : FunSpec({
 			val first = keys.first().certificate.certificate.serialNumber.toString()
 			val chosen = listed.single { it.serialNumber != first }
 
-			selectSigningKey(keys, chosen)?.certificate?.certificate?.serialNumber?.toString() shouldBe
-				chosen.serialNumber
+			selectSigningKeyByAlias(keys, chosen.alias, file).shouldBeRight()
+				?.certificate?.certificate?.serialNumber?.toString() shouldBe chosen.serialNumber
 		}
 	}
 

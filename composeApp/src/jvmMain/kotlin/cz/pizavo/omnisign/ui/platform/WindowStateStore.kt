@@ -3,14 +3,14 @@ package cz.pizavo.omnisign.ui.platform
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
+import cz.pizavo.omnisign.data.file.replaceFileContents
 import cz.pizavo.omnisign.data.repository.appConfigDirectory
 import io.github.oshai.kotlinlogging.KotlinLogging
+import java.io.ByteArrayOutputStream
 import java.nio.file.Path
 import java.util.*
-import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.inputStream
-import kotlin.io.path.outputStream
 
 private val logger = KotlinLogging.logger {}
 
@@ -66,6 +66,10 @@ class WindowStateStore(private val path: Path = defaultStorePath()) {
 	/**
 	 * Persists the given window geometry and placement to disk.
 	 *
+	 * The file is replaced in one step ([replaceFileContents]), which creates the directory it needs, so a
+	 * save cut short, by a shutdown that ends the app for example, leaves the state it held before rather than
+	 * an empty file, with which the window would open at its default. A save that fails is logged as a warning.
+	 *
 	 * @param placement Current [WindowPlacement].
 	 * @param size      Last known *floating* window size.
 	 * @param position  Last known *floating* window position.
@@ -76,7 +80,6 @@ class WindowStateStore(private val path: Path = defaultStorePath()) {
 		position: WindowPosition,
 	) {
 		try {
-			path.parent?.createDirectories()
 			val props = Properties()
 			props.setProperty("width", size.width.value.toString())
 			props.setProperty("height", size.height.value.toString())
@@ -85,7 +88,8 @@ class WindowStateStore(private val path: Path = defaultStorePath()) {
 				props.setProperty("y", position.y.value.toString())
 			}
 			props.setProperty("placement", placement.name)
-			path.outputStream().use { props.store(it, "OmniSign window state") }
+			val contents = ByteArrayOutputStream().also { props.store(it, "OmniSign window state") }
+			replaceFileContents(path, contents.toByteArray())
 		} catch (e: Exception) {
 			logger.warn(e) { "Failed to save window state to $path" }
 		}

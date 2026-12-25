@@ -81,4 +81,6 @@
 	<string name="settings_error_proxy_bypass_invalid">“%1$s” is not a host name, *. and a domain, or *, so it cannot bypass the proxy.</string>
 	<string name="settings_error_proxy_password_needs_username">A proxy password is stored under its username, so enter the username or clear the password.</string>
 	<string name="settings_error_proxy_password_not_kept">The proxy password cannot be stored: no system credential store is available, so it would be lost when OmniSign closes. Clear the password to save the other settings. On Linux, the credential store is a Secret Service provider such as GNOME Keyring, KWallet or KeePassXC; after starting one, restart OmniSign.</string>
+	<string name="settings_error_proxy_password_not_stored">The proxy password was not stored: %1$s. No setting was saved, and the timestamp server password you entered was not stored either.</string>
+	<string name="settings_error_proxy_password_not_stored_tsa_stored">The proxy password was not stored: %1$s. No setting was saved, but the timestamp server password you entered is stored in the system credential store.</string>
 </resources>

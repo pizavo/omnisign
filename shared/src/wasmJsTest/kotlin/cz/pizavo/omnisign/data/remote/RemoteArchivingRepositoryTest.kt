@@ -444,6 +444,28 @@ class RemoteArchivingRepositoryTest : FunSpec({
 		error.details shouldBe null
 	}
 
+	test("reads an encrypted or malformed document as the error a local inspection reports for it") {
+		val encrypted = refusingRepository("ENCRYPTED_DOCUMENT", HttpStatusCode.UnprocessableEntity)
+			.getDocumentTimestampInfo(byteArrayOf(1)).shouldBeLeft()
+		val malformed = refusingRepository("MALFORMED_DOCUMENT", HttpStatusCode.BadRequest)
+			.getDocumentTimestampInfo(byteArrayOf(1)).shouldBeLeft()
+
+		encrypted.shouldBeInstanceOf<ArchivingError.EncryptedDocument>()
+		encrypted.text shouldBe ArchivingError.pdfEncrypted().text
+		malformed.shouldBeInstanceOf<ArchivingError.MalformedDocument>()
+		malformed.text shouldBe ArchivingError.malformedPdf().text
+		listOf(encrypted, malformed).map { it.details } shouldBe listOf(null, null)
+	}
+
+	test("reads a failure of the server's own inspection as the generic one, not as an extension's") {
+		val error = refusingRepository("EXTENSION_FAILED", HttpStatusCode.InternalServerError)
+			.getDocumentTimestampInfo(byteArrayOf(1)).shouldBeLeft()
+
+		error.shouldBeInstanceOf<ArchivingError.ExtensionFailed>()
+		error.text shouldBe ArchivingError.remoteInspectFailed().text
+		error.details shouldBe null
+	}
+
 	test("falls back to the generic remote-inspection message for an unclassified inspection failure") {
 		val repository = RemoteArchivingRepository(
 			mockApiClient { respond(content = "boom", status = HttpStatusCode.BadRequest) },

@@ -1,11 +1,10 @@
 package cz.pizavo.omnisign.ui.platform
 
+import cz.pizavo.omnisign.data.file.isReadableDataFile
 import java.net.URI
 import java.net.URISyntaxException
 import java.nio.file.InvalidPathException
 import kotlin.io.path.Path
-import kotlin.io.path.isReadable
-import kotlin.io.path.isRegularFile
 
 /** A URL scheme at the start of a source, two characters or more, so that a drive letter is none. */
 private val URL_SCHEME = Regex("^([A-Za-z][A-Za-z0-9+.-]+):")
@@ -43,7 +42,7 @@ private fun absoluteFileUri(source: String): String? {
 	return path.toUri().toString()
 }
 
-/** Desktop: whether [path] is absolute and names a regular file the app can read. */
+/** Desktop: whether [path] is absolute and names a file with data the app can read ([isReadableDataFile]). */
 actual fun isReadableCertificateFile(path: String): Boolean {
 	val file = try {
 		Path(path)
@@ -51,5 +50,5 @@ actual fun isReadableCertificateFile(path: String): Boolean {
 		return false
 	}
 	if (!file.isAbsolute) return false
-	return file.isRegularFile() && file.isReadable()
+	return file.isReadableDataFile()
 }

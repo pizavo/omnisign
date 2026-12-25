@@ -21,12 +21,14 @@
 	<string name="err_signing_list_certs_failed">Nepodařilo se vypsat certifikáty</string>
 	<string name="err_signing_token_not_found">Token '%1$s' nebyl mezi nalezenými tokeny nalezen</string>
 	<string name="err_signing_token_not_answering">Token '%1$s' neodpovídá, nebo ho ještě používá jiná operace. Zkuste to za chvíli znovu. Pokud to nepomůže, token odpojte a znovu připojte, nebo restartujte OmniSign</string>
+	<string name="err_signing_library_not_loadable">Token '%1$s' nelze použít, protože cesta k jeho knihovně PKCS#11 obsahuje znaky mimo ASCII, například „á“, a systém Windows pro ni nemá krátký název. Přesuňte knihovnu i soubory, které potřebuje, do složky, jejíž cesta obsahuje jen písmena A až Z, číslice a mezery, a zaregistrujte ji odtud</string>
 	<string name="err_signing_store_not_answering">'%1$s' neodpovídá. Pokud okno systému žádá o kartu, PIN, heslo nebo váš souhlas, odpovězte v něm a zkuste to znovu. Pokud takové okno nevidíte, kartu nebo token odpojte a znovu připojte, nebo restartujte OmniSign</string>
 	<string name="err_signing_unlock_token_failed">Nepodařilo se odemknout token</string>
 	<string name="err_signing_password_entry_cancelled">Zadání hesla bylo zrušeno</string>
 	<string name="err_signing_load_certs_from_file_failed">Nepodařilo se načíst certifikáty ze souboru</string>
 	<string name="err_signing_no_cert_found">Nebyl nalezen žádný vhodný certifikát</string>
 	<string name="err_signing_no_cert_found_for_alias">Nebyl nalezen žádný vhodný certifikát pro alias '%1$s'</string>
+	<string name="err_signing_alias_not_unique">Alias '%1$s' označuje více certifikátů: %2$s. Zvolte jeden z nich jeho vlastním aliasem, který je zde uveden s vydavatelem certifikátu v závorce</string>
 	<string name="err_signing_keystore_cert_required">Soubor PKCS#12 obsahuje více klíčů, proto je nutné zadat alias certifikátu, kterým se má podepsat</string>
 	<string name="err_signing_remote_signing_failed">Vzdálené podepsání selhalo</string>
 	<string name="err_server_invalid_configuration">Server nemůže tuto operaci provést s konfigurací vybraného profilu</string>

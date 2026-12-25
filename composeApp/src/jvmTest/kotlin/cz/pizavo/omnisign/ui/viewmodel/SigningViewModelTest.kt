@@ -1873,6 +1873,34 @@ class SigningViewModelTest : FunSpec({
 		}
 	}
 
+	test("signing names the selected certificate by its fingerprint and slot, so that no other one can sign") {
+		runTest(testDispatcher) {
+			val first = sampleCert.copy(alias = "first", tokenType = "PKCS11", pkcs11SlotId = 1L, fingerprint = "aa")
+			val second = first.copy(alias = "second", pkcs11SlotId = 2L, fingerprint = "bb")
+			coEvery { signingRepository.listAvailableCertificates(false) } returns
+					CertificateDiscoveryResult(certificates = listOf(first, second)).right()
+			val parameters = slot<SigningParameters>()
+			coEvery { signingRepository.signDocument(capture(parameters)) } returns
+					SigningResult(
+						outputBytes = ByteArray(0),
+						outputName = "test-signed.pdf",
+						signatureId = "sig-1",
+						signatureLevel = "PADES_BASELINE_B",
+					).right()
+
+			val vm = newViewModel()
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.updateState { it.copy(selectedAlias = "second") }
+			vm.sign()
+			advanceUntilIdle()
+
+			parameters.captured.certificateAlias shouldBe "second"
+			parameters.captured.certificateFingerprint shouldBe "bb"
+			parameters.captured.certificateSlotId shouldBe 2L
+		}
+	}
+
 	test("a certificate imported under an alias already listed replaces the listed one, and signs from its own file") {
 		runTest(testDispatcher) {
 			coEvery { signingRepository.listAvailableCertificates(false) } returns
@@ -2043,6 +2071,53 @@ class SigningViewModelTest : FunSpec({
 			val state = vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>()
 			state.selectedAlias shouldBe "test-cert"
 			state.certificates.first().subjectDN shouldBe "CN=Test (refreshed)"
+		}
+	}
+
+	test("auto-refresh clears the selection when another certificate is listed under its alias") {
+		runTest(testDispatcher) {
+			val flow = MutableStateFlow(false)
+			val localTokenService = mockk<TokenService>().also { every { it.discoveryRunning } returns flow }
+			val chosen = sampleCert.copy(fingerprint = "aa")
+			val other = sampleCert.copy(fingerprint = "bb")
+			coEvery { signingRepository.listAvailableCertificates(false) } returns
+					CertificateDiscoveryResult(certificates = listOf(chosen)).right() andThen
+					CertificateDiscoveryResult(certificates = listOf(chosen)).right() andThen
+					CertificateDiscoveryResult(certificates = listOf(other)).right()
+
+			val vm = SigningViewModel(signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository, localTokenService, ioDispatcher = testDispatcher)
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.updateState { it.copy(selectedAlias = "test-cert") }
+
+			for (expected in listOf("test-cert", null)) {
+				flow.value = true
+				advanceUntilIdle()
+				flow.value = false
+				advanceUntilIdle()
+				vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>().selectedAlias shouldBe expected
+			}
+		}
+	}
+
+	test("a dialog opened again selects the certificate used last, but no other one listed under its alias") {
+		runTest(testDispatcher) {
+			val chosen = sampleCert.copy(fingerprint = "aa")
+			val other = sampleCert.copy(fingerprint = "bb")
+			coEvery { signingRepository.listAvailableCertificates(false) } returnsMany
+					listOf(chosen, chosen, other).map { CertificateDiscoveryResult(certificates = listOf(it)).right() }
+
+			val vm = newViewModel()
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.updateState { it.copy(selectedAlias = "test-cert") }
+
+			for (expected in listOf("test-cert", null)) {
+				vm.dismiss()
+				vm.open(sampleDoc())
+				advanceUntilIdle()
+				vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>().selectedAlias shouldBe expected
+			}
 		}
 	}
 

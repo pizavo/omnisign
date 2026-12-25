@@ -21,12 +21,14 @@
 	<string name="err_signing_list_certs_failed">Failed to list certificates</string>
 	<string name="err_signing_token_not_found">Token '%1$s' not found among discovered tokens</string>
 	<string name="err_signing_token_not_answering">Token '%1$s' does not answer, or another operation still uses it. Try again in a moment. If that does not help, unplug the token and plug it back in, or restart OmniSign</string>
+	<string name="err_signing_library_not_loadable">Token '%1$s' cannot be used, because the path of its PKCS#11 library has characters outside ASCII, such as 'á', and Windows has no short name for it. Move the library and the files it needs to a folder whose path has only the letters A to Z, digits and spaces, and register it from there</string>
 	<string name="err_signing_store_not_answering">'%1$s' does not answer. If a system window asks for a card, a PIN, a password or your consent, answer it and try again. If there is none, unplug the card or token and plug it back in, or restart OmniSign</string>
 	<string name="err_signing_unlock_token_failed">Failed to unlock token</string>
 	<string name="err_signing_password_entry_cancelled">Password entry cancelled</string>
 	<string name="err_signing_load_certs_from_file_failed">Failed to load certificates from file</string>
 	<string name="err_signing_no_cert_found">No suitable certificate found</string>
 	<string name="err_signing_no_cert_found_for_alias">No suitable certificate found for alias '%1$s'</string>
+	<string name="err_signing_alias_not_unique">Alias '%1$s' names more than one certificate: %2$s. Choose one of them by its own alias, shown here with the certificate's issuer in brackets</string>
 	<string name="err_signing_keystore_cert_required">The PKCS#12 file holds more than one key, so the alias of the certificate to sign with is required</string>
 	<string name="err_signing_remote_signing_failed">Remote signing failed</string>
 	<string name="err_server_invalid_configuration">The server can't perform this operation with the selected profile's configuration</string>

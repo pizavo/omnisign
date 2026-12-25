@@ -4,7 +4,9 @@ import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
+import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
+import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
@@ -13,6 +15,7 @@ import cz.pizavo.omnisign.domain.usecase.GetConfigUseCase
 import cz.pizavo.omnisign.domain.usecase.SetGlobalConfigUseCase
 import cz.pizavo.omnisign.ui.model.ProxyEditState
 import cz.pizavo.omnisign.ui.model.SettingsError
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.nulls.shouldBeNull
@@ -41,7 +44,9 @@ import kotlinx.coroutines.test.setMain
  * Unit tests for the proxy settings of [SettingsViewModel]: a load reads whether the configured
  * proxy's own password is stored, and a save stores a new one in the credential store before it writes
  * the proxy, which names the password's key and never the password, or refuses to save when the
- * store cannot keep it. The UI preferences are faked, so that no save reaches the real ones.
+ * store cannot keep it. A timestamp server password entered with it is stored only with it, and neither
+ * is while the settings cannot be saved. The UI preferences are faked, so that no save reaches the real
+ * ones.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsViewModelProxyTest : FunSpec({
@@ -248,6 +253,172 @@ class SettingsViewModelProxyTest : FunSpec({
 			vm.state.value.error shouldBe SettingsError.Domain(failure.text)
 			vm.state.value.proxy.password shouldBe Sensitive("s3cret")
 			coVerify(exactly = 0) { configRepository.saveConfig(any()) }
+		}
+	}
+
+	/**
+	 * Keep the passwords [credentialStore] is given in [passwords], by service and account. The store refuses
+	 * every proxy password with [refusal], unless that is `null`.
+	 */
+	fun keepPasswords(
+		passwords: MutableMap<Pair<String, String>, Sensitive<String>>,
+		refusal: ConfigurationError?,
+	) {
+		every { credentialStore.getPassword(any(), any()) } answers { passwords[firstArg<String>() to secondArg()] }
+		every { credentialStore.deletePassword(any(), any()) } answers {
+			passwords.remove(firstArg<String>() to secondArg<String>())
+		}
+		every { credentialStore.setPassword(any(), any(), any()) } answers {
+			if (refusal != null && firstArg<String>() == HttpProxyConfig.CREDENTIAL_SERVICE) {
+				refusal.left()
+			} else {
+				passwords[firstArg<String>() to secondArg()] = thirdArg()
+				Unit.right()
+			}
+		}
+	}
+
+	/** Enter a new timestamp server password and a new proxy password in the form of [vm], which has both servers. */
+	fun enterBothPasswords(vm: SettingsViewModel) = vm.updateState {
+		it.copy(
+			timestampPassword = Sensitive("new tsa"),
+			proxy = it.proxy.copy(password = Sensitive("new proxy")),
+		)
+	}
+
+	val timestampServer = TimestampServerConfig(url = "https://tsa.example.com", username = "user1")
+	val timestampEntry = TimestampServerConfig.CREDENTIAL_SERVICE to
+		TimestampServerConfig.credentialKeyFor("https://tsa.example.com", "user1")
+	val bothServers = GlobalConfig(timestampServer = timestampServer, proxy = configured)
+
+	test("a save stores the timestamp server's password and the proxy's when both are entered") {
+		runTest(testDispatcher) {
+			configure(bothServers)
+			val passwords = mutableMapOf<Pair<String, String>, Sensitive<String>>()
+			keepPasswords(passwords, refusal = null)
+			val vm = newViewModel()
+			vm.load()
+			advanceUntilIdle()
+			enterBothPasswords(vm)
+
+			vm.save()
+			advanceUntilIdle()
+
+			vm.state.value.error.shouldBeNull()
+			passwords shouldBe mapOf(
+				timestampEntry to Sensitive("new tsa"),
+				(HttpProxyConfig.CREDENTIAL_SERVICE to storedKey) to Sensitive("new proxy"),
+			)
+			saved.single().global.timestampServer?.credentialKey shouldBe timestampEntry.second
+		}
+	}
+
+	test("a save stores no password while the settings are refused or the configuration cannot be read") {
+		val unreadable = ConfigurationError.unreadable("/cfg/config.json")
+		val hashDisabled = ConfigurationError.cannotDisableDefaultHash(HashAlgorithm.SHA256.name)
+		for (refusal in listOf(hashDisabled, unreadable)) {
+			withClue(refusal.message) {
+				runTest(testDispatcher) {
+					configure(bothServers)
+					val vm = newViewModel()
+					vm.load()
+					advanceUntilIdle()
+					enterBothPasswords(vm)
+					if (refusal == unreadable) {
+						coEvery { configRepository.loadConfig() } returns unreadable.left()
+					} else {
+						vm.updateState { it.copy(disabledHashAlgorithms = setOf(HashAlgorithm.SHA256)) }
+					}
+
+					var closed = false
+					vm.save(onSuccess = { closed = true })
+					advanceUntilIdle()
+
+					vm.state.value.error shouldBe SettingsError.Domain(refusal.text)
+					vm.state.value.saving shouldBe false
+					vm.state.value.timestampPassword shouldBe Sensitive("new tsa")
+					vm.state.value.proxy.password shouldBe Sensitive("new proxy")
+					verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
+					saved.shouldBeEmpty()
+					closed shouldBe false
+				}
+			}
+		}
+	}
+
+	test("a proxy password the store does not keep leaves the timestamp server's password as it was") {
+		val failure = ConfigurationError.passwordStoreFailed("The password is too long")
+		val (service, key) = timestampEntry
+		for (before in listOf(emptyMap(), mapOf(timestampEntry to Sensitive("old tsa")))) {
+			withClue(before) {
+				runTest(testDispatcher) {
+					clearMocks(credentialStore, answers = false)
+					configure(bothServers)
+					val passwords = before.toMutableMap()
+					keepPasswords(passwords, refusal = failure)
+					val vm = newViewModel()
+					vm.load()
+					advanceUntilIdle()
+					enterBothPasswords(vm)
+
+					vm.save()
+					advanceUntilIdle()
+
+					verify { credentialStore.setPassword(service, key, Sensitive("new tsa")) }
+					passwords shouldBe before
+					vm.state.value.error shouldBe
+						SettingsError.ProxyPasswordNotStored(failure.text, tsaPasswordStored = false)
+					vm.state.value.timestampPassword shouldBe Sensitive("new tsa")
+					saved.shouldBeEmpty()
+				}
+			}
+		}
+	}
+
+	test("a timestamp server password that cannot be taken back is said to be stored") {
+		val failure = ConfigurationError.passwordStoreFailed("The keyring is locked")
+		val old = mapOf(timestampEntry to Sensitive("old tsa"))
+		val none = emptyMap<Pair<String, String>, Sensitive<String>>()
+		val (service, key) = timestampEntry
+
+		/** Refuse to store the old password again. */
+		fun refuseOldPassword() {
+			every { credentialStore.setPassword(service, key, Sensitive("old tsa")) } returns failure.left()
+		}
+
+		/** Leave a password in the store when it is to be deleted. */
+		fun ignoreDeletion() {
+			every { credentialStore.deletePassword(service, key) } just Runs
+		}
+
+		/** Find no password, as while the keyring is locked. */
+		fun findNothing() {
+			every { credentialStore.getPassword(service, key) } returns null
+		}
+
+		val cases = listOf(old to ::refuseOldPassword, none to ::ignoreDeletion, none to ::findNothing)
+		for ((before, breakStore) in cases) {
+			withClue(breakStore.name) {
+				runTest(testDispatcher) {
+					clearMocks(credentialStore, answers = false)
+					configure(bothServers)
+					val passwords = before.toMutableMap()
+					keepPasswords(passwords, refusal = failure)
+					breakStore()
+					val vm = newViewModel()
+					vm.load()
+					advanceUntilIdle()
+					enterBothPasswords(vm)
+
+					vm.save()
+					advanceUntilIdle()
+
+					passwords shouldBe mapOf(timestampEntry to Sensitive("new tsa"))
+					vm.state.value.error shouldBe
+						SettingsError.ProxyPasswordNotStored(failure.text, tsaPasswordStored = true)
+					saved.shouldBeEmpty()
+				}
+			}
 		}
 	}
 

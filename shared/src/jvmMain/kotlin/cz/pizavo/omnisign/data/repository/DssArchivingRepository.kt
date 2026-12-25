@@ -25,6 +25,7 @@ import cz.pizavo.omnisign.domain.repository.ArchivingRepository
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.service.TimestampHashAlgorithmGuard
+import eu.europa.esig.dss.diagnostic.CertificateRevocationWrapper
 import eu.europa.esig.dss.diagnostic.CertificateWrapper
 import eu.europa.esig.dss.diagnostic.DiagnosticData
 import eu.europa.esig.dss.diagnostic.RevocationWrapper
@@ -33,12 +34,14 @@ import eu.europa.esig.dss.diagnostic.TimestampWrapper
 import eu.europa.esig.dss.enumerations.DigestAlgorithm
 import eu.europa.esig.dss.enumerations.RevocationReason
 import eu.europa.esig.dss.enumerations.TimestampType
+import eu.europa.esig.dss.enumerations.TokenExtractionStrategy
 import eu.europa.esig.dss.model.FileDocument
 import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.model.policy.CryptographicSuite
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
 import eu.europa.esig.dss.pades.signature.PAdESService
 import eu.europa.esig.dss.pades.validation.PDFDocumentValidator
+import eu.europa.esig.dss.spi.DSSUtils
 import eu.europa.esig.dss.spi.validation.CertificateVerifier
 import eu.europa.esig.dss.spi.validation.CertificateVerifierBuilder
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -147,7 +150,7 @@ class DssArchivingRepository(
 			timestampHashAlgorithmGuard.refusal(resolvedConfig, hashWarnings)?.let { return it.left() }
 
 			if (!documentInputErrorDetector.looksLikePdf(parameters.inputBytes)) {
-				return ArchivingError.malformedPdf(details = "input has no %PDF- header").left()
+				return ArchivingError.malformedPdf(details = NO_PDF_HEADER).left()
 			}
 
 			val anchors = trustStore.resolve(TrustScope.of(resolvedConfig.profileName)).getOrElse { return it.left() }
@@ -180,6 +183,7 @@ class DssArchivingRepository(
 				val needsRevocationData = parameters.targetLevel >= SignatureLevel.PADES_BASELINE_LT
 				val finished = if (needsRevocationData) diagnosticDataOrNull(outputBytes, verifier) else null
 				val unusableRevocation = finished?.let(::signingCertificatesWithUnusableRevocation).orEmpty()
+				val refused = finished?.let { refusedAnswers(it, verifier, anchors) }.orEmpty()
 				val sanitized = warningSanitizer.sanitize(
 					warnings,
 					suppressedCategories = if (needsRevocationData) emptySet() else TIMESTAMP_SUPPRESSED_CATEGORIES,
@@ -189,10 +193,10 @@ class DssArchivingRepository(
 						mapOf(DssWarningSanitizer.WarningCategory.REVOCATION_AFTER_CERTIFICATE_EXPIRY to unusableRevocation)
 					},
 					ownWarnings = hashWarnings + tlWarnings + revocationDownloads.warnings(),
-					embeddedFor = finished?.let(::certificatesWithUsableRevocation).orEmpty(),
-					staleFor = finished?.let { certificatesWithStaleRevocation(it, parameters.targetLevel) }.orEmpty(),
+					embeddedFor = finished?.let { certificatesWithUsableRevocation(it, refused) }.orEmpty(),
+					staleFor = finished?.let { certificatesWithStaleRevocation(it, parameters.targetLevel, refused) }.orEmpty(),
 					obtainedFor = { certificates ->
-						certificatesWithNewRevocation(certificates, finished, parameters.inputBytes, verifier)
+						certificatesWithNewRevocation(certificates, finished, parameters.inputBytes, verifier, refused)
 					},
 				).let { if (fallsShort) it.withLevelShortfall(reached, parameters.targetLevel) else it }
 
@@ -308,6 +312,7 @@ class DssArchivingRepository(
 			val validator = PDFDocumentValidator(document).apply {
 				setCertificateVerifier(inspection.verifier)
 				setPdfObjFactory(dssServiceFactory.buildPdfObjectFactory())
+				setTokenExtractionStrategy(TokenExtractionStrategy.EXTRACT_CERTIFICATES_ONLY)
 			}
 			val diagnosticData = validator.validateDocument().diagnosticData
 			val signatures = diagnosticData.signatures
@@ -317,16 +322,18 @@ class DssArchivingRepository(
 				return RenewalAssessment.noSignature().right()
 			}
 
+			val refused = refusedAnswers(diagnosticData, inspection.verifier, anchors.orEmpty())
 			val level = signatures.mapNotNull { it.signatureFormat?.toDomainOrNull() }.minOrNull()
 			when {
 				level == null || level < SignatureLevel.PADES_BASELINE_LT ->
 					assessBelowLt(filePath, file, signatures, now, profile, algorithmDates, cacheable)
 
-				level == SignatureLevel.PADES_BASELINE_LT && !signatures.all { hasUsableSigningCertificateRevocation(it) } ->
+				level == SignatureLevel.PADES_BASELINE_LT &&
+					!signatures.all { hasUsableSigningCertificateRevocation(it, refused) } ->
 					assessUnusableRevocation(filePath, signatures)
 
 				level == SignatureLevel.PADES_BASELINE_LT ->
-					assessLt(filePath, signatures)
+					assessLt(filePath, signatures, refused)
 
 				else -> assessArchival(
 					filePath, file, diagnosticData.getTimestampList(), now, renewalThreshold,
@@ -495,19 +502,30 @@ class DssArchivingRepository(
 	 * after an extension (see [signingCertificatesWithUnusableRevocation]). It can therefore be
 	 * stricter than a full validation would be, which is why [assessUnusableRevocation] treats its
 	 * verdict as "refresh" rather than "hopeless".
+	 *
+	 * An OCSP answer whose signer may not answer for the certificate counts for nothing, whatever it says
+	 * (see [OcspResponderRule]). A signature that has no other revocation data needs newer data, too.
+	 *
+	 * @param refused The answers that do not count, as [refusedAnswers] finds them.
 	 */
-	internal fun hasUsableSigningCertificateRevocation(signature: SignatureWrapper): Boolean {
+	internal fun hasUsableSigningCertificateRevocation(
+		signature: SignatureWrapper,
+		refused: Map<String, Set<String>> = emptyMap(),
+	): Boolean {
 		val certificate = signature.signingCertificate ?: return false
 		if (certificate.notAfter == null) return false
 		if (certificate.certificateRevocationData.orEmpty().isEmpty()) {
 			return signature.signatureFormat?.toDomainOrNull()?.let { it >= SignatureLevel.PADES_BASELINE_LT } == true
 		}
-		return hasUsableRevocation(certificate)
+		return hasUsableRevocation(certificate, refused)
 	}
 
-	/** Whether any of the revocation data embedded for [certificate] counts for it (see [isUsable]). */
-	private fun hasUsableRevocation(certificate: CertificateWrapper): Boolean =
-		certificate.certificateRevocationData.orEmpty().any { isUsable(it, certificate) }
+	/**
+	 * Whether any of the revocation data embedded for [certificate], without what is [refused], counts for it
+	 * (see [isUsable]).
+	 */
+	private fun hasUsableRevocation(certificate: CertificateWrapper, refused: Map<String, Set<String>>): Boolean =
+		countingRevocations(certificate, refused).any { isUsable(it, certificate) }
 
 	/**
 	 * Whether [revocation] counts for [certificate], by the rule [hasUsableSigningCertificateRevocation]
@@ -530,6 +548,36 @@ class DssArchivingRepository(
 		revocation.archiveCutOff?.takeIf { it.before(since) }?.let { since = it }
 		return since
 	}
+
+	/**
+	 * The OCSP answers in [data] that do not count because their signer may not answer for the certificate,
+	 * by the identifier of the certificate.
+	 *
+	 * @param verifier The verifier that [data] was gathered with, for the trusted lists it trusts.
+	 * @param anchors The directly-trusted certificates [verifier] was built with.
+	 */
+	private fun refusedAnswers(
+		data: DiagnosticData,
+		verifier: CertificateVerifier,
+		anchors: List<ResolvedTrustAnchor>,
+	): Map<String, Set<String>> {
+		val rule = verifier.ocspResponderRule(anchors.map { DSSUtils.loadCertificate(it.der) to it.type })
+		return data.refusedOcspAnswers(rule, verifier.trustedCertSources)
+	}
+
+	/** The revocation data embedded for [certificate], without what is [refused]. */
+	private fun countingRevocations(
+		certificate: CertificateWrapper,
+		refused: Map<String, Set<String>>,
+	): List<CertificateRevocationWrapper> =
+		certificate.certificateRevocationData.orEmpty().filterNot { it.id in refused[certificate.id].orEmpty() }
+
+	/** The revocation data embedded for the signing certificate of [signature], without what is [refused]. */
+	private fun countingRevocations(
+		signature: SignatureWrapper,
+		refused: Map<String, Set<String>>,
+	): List<CertificateRevocationWrapper> =
+		signature.signingCertificate?.let { countingRevocations(it, refused) }.orEmpty()
 
 	/**
 	 * The earliest time at which a timestamp proves that [signature] existed, or `null` when none does.
@@ -560,18 +608,19 @@ class DssArchivingRepository(
 	private fun assessLt(
 		filePath: String,
 		signatures: List<SignatureWrapper>,
+		refused: Map<String, Set<String>>,
 	): OperationResult<RenewalAssessment> {
 		renewalCheckCache.remove(filePath)
 		val stale = signatures.any { signature ->
-			val revocations = signature.signingCertificate?.certificateRevocationData.orEmpty()
+			val revocations = countingRevocations(signature, refused)
 			val bestSignatureTime = bestSignatureTime(signature)
 			val newest = revocations.mapNotNull { it.thisUpdate?.toKotlinInstant() }.maxOrNull()
 			bestSignatureTime != null && revocations.isNotEmpty() && (newest == null || newest < bestSignatureTime)
 		}
 		return if (stale) {
-			RenewalAssessment.needed(RenewalReason.LT_REFRESH_NEEDED, revocationHorizon(signatures)).right()
+			RenewalAssessment.needed(RenewalReason.LT_REFRESH_NEEDED, revocationHorizon(signatures, refused)).right()
 		} else {
-			RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED, revocationHorizon(signatures)).right()
+			RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED, revocationHorizon(signatures, refused)).right()
 		}
 	}
 
@@ -581,8 +630,8 @@ class DssArchivingRepository(
 	 * certificate that signed it. `null` when neither could be read, or when no signing certificate
 	 * has revocation data embedded for it because none needs any.
 	 */
-	private fun revocationHorizon(signatures: List<SignatureWrapper>): Instant? =
-		signatures.flatMap { it.signingCertificate?.certificateRevocationData.orEmpty() }
+	private fun revocationHorizon(signatures: List<SignatureWrapper>, refused: Map<String, Set<String>>): Instant? =
+		signatures.flatMap { countingRevocations(it, refused) }
 			.flatMap { revocation ->
 				listOfNotNull(
 					revocation.nextUpdate?.toKotlinInstant(),
@@ -840,6 +889,11 @@ class DssArchivingRepository(
 	 * material the document already carries. Anchors the trust store cannot read therefore fail the
 	 * inspection with the store's error, which the extension the dialog offers would fail with too.
 	 *
+	 * An input without a PDF header, or a PDF too damaged to open, fails with
+	 * [ArchivingError.MalformedDocument], and a PDF that does not open without its password with
+	 * [ArchivingError.EncryptedDocument], so that neither reads as a fault of OmniSign. An encrypted PDF
+	 * that opens without a password, as one with an owner password alone does, is inspected as any other.
+	 *
 	 * The presence of a `/DSS` dictionary is deliberately **not** consulted, not even as a fallback.
 	 * That dictionary can be present and hold nothing usable — certificates but no revocation data,
 	 * or nothing at all — which is precisely how a B-T document comes to be labelled B-LT by tools
@@ -854,6 +908,10 @@ class DssArchivingRepository(
 		resolvedConfig: ResolvedConfig?,
 	): OperationResult<DocumentTimestampInfo> {
 		return try {
+			if (!documentInputErrorDetector.looksLikePdf(inputBytes)) {
+				return ArchivingError.malformedPdf(details = NO_PDF_HEADER).left()
+			}
+
 			val resolved = resolvedConfig ?: activeResolvedConfig()
 			val anchors = inspectionAnchors(resolved).getOrElse { return it.left() }
 			val verifier = levelInspection(resolved, anchors).verifier
@@ -870,13 +928,20 @@ class DssArchivingRepository(
 					containsLtData = containsLtData,
 					hasSignatureTimestamp = detectSignatureTimestamp(inputBytes, verifier),
 					level = level,
-					ltMaterialUsable = !containsLtData || hasUsableLtMaterial(inputBytes, verifier),
+					ltMaterialUsable = !containsLtData || hasUsableLtMaterial(inputBytes, verifier, anchors),
 				).right()
 			}
 		} catch (e: CancellationException) {
 			throw e
 		} catch (e: Exception) {
-			ArchivingError.timestampInspectFailed(details = e.message, cause = e).left()
+			when {
+				documentInputErrorDetector.isEncrypted(e) -> ArchivingError.pdfEncrypted(details = e.message, cause = e)
+
+				documentInputErrorDetector.isDamaged(e, inputBytes) ->
+					ArchivingError.malformedPdf(details = e.message, cause = e)
+
+				else -> ArchivingError.timestampInspectFailed(details = e.message, cause = e)
+			}.left()
 		} catch (e: Error) {
 			ArchivingError.timestampInspectFailed(details = loggedDetailsOf(e), cause = e).left()
 		}
@@ -899,9 +964,15 @@ class DssArchivingRepository(
 	 * the level itself is already `null` in that case, which is the honest signal.
 	 */
 	@Suppress("TooGenericExceptionCaught")
-	private fun hasUsableLtMaterial(pdfBytes: ByteArray, verifier: CertificateVerifier): Boolean =
+	private fun hasUsableLtMaterial(
+		pdfBytes: ByteArray,
+		verifier: CertificateVerifier,
+		anchors: List<ResolvedTrustAnchor>,
+	): Boolean =
 		try {
-			diagnosticDataOf(pdfBytes, verifier).signatures.all { hasUsableSigningCertificateRevocation(it) }
+			val data = diagnosticDataOf(pdfBytes, verifier)
+			val refused = refusedAnswers(data, verifier, anchors)
+			data.signatures.all { hasUsableSigningCertificateRevocation(it, refused) }
 		} catch (e: Exception) {
 			logger.warn(e) { "Could not judge whether the document's validation material is usable" }
 			true
@@ -931,7 +1002,8 @@ class DssArchivingRepository(
 
 	/**
 	 * The DSS identifiers of the certificates in the [finished] document, those of its timestamps and
-	 * issuers included, for which it holds revocation data that can be used (see [hasUsableRevocation]).
+	 * issuers included, for which it holds revocation data that can be used (see [hasUsableRevocation]). An OCSP
+	 * answer that is [refused] is none.
 	 *
 	 * This is how an extension tells what DSS said of missing revocation data on the way from what the
 	 * document lacks in the end. Before DSS adds the timestamp a B-B signature needs, it checks that
@@ -939,8 +1011,11 @@ class DssArchivingRepository(
 	 * exactly as it does when a download brought nothing. A revocation list fetched for one certificate
 	 * also covers the others of its issuer, whose own address may have failed before.
 	 */
-	private fun certificatesWithUsableRevocation(finished: DiagnosticData): Set<String> =
-		finished.usedCertificates.filter { hasUsableRevocation(it) }.mapTo(mutableSetOf()) { it.id }
+	private fun certificatesWithUsableRevocation(
+		finished: DiagnosticData,
+		refused: Map<String, Set<String>>,
+	): Set<String> =
+		finished.usedCertificates.filter { hasUsableRevocation(it, refused) }.mapTo(mutableSetOf()) { it.id }
 
 	/**
 	 * The DSS identifiers of the certificates in the [finished] document whose revocation data is older than
@@ -950,22 +1025,28 @@ class DssArchivingRepository(
 	 * the certificate, from its [bestSignatureTime] on, and each timestamp whose chain holds it, from its
 	 * production time on. A certificate used by neither, such as an OCSP responder's, has to be covered from
 	 * the earliest timestamp that covers the certificate itself on. A time that is not known, or that no
-	 * timestamp gives, is never covered. Data covers nothing when it is not usable (see [isUsable]) or only
-	 * suspends the certificate, since a suspension can be lifted.
+	 * timestamp gives, is never covered. Data covers nothing when it is not usable (see [isUsable]), when it is
+	 * an OCSP answer that is [refused], or when it only suspends the certificate, since a suspension can be
+	 * lifted.
 	 *
 	 * DSS goes by these times too when it decides whether to download again, but not by them alone. It
 	 * leaves out a timestamp it does not accept as proof, such as one whose authority is not trusted; a
-	 * document with one falls short of B-LT anyway, which is reported. And it also downloads again when a
-	 * list is past its `nextUpdate` and nothing proves that the document held it before; when that fails,
-	 * nothing is lost by it. Its alert about old data is no help: it compares the data of every signer with
-	 * the earliest timestamp in the whole document, and so says nothing of a list issued between the
-	 * timestamps of two signatures.
+	 * document with one falls short of B-LT anyway, which is reported. It also downloads again when a list is
+	 * past its `nextUpdate` and nothing proves that the document held it before, and, for a certificate that
+	 * only timestamps use, when no data is newer than the earliest proof of the certificate itself. When either
+	 * download fails, nothing is lost by it. DSS's alert about old data is no help: it compares the data of
+	 * every signer with the earliest timestamp in the whole document, and so says nothing of a list issued
+	 * between the timestamps of two signatures.
 	 *
 	 * The archive timestamp that an extension to B-LTA adds last does not count. Nothing was to be downloaded
 	 * for it, as no issuer can have published anything newer yet. It is the one timestamp in the document
 	 * that no other covers (see [relevantTimestamps]).
 	 */
-	private fun certificatesWithStaleRevocation(finished: DiagnosticData, targetLevel: SignatureLevel): Set<String> {
+	private fun certificatesWithStaleRevocation(
+		finished: DiagnosticData,
+		targetLevel: SignatureLevel,
+		refused: Map<String, Set<String>>,
+	): Set<String> {
 		val addedLast = if (targetLevel == SignatureLevel.PADES_BASELINE_LTA) {
 			relevantTimestamps(finished.timestampList.orEmpty()).map { it.id }
 		} else {
@@ -977,7 +1058,7 @@ class DssArchivingRepository(
 		return finished.usedCertificates.filterNot { certificate ->
 			val times = uses.filter { (chain) -> chain.any { it.id == certificate.id } }.map { (_, time) -> time }
 				.ifEmpty { listOf(earliestProofOf(certificate, timestamps)) }
-			certificate.certificateRevocationData.orEmpty()
+			countingRevocations(certificate, refused)
 				.filter { it.reason != RevocationReason.CERTIFICATE_HOLD && isUsable(it, certificate) }
 				.mapNotNull { it.thisUpdate?.toKotlinInstant() }
 				.any { issued -> times.all { it != null && issued > it } }
@@ -993,8 +1074,8 @@ class DssArchivingRepository(
 
 	/**
 	 * Those of [certificates], given by their DSS identifiers, for which an extension obtained revocation
-	 * data: the [finished] document holds some for the certificate that the [input] it was made from held for
-	 * none. It is empty when either document cannot be judged.
+	 * data: the [finished] document holds some for the certificate, other than an OCSP answer that is [refused],
+	 * that the [input] it was made from held for none. It is empty when either document cannot be judged.
 	 *
 	 * What the finished document holds for the certificate itself counts, as the run can have obtained data
 	 * for another one only. What the input held counts whichever certificate it was related to: a list in it
@@ -1008,12 +1089,13 @@ class DssArchivingRepository(
 		finished: DiagnosticData?,
 		input: ByteArray,
 		verifier: CertificateVerifier,
+		refused: Map<String, Set<String>>,
 	): Set<String> {
 		val before = finished?.let { diagnosticDataOrNull(input, verifier) } ?: return emptySet()
 		val heldBefore = before.allRevocationData.mapTo(mutableSetOf()) { it.id }
 		return finished.usedCertificates
 			.filter { certificate -> certificate.id in certificates }
-			.filter { certificate -> certificate.certificateRevocationData.orEmpty().any { it.id !in heldBefore } }
+			.filter { certificate -> countingRevocations(certificate, refused).any { it.id !in heldBefore } }
 			.mapTo(mutableSetOf()) { it.id }
 	}
 
@@ -1033,15 +1115,16 @@ class DssArchivingRepository(
 		}
 
 	/**
-	 * Validate [pdfBytes] under [verifier] and return DSS's diagnostic data, which is where embedded
-	 * revocation data is related to the certificate it covers. [verifier] must be offline, because the
-	 * document is judged as it stands rather than by what could be fetched now.
+	 * Validate [pdfBytes] under [verifier] and return DSS's diagnostic data with the certificates in full, which
+	 * is where embedded revocation data is related to the certificate it covers. [verifier] must be offline,
+	 * because the document is judged as it stands rather than by what could be fetched now.
 	 */
 	private fun diagnosticDataOf(pdfBytes: ByteArray, verifier: CertificateVerifier): DiagnosticData =
 		PDFDocumentValidator(InMemoryDocument(pdfBytes))
 			.apply {
 				setCertificateVerifier(verifier)
 				setPdfObjFactory(dssServiceFactory.buildPdfObjectFactory())
+				setTokenExtractionStrategy(TokenExtractionStrategy.EXTRACT_CERTIFICATES_ONLY)
 			}
 			.validateDocument().diagnosticData
 
@@ -1177,6 +1260,9 @@ class DssArchivingRepository(
 		 * PDF SubFilter value identifying a PAdES document timestamp (RFC 3161).
 		 */
 		private const val PADES_TIMESTAMP_SUBFILTER = "ETSI.RFC3161"
+
+		/** The details of the error for an input that is no PDF at all. */
+		private const val NO_PDF_HEADER = "input has no %PDF- header"
 
 		/**
 		 * The warnings left out of an extension to B-T: that no revocation data was found. A B-T document

@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.repository
 
+import arrow.core.flatMap
 import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
@@ -7,9 +8,13 @@ import cz.pizavo.omnisign.ades.policy.SigningKeyExpirationChecker
 import cz.pizavo.omnisign.data.service.MissingTokenPinException
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
 import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
+import cz.pizavo.omnisign.data.service.SunPkcs11LibraryNames
 import cz.pizavo.omnisign.data.service.TokenListingAccess
 import cz.pizavo.omnisign.data.service.TokenListingLimit
+import cz.pizavo.omnisign.data.service.aliases
+import cz.pizavo.omnisign.data.service.conflictWith
 import cz.pizavo.omnisign.data.service.missingTokenPin
+import cz.pizavo.omnisign.data.service.namedBy
 import cz.pizavo.omnisign.data.util.toKotlinInstant
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
@@ -83,6 +88,9 @@ import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
  * A [CancellationException] is passed on rather than returned as a [SigningError]: cancelling the
  * coroutine an operation runs in, as closing the window or a client hanging up does, is no failure
  * of the operation. A JVM [Error] is returned as a [SigningError] (see [loggedDetailsOf]).
+ *
+ * @property libraryNames Tells whether the JDK can load the library of a PKCS#11 token from where it lies. A token
+ *   whose library it cannot load is refused before its PIN is asked for ([unusable]).
  */
 class DssSigningRepository(
 	private val tokenService: TokenService,
@@ -101,6 +109,7 @@ class DssSigningRepository(
 	private val tokenLocks: Pkcs11TokenLocks,
 	private val signingKeyExpirationChecker: SigningKeyExpirationChecker,
 	private val listingLimit: TokenListingLimit<List<CertificateEntry>?> = TokenListingLimit(),
+	private val libraryNames: SunPkcs11LibraryNames = SunPkcs11LibraryNames(),
 ) : SigningRepository {
 	
 	private var discoveredTokens: List<TokenInfo> = emptyList()
@@ -468,14 +477,16 @@ class DssSigningRepository(
 	 * Tokens that are physically absent are silently skipped. Load errors for PINless tokens
 	 * (e.g., OS key stores) are reported as warnings so the user can diagnose the issue, and so is a
 	 * token that does not answer, one whose session has still not closed ([Pkcs11SessionCache.isHanging])
-	 * included. It is not reported as locked, as its PIN would then be asked for in vain.
+	 * included. It is not reported as locked, as its PIN would then be asked for in vain. So is a token whose
+	 * library the JDK cannot load ([unusable]), whose public certificates are not offered either, as none of
+	 * them could sign.
 	 */
 	@Suppress("TooGenericExceptionCaught")
 	private suspend fun discoverTokenCertificatesSilent(token: TokenInfo): CertificateDiscoveryResult {
 		if (!tokenService.probeTokenPresent(token)) {
 			return CertificateDiscoveryResult(certificates = emptyList())
 		}
-		stillClosing(token)?.let { return inaccessible(token, it) }
+		unusable(token)?.let { return inaccessible(token, it) }
 		if (token.requiresPin) {
 			val storedPin = readStoredPin(token) ?: return discoverWithoutLogin(token)
 			currentCoroutineContext().ensureActive()
@@ -501,9 +512,19 @@ class DssSigningRepository(
 		)
 	}
 
-	/** The error that [token] does not answer, when a session of it has still not closed, or `null`. */
-	private suspend fun stillClosing(token: TokenInfo): OperationError? =
-		if (sessionCache.isHanging(token.id)) SigningError.tokenNotAnswering(token.name) else null
+	/**
+	 * Why [token] cannot be logged in to now, whatever its PIN: the JDK cannot load its PKCS#11 library from where
+	 * it lies ([SunPkcs11LibraryNames]), or a session of it has still not closed, so that it does not answer. Or
+	 * `null`, when neither is so.
+	 */
+	private suspend fun unusable(token: TokenInfo): OperationError? {
+		val library = token.path?.takeIf { token.type == TokenType.PKCS11 }
+		return when {
+			library != null && libraryNames.loadableName(library) == null -> SigningError.libraryNotLoadable(token.name)
+			sessionCache.isHanging(token.id) -> SigningError.tokenNotAnswering(token.name)
+			else -> null
+		}
+	}
 
 	/** Whether this is the error that a token does not answer ([SigningError.tokenNotAnswering]). */
 	private fun OperationError.isTokenNotAnswering(): Boolean =
@@ -634,7 +655,7 @@ class DssSigningRepository(
 		return try {
 			val token = discoveredTokens.find { it.id == tokenId }
 				?: return SigningError.tokenNotFound(tokenId).left()
-			stillClosing(token)?.let { return it.left() }
+			unusable(token)?.let { return it.left() }
 			val certsResult = tokenService.loadCertificates(token, null)
 			certsResult.map { certs -> certs.toAvailableCertificateInfoList(token) }
 		} catch (e: CancellationException) {
@@ -815,6 +836,15 @@ class DssSigningRepository(
 	 * Trying another PKCS#11 token of the same middleware would open it at
 	 * [SigningParameters.certificateSlotId], a slot of the named token, and log in to that slot
 	 * with the other token's PIN, spending one of the named token's PIN attempts.
+	 *
+	 * Two certificates of the token can share an alias, and it may show only one of them before a login. When
+	 * [parameters] give the fingerprint of the certificate the user chose from a list, no other one signs. By the
+	 * alias alone, one that names two certificates is refused with an error that lists them
+	 * ([SigningError.aliasNotUnique]), before the token is opened where its listing without a login shows both
+	 * ([refusalBeforePin]), and otherwise once its keys are read. The certificate of the key found is held against
+	 * that listing as well ([confirmedBy]). The listing starts a process, so it is read only for a token in several
+	 * slots, of which one is opened at a time, and for one that is still locked. For any other, an alias counts as
+	 * chosen from the keys read after a login, as they are here.
 	 */
 	private suspend fun resolvePrivateKey(
 		parameters: SigningParameters,
@@ -831,7 +861,12 @@ class DssSigningRepository(
 		var openFailure: OperationError? = null
 		
 		for (tokenInfo in presentTokens) {
-			keptSessionKey(tokenInfo, parameters)?.let { return it.right() }
+			val byAliasInSlots = tokenInfo.severalSlots && parameters.certificateFingerprint == null
+			val listed = if (byAliasInSlots) listedWithoutLogin(tokenInfo, parameters) else emptyList()
+			listed.chosenBy(parameters).leftOrNull()?.takeIf { parameters.certificateSlotId == null }
+				?.let { return it.left() }
+			keptSessionKey(tokenInfo, parameters).getOrElse { return it.left() }
+				?.let { return it.confirmedBy(listed, tokenInfo, parameters) }
 			val storedPin = if (tokenInfo.requiresPin) {
 				readStoredPin(tokenInfo)
 					?: run { deferredPinTokens.add(tokenInfo); continue }
@@ -841,7 +876,7 @@ class DssSigningRepository(
 
 			tryResolveFromToken(tokenInfo, storedPin, parameters, passwordIsStored = storedPin != null)
 				.onLeft { openFailure = it }
-				.getOrNull()?.let { return it.right() }
+				.getOrNull()?.let { return it.confirmedBy(listed, tokenInfo, parameters) }
 			if (storedPin != null && hasRefusedStoredPin(tokenInfo, storedPin)) deferredPinTokens.add(tokenInfo)
 		}
 		
@@ -855,11 +890,59 @@ class DssSigningRepository(
 	}
 	
 	/**
+	 * The certificates [tokenInfo] lists without a login, in whichever slot, or none when they cannot be listed or
+	 * [parameters] give no alias to look for among them.
+	 */
+	private suspend fun listedWithoutLogin(
+		tokenInfo: TokenInfo,
+		parameters: SigningParameters,
+	): List<CertificateEntry> =
+		if (parameters.certificateAlias == null) {
+			emptyList()
+		} else {
+			tokenService.listCertificatesNoLogin(tokenInfo).getOrNull().orEmpty()
+		}
+
+	/**
+	 * The one of these certificates, listed from one token, that [parameters] name: the one with their fingerprint
+	 * when they give one, and otherwise the one with their alias; `null` when it is not here, or they name none; or
+	 * the error that the alias names several.
+	 */
+	private fun List<CertificateEntry>.chosenBy(parameters: SigningParameters): OperationResult<CertificateEntry?> {
+		val fingerprint = parameters.certificateFingerprint
+		return if (fingerprint != null) {
+			firstOrNull { it.fingerprint == fingerprint }.right()
+		} else {
+			parameters.certificateAlias?.let { alias -> namedBy(alias) { it.aliases() } } ?: null.right()
+		}
+	}
+
+	/**
+	 * This key, found on [tokenInfo] for the alias [parameters] give, or the error that the alias names several
+	 * certificates, when [listed], what the token listed without a login, has another certificate under it
+	 * ([conflictWith]). The key is given back then ([giveBack]). One found by the fingerprint that [parameters]
+	 * give is the one chosen, whatever its alias.
+	 */
+	private suspend fun ResolvedKey.confirmedBy(
+		listed: List<CertificateEntry>,
+		tokenInfo: TokenInfo,
+		parameters: SigningParameters,
+	): OperationResult<ResolvedKey> {
+		val conflict = parameters.certificateAlias?.takeIf { parameters.certificateFingerprint == null }?.let { alias ->
+			listed.conflictWith(privateKey.certificate.certificate, alias, parameters.certificateSlotId, tokenInfo)
+		} ?: return right()
+		giveBack(this)
+		return conflict.left()
+	}
+
+	/**
 	 * Resolve a signing key for [parameters] from [tokenInfo], a token that is still locked and has no PIN
 	 * stored for it, or one it refused, with the PIN the user enters through [TokenService.requestPin].
 	 *
 	 * When the token lists the certificate [parameters] name without a login and [config] refuses its key as
-	 * expired, that error is returned and no PIN is asked for ([expiredKeyBeforePin]).
+	 * expired, or lists two that the alias names, that error is returned and no PIN is asked for
+	 * ([refusalBeforePin]). When the key found after the login belongs to another certificate than the one listed
+	 * under the alias, it is refused then ([confirmedBy]).
 	 *
 	 * A token whose library the user registered as having its own PIN pad ([TokenService.hasOwnPinPad]) is
 	 * opened with no PIN first, which it asks for on that pad. When it has no pad after all, that login
@@ -869,7 +952,8 @@ class DssSigningRepository(
 	 *
 	 * A signature cancelled by then, as while the token refused its stored PIN, ends cancelled instead of
 	 * prompting, as it does instead of opening the token ([resolveKeyFromSlot]). The PIN of a token that does not
-	 * answer is not asked for at all, as the token would not be logged in to with it.
+	 * answer, or whose library the JDK cannot load ([unusable]), is not asked for at all, as the token would not
+	 * be logged in to with it.
 	 *
 	 * @return A [ResolvedKey] when a matching certificate and key are found, `null` when they are not, or
 	 *   the error the token failed to open with.
@@ -879,12 +963,14 @@ class DssSigningRepository(
 		parameters: SigningParameters,
 		config: ResolvedConfig,
 	): OperationResult<ResolvedKey?> {
-		stillClosing(tokenInfo)?.let { return it.left() }
-		expiredKeyBeforePin(tokenInfo, parameters, config)?.let { return it.left() }
+		unusable(tokenInfo)?.let { return it.left() }
+		val listed = listedWithoutLogin(tokenInfo, parameters)
+		refusalBeforePin(listed, parameters, config)?.let { return it.left() }
 		var missingPin: MissingTokenPinException? = null
 		if (tokenService.hasOwnPinPad(tokenInfo)) {
 			try {
 				return tryResolveFromToken(tokenInfo, null, parameters, passwordIsStored = false)
+					.flatMap { it?.confirmedBy(listed, tokenInfo, parameters) ?: null.right() }
 			} catch (e: Exception) {
 				missingPin = e.missingTokenPin() ?: throw e
 			}
@@ -893,23 +979,26 @@ class DssSigningRepository(
 		val pin = tokenService.requestPin(tokenInfo)
 			?: return SigningError.pinEntryCancelled(tokenInfo.name, missingPin?.message, missingPin).left()
 		return tryResolveFromToken(tokenInfo, pin, parameters, passwordIsStored = false)
+			.flatMap { it?.confirmedBy(listed, tokenInfo, parameters) ?: null.right() }
 	}
 
 	/**
-	 * The error that refuses the key of the certificate [parameters] name as expired under [config], or
-	 * `null` when nothing does or [tokenInfo] does not list that certificate without a login. The key
-	 * is judged again once the token is open, which is also when a warning about it is given.
+	 * The error that refuses the key of the certificate [parameters] name as expired under [config], or the one
+	 * that their alias names two certificates, or `null` when nothing refuses it or that certificate is not among
+	 * those the token [listed] without a login. The key is judged again once the token is open, which is also when a
+	 * warning about it is given, and so is the alias, which is left to that when [parameters] say which slot is
+	 * meant.
 	 */
 	@Suppress("ReturnCount")
-	private suspend fun expiredKeyBeforePin(
-		tokenInfo: TokenInfo,
+	private fun refusalBeforePin(
+		listed: List<CertificateEntry>,
 		parameters: SigningParameters,
 		config: ResolvedConfig,
-	): SigningError.ExpiredKey? {
-		val alias = parameters.certificateAlias ?: return null
-		val listed = tokenService.listCertificatesNoLogin(tokenInfo).getOrNull()?.firstOrNull { it.alias == alias }
-		val keyAlgorithm = DssEncryptionAlgorithm.forName(listed?.keyAlgorithm, null) ?: return null
-		val keySize = listed?.keySize ?: return null
+	): OperationError? {
+		val named = listed.chosenBy(parameters)
+			.getOrElse { shared -> return shared.takeIf { parameters.certificateSlotId == null } }
+		val keyAlgorithm = DssEncryptionAlgorithm.forName(named?.keyAlgorithm, null) ?: return null
+		val keySize = named?.keySize ?: return null
 		val requested = (parameters.encryptionAlgorithm ?: config.encryptionAlgorithm)?.toDss()
 		val algorithm = requested?.takeIf { it.isEquivalent(keyAlgorithm) } ?: keyAlgorithm
 		return expiredKeyError(algorithm, keySize, config, mutableListOf())
@@ -940,6 +1029,8 @@ class DssSigningRepository(
 	 *
 	 * Slot overriding applies to PKCS#11 tokens only; other token types resolve unchanged.
 	 *
+	 * An alias that names two certificates, in the slot opened or in that listing, is refused.
+	 *
 	 * @param passwordIsStored Whether [password] was read from the [CredentialStore] rather than
 	 *   entered by the user; see [resolveKeyFromSlot].
 	 * @return A [ResolvedKey] when a matching certificate and key are found, `null` when they are
@@ -956,7 +1047,7 @@ class DssSigningRepository(
 			?.let { tokenInfo.copy(pkcs11SlotId = it) }
 			?: tokenInfo
 		val primary = resolveKeyFromSlot(primaryToken, password, parameters, passwordIsStored)
-		if (primary.getOrNull() != null) return primary
+		if (primary.getOrNull() != null || primary.leftOrNull()?.isAliasNotUnique() == true) return primary
 		
 		if (tokenInfo.type != TokenType.PKCS11 ||
 			parameters.certificateSlotId != null ||
@@ -965,14 +1056,19 @@ class DssSigningRepository(
 			return primary
 		}
 		
-		val aliasSlot = tokenService.listCertificatesNoLogin(tokenInfo).getOrNull()
-			?.firstOrNull { it.alias == parameters.certificateAlias }
+		val aliasSlot = tokenService.listCertificatesNoLogin(tokenInfo).getOrNull().orEmpty()
+			.chosenBy(parameters)
+			.getOrElse { return it.left() }
 			?.pkcs11SlotId
 		if (aliasSlot == null || aliasSlot == tokenInfo.pkcs11SlotId) return primary
 		
 		return resolveKeyFromSlot(tokenInfo.copy(pkcs11SlotId = aliasSlot), password, parameters, passwordIsStored)
 	}
 	
+	/** Whether this is the error that an alias names more than one certificate ([SigningError.aliasNotUnique]). */
+	private fun OperationError.isAliasNotUnique(): Boolean =
+		((this as? SigningError)?.text as? LocalizableText.Keyed)?.key == MessageKey.SIGNING_ALIAS_NOT_UNIQUE
+
 	/**
 	 * Resolve a signing key for [tokenInfo] at whatever slot it is pinned to, matching [parameters].
 	 *
@@ -985,12 +1081,12 @@ class DssSigningRepository(
 	 * Every login of a signature to a token goes through here, and none is started once it was cancelled, on
 	 * the token's own PIN pad least of all: the signature ends cancelled instead.
 	 *
-	 * The key is matched to [SigningParameters.certificateAlias] by [selectSigningKeyByAlias],
-	 * whose alias embeds the serial number, so a slot holding several certificates with the same
-	 * subject (e.g. a renewed certificate beside its expired predecessor) still signs with the
-	 * chosen one.  When the requested alias is absent from the slot opened, the method closes the
-	 * transient token and returns `null`, so [tryResolveFromToken] can retry on the certificate's
-	 * real slot.
+	 * The key is matched to [SigningParameters.certificateFingerprint], or without one to
+	 * [SigningParameters.certificateAlias], by [selectSigningKeyByAlias]. The alias embeds the serial
+	 * number, so a slot holding several certificates with the same subject (e.g. a renewed certificate
+	 * beside its expired predecessor) still signs with the chosen one.  When the requested certificate is
+	 * absent from the slot opened, the method closes the transient token and returns `null`, so
+	 * [tryResolveFromToken] can retry on the certificate's real slot.
 	 *
 	 * @param passwordIsStored Whether [password] was read from the [CredentialStore] rather than
 	 *   entered by the user.
@@ -1017,32 +1113,49 @@ class DssSigningRepository(
 	 * PKCS#11 token [tokenInfo], borrowed from the cache ([Pkcs11SessionCache.borrow]) and named by
 	 * the returned [ResolvedKey], so that the signature hands it back; or null, with nothing left
 	 * borrowed, when [tokenInfo] is not a PKCS#11 token, no session is kept for it, or the session
-	 * holds no such key.
+	 * holds no such key; or the error that the alias in [parameters] names several of its keys, with
+	 * nothing left borrowed either.
+	 *
+	 * A session has the keys of the slot [tokenInfo] is pinned to. When [parameters] name another slot, the
+	 * certificate chosen there is not looked for in it, as another one could have its alias here.
 	 *
 	 * The token's lock ([Pkcs11TokenLocks]) is taken before the cache is asked, so that a signature waits for an
 	 * unlock under way and then uses its session, and the [ResolvedKey] keeps it until it is given back.
 	 */
-	private suspend fun keptSessionKey(tokenInfo: TokenInfo, parameters: SigningParameters): ResolvedKey? {
-		if (tokenInfo.type != TokenType.PKCS11) return null
+	private suspend fun keptSessionKey(
+		tokenInfo: TokenInfo,
+		parameters: SigningParameters,
+	): OperationResult<ResolvedKey?> {
+		if (tokenInfo.type != TokenType.PKCS11) return null.right()
+		val slotId = parameters.certificateSlotId ?: tokenInfo.pkcs11SlotId
+		if (tokenInfo.pkcs11SlotId != null && slotId != tokenInfo.pkcs11SlotId) return null.right()
 		val tokenLease = tokenLocks.acquire(tokenInfo.id)
 		var resolved: ResolvedKey? = null
 		try {
-			val unlocked = sessionCache.borrow(tokenInfo.id) ?: return null
-			val key = runCatching { selectSigningKeyByAlias(unlocked.keys, parameters.certificateAlias, tokenInfo) }
+			val unlocked = sessionCache.borrow(tokenInfo.id) ?: return null.right()
+			val selected = runCatching { unlocked.keys.chosenBy(parameters, tokenInfo) }
 				.onFailure { sessionCache.release(tokenInfo.id, unlocked.token) }
 				.getOrThrow()
+			val key = selected.getOrNull()
 			if (key == null) {
 				sessionCache.release(tokenInfo.id, unlocked.token)
-				return null
+				return selected.map { null }
 			}
 			resolved = ResolvedKey(
 				key, unlocked.token, tokenInfo.type, borrowedFrom = tokenInfo.id, tokenLease = tokenLease,
 			)
-			return resolved
+			return resolved.right()
 		} finally {
 			if (resolved == null) tokenLease.release()
 		}
 	}
+
+	/** The one of these keys, all read from [tokenInfo], that [parameters] ask for ([selectSigningKeyByAlias]). */
+	private fun List<DSSPrivateKeyEntry>.chosenBy(
+		parameters: SigningParameters,
+		tokenInfo: TokenInfo,
+	): OperationResult<DSSPrivateKeyEntry?> =
+		selectSigningKeyByAlias(this, parameters.certificateAlias, tokenInfo, parameters.certificateFingerprint)
 
 	/**
 	 * Open [tokenInfo] at the slot it is pinned to with [password] and pick the key [parameters]
@@ -1051,8 +1164,8 @@ class DssSigningRepository(
 	 * The token is opened **once** via [TokenService.openSigningToken] and its keys read **once** —
 	 * both the certificate selection and the subsequent signature run off that single enumeration —
 	 * and the result is marked transient (closed right after signing). The token is closed at once
-	 * when it holds no matching key, or when reading its keys fails, as it does when the token
-	 * refuses [password], or ends with a JVM [Error]. Each of these closes goes through
+	 * when it holds no matching key, or several that the alias names, or when reading its keys fails, as it
+	 * does when the token refuses [password], or ends with a JVM [Error]. Each of these closes goes through
 	 * [closeTransient], so that a PKCS#11 token's session kept in the [sessionCache] is dropped with it.
 	 *
 	 * When the token fails to close as well after its keys could not be read, that failure is added to
@@ -1064,7 +1177,7 @@ class DssSigningRepository(
 	 * is released here once the token has closed.
 	 *
 	 * @return A transient [ResolvedKey], `null` when the token holds no matching key, or the error
-	 *   the token failed to open with.
+	 *   the token failed to open with, or that the alias names several of its keys.
 	 */
 	@Suppress("TooGenericExceptionCaught")
 	private suspend fun openAndSelectKey(
@@ -1078,15 +1191,16 @@ class DssSigningRepository(
 		try {
 			val dssToken = tokenService.openSigningToken(tokenInfo, password).getOrElse { return it.left() }
 				.getDssToken() as? AbstractSignatureTokenConnection ?: return null.right()
-			val key = try {
-				selectSigningKeyByAlias(dssToken.keys, parameters.certificateAlias, tokenInfo)
+			val selected = try {
+				dssToken.keys.chosenBy(parameters, tokenInfo)
 			} catch (e: Throwable) {
 				runCatching { closeTransient(dssToken, pkcs11TokenId) }.exceptionOrNull()?.let(e::addSuppressed)
 				throw e
 			}
+			val key = selected.getOrNull()
 			if (key == null) {
 				closeTransient(dssToken, pkcs11TokenId)
-				return null.right()
+				return selected.map { null }
 			}
 			resolved = ResolvedKey(
 				key, dssToken, tokenInfo.type, openedOn = pkcs11TokenId, tokenLease = tokenLease,
@@ -1166,9 +1280,15 @@ class DssSigningRepository(
 	 * signature was cancelled meanwhile, which ends it cancelled.
 	 * [SigningParameters.certificateAlias] selects the certificate within the keystore, and may be left
 	 * out only for a keystore that holds a single key: of several, none is guessed at, and signing is
-	 * refused. The keystore [TokenInfo] is built by [keystoreTokenInfo], shared with
-	 * [keystoreCertificates] so the alias a client selects from the listing matches here.
+	 * refused, as it is when the alias names two of them. The keystore [TokenInfo] is built by
+	 * [keystoreTokenInfo], shared with [keystoreCertificates] so the alias a client selects from the
+	 * listing matches here.
+	 *
+	 * The keystore is closed right after signing. When it holds no key for that certificate, or several,
+	 * or reading its keys fails or ends with a JVM [Error], it is closed at once, as [openAndSelectKey]
+	 * closes a token; when that fails as well, its failure is added to the first as a suppressed one.
 	 */
+	@Suppress("TooGenericExceptionCaught")
 	private suspend fun resolveKeyFromKeystore(
 		parameters: SigningParameters,
 	): OperationResult<ResolvedKey> {
@@ -1190,7 +1310,7 @@ class DssSigningRepository(
 		val certs = loaded.getOrElse { return it.left() }
 		
 		val selected = if (parameters.certificateAlias != null) {
-			certs.find { it.alias == parameters.certificateAlias }
+			certs.chosenBy(parameters).getOrElse { return it.left() }
 				?: return SigningError.noCertificateFoundForAlias(parameters.certificateAlias).left()
 		} else {
 			when (certs.size) {
@@ -1203,8 +1323,17 @@ class DssSigningRepository(
 		val dssToken = tokenService.getSigningToken(selected, password).getOrElse { return it.left() }
 			.getDssToken() as? AbstractSignatureTokenConnection
 			?: return SigningError.createSigningTokenFailed().left()
-		val key = selectSigningKey(dssToken.keys, selected)
-			?: return SigningError.noCertificateFound().left()
+		val chosen = try {
+			selectSigningKeyByAlias(dssToken.keys, selected.alias, fileToken, selected.fingerprint)
+		} catch (e: Throwable) {
+			runCatching { closeTransient(dssToken, pkcs11TokenId = null) }.exceptionOrNull()?.let(e::addSuppressed)
+			throw e
+		}
+		val key = chosen.getOrNull()
+		if (key == null) {
+			closeTransient(dssToken, pkcs11TokenId = null)
+			return (chosen.leftOrNull() ?: SigningError.noCertificateFound()).left()
+		}
 		return ResolvedKey(key, dssToken, TokenType.FILE).right()
 	}
 	
@@ -1341,6 +1470,8 @@ class DssSigningRepository(
 			isQualified = cert.isQualified,
 			isQscd = cert.isQscd,
 			pkcs11SlotId = cert.pkcs11SlotId,
+			otherAliases = cert.otherAliases,
+			fingerprint = cert.fingerprint,
 		)
 	}
 	

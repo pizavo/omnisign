@@ -49,6 +49,13 @@ sealed interface SettingsError {
 	 */
 	data object ProxyPasswordNotKept : SettingsError
 
+	/**
+	 * A timestamp server password and a proxy password were entered, and the credential store kept the first
+	 * one but not the second, for [reason], so no setting was saved. [tsaPasswordStored] tells whether the
+	 * timestamp server password is in the store nevertheless, as it could not be taken back.
+	 */
+	data class ProxyPasswordNotStored(val reason: LocalizableText, val tsaPasswordStored: Boolean) : SettingsError
+
 	/** Refreshing a trusted list failed; [reason] is the underlying cause. */
 	data class RefreshFailed(val reason: String) : SettingsError
 
@@ -91,6 +98,11 @@ fun SettingsError.resolve(): String = when (this) {
 	SettingsError.ProxyPasswordNeedsUsername ->
 		stringResource(Res.string.settings_error_proxy_password_needs_username)
 	SettingsError.ProxyPasswordNotKept -> stringResource(Res.string.settings_error_proxy_password_not_kept)
+	is SettingsError.ProxyPasswordNotStored -> stringResource(
+		if (tsaPasswordStored) Res.string.settings_error_proxy_password_not_stored_tsa_stored
+		else Res.string.settings_error_proxy_password_not_stored,
+		reason.localized(),
+	)
 	is SettingsError.RefreshFailed -> stringResource(Res.string.settings_error_refresh_failed, reason)
 	is SettingsError.SchedulerInstallFailed -> stringResource(
 		Res.string.settings_error_scheduler_install_failed,

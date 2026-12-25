@@ -78,6 +78,10 @@ internal object EnglishMessages {
 		MessageKey.SIGNING_TOKEN_NOT_ANSWERING ->
 			"Token '%1\$s' does not answer, or another operation still uses it. Try again in a moment. If that " +
 				"does not help, unplug the token and plug it back in, or restart OmniSign"
+		MessageKey.SIGNING_LIBRARY_NOT_LOADABLE ->
+			"Token '%1\$s' cannot be used, because the path of its PKCS#11 library has characters outside ASCII, " +
+				"such as 'á', and Windows has no short name for it. Move the library and the files it needs to a " +
+				"folder whose path has only the letters A to Z, digits and spaces, and register it from there"
 		MessageKey.SIGNING_STORE_NOT_ANSWERING ->
 			"'%1\$s' does not answer. If a system window asks for a card, a PIN, a password or your consent, " +
 				"answer it and try again. If there is none, unplug the card or token and plug it back in, or " +
@@ -104,6 +108,9 @@ internal object EnglishMessages {
 			"No suitable certificate found"
 		MessageKey.SIGNING_NO_CERT_FOUND_FOR_ALIAS ->
 			"No suitable certificate found for alias '%1\$s'"
+		MessageKey.SIGNING_ALIAS_NOT_UNIQUE ->
+			"Alias '%1\$s' names more than one certificate: %2\$s. Choose one of them by its own alias, shown here " +
+				"with the certificate's issuer in brackets"
 		MessageKey.SIGNING_KEYSTORE_CERT_REQUIRED ->
 			"The PKCS#12 file holds more than one key, so the alias of the certificate to sign with is required"
 		MessageKey.SIGNING_REMOTE_SIGNING_FAILED ->
@@ -568,6 +575,9 @@ internal object EnglishMessages {
 		MessageKey.VALIDATION_ISSUED_BY_NON_AUTHORITY ->
 			"Distrusted by policy: this rests on a trusted certificate that is not a certificate authority " +
 				"and so vouches only for what is signed with it, not for the certificates it issued"
+		MessageKey.VALIDATION_OCSP_RESPONSE_DISREGARDED ->
+			"An OCSP response was disregarded, because its signer is not known to be authorised to answer " +
+				"for the certificate it reports on"
 		MessageKey.VALIDATION_HASH_DISABLED ->
 			"Hash algorithm %1\$s is disabled in your configuration"
 		MessageKey.VALIDATION_ENCRYPTION_DISABLED ->

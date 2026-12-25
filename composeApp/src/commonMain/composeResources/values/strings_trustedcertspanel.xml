@@ -4,4 +4,5 @@
 	<string name="trustedcertspanel_server_managed_hint">View only. The trusted certificates are the server's, and its operator manages them.</string>
 	<string name="trustedcertspanel_section_global">Global</string>
 	<string name="trustedcertspanel_section_profile">Profile — %1$s</string>
+	<string name="trustedcertspanel_profile_unknown">Without the configuration, it is not known which profile is active. If one is, its certificates are missing here.</string>
 </resources>

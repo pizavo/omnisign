@@ -5,10 +5,11 @@ import io.kotest.matchers.shouldBe
 
 /**
  * Verifies [commonNameOf] — the CN-from-DN extraction shared by certificate display and
- * the signing-critical alias derivation.  The empty-string vs `null` distinction is part
- * of the contract both callers rely on for behaviour-preserving fallbacks, and the value
- * has to come back as the certificate holds it, however RFC 4514 or RFC 2253 escape or
- * quote it, since the alias and the displayed name are both made of it.
+ * the signing-critical alias derivation.  A name without a common name to show is `null`,
+ * for which each caller has a fallback of its own, and the value has to come back as the
+ * certificate holds it, however RFC 4514 or RFC 2253 escape, quote or encode it, since the
+ * alias and the displayed name are both made of it.  Also verifies [earlierCommonNameOf],
+ * which reads a blank or encoded name as aliases saved earlier hold it.
  */
 class DistinguishedNameTest : FunSpec({
 
@@ -28,8 +29,10 @@ class DistinguishedNameTest : FunSpec({
         commonNameOf("O=Acme,C=CZ") shouldBe null
     }
 
-    test("returns empty string for a present but empty CN") {
-        commonNameOf("CN=,O=Acme") shouldBe ""
+    test("returns null for a CN that is empty or blank") {
+        commonNameOf("CN=,O=Acme") shouldBe null
+        commonNameOf("""CN=\ ,O=Acme""") shouldBe null
+        commonNameOf("CN=#0c00,O=Acme") shouldBe null
     }
 
     test("handles a DN consisting solely of the CN") {
@@ -98,8 +101,32 @@ class DistinguishedNameTest : FunSpec({
         commonNameOf("O=Acme;CN=Office 101") shouldBe "Office 101"
     }
 
-    test("returns a value in the hex form as written") {
-        commonNameOf("CN=#0c084a616e6520446f65 ,O=Acme") shouldBe "#0c084a616e6520446f65"
+    test("returns a value in the hex form that is no string as written") {
+        commonNameOf("CN=#030204f0 ,O=Acme") shouldBe "#030204f0"
+        commonNameOf("CN=#0c094a616e6520446f65,O=Acme") shouldBe "#0c094a616e6520446f65"
+        commonNameOf("CN=#1 Seal,O=Acme") shouldBe "#1 Seal"
+        commonNameOf("CN=#,O=Acme") shouldBe "#"
+    }
+
+    test("reads the text of a string written in the #hex form") {
+        commonNameOf("CN=#0c084a616e6520446f65 ,O=Acme") shouldBe "Jane Doe"
+        commonNameOf("CN=#1C100000004A0000006100000069000000ED,O=Acme") shouldBe "Jaií"
+    }
+
+    test("a value that only starts with a hash sign stays as it is") {
+        commonNameOf("""CN=\#0c024a61,O=Acme""") shouldBe "#0c024a61"
+        commonNameOf("""CN="#0c024a61",O=Acme""") shouldBe "#0c024a61"
+    }
+
+    test("passes over a blank CN for one that has a value") {
+        commonNameOf("CN=,CN=Jane Doe,O=Acme") shouldBe "Jane Doe"
+    }
+
+    test("reads the first CN as earlier versions did, a blank or encoded one included") {
+        earlierCommonNameOf("CN=,CN=Jane Doe,O=Acme") shouldBe ""
+        earlierCommonNameOf("CN=#0c084a616e6520446f65 ,O=Acme") shouldBe "#0c084a616e6520446f65"
+        earlierCommonNameOf("""O=Acme,CN=ACME\, s.r.o.""") shouldBe "ACME, s.r.o."
+        earlierCommonNameOf("O=Acme,C=CZ") shouldBe null
     }
 
     test("keeps a lone backslash at the end of the name") {

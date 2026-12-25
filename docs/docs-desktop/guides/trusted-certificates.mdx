@@ -28,6 +28,10 @@ Shown only when a profile is active, above the global section, under a header th
 such as **Profile — Archive**. These certificates are scoped to that profile and configured in the
 [profile editor](profiles.mdx#trusted-certificates), under **Trusted Certificates**.
 
+When the configuration file cannot be read, OmniSign does not know which profile is active. The panel
+then shows the error and says, in the place of this section, that the certificates of an active profile
+are missing. The global certificates are listed all the same, as they are kept apart from that file.
+
 ### Global certificates
 
 The section under the header **Global** lists the certificates registered in the global configuration
@@ -63,6 +67,14 @@ Any other certificate, such as a colleague's own, vouches only for what is signe
 certificate. A signature or timestamp made with a certificate it issued shows as `INDETERMINATE`, like
 one whose chain reaches no trusted certificate, and the first of its **Errors** says why. A certificate
 that one of your trusted lists also trusts vouches for others whatever it is.
+
+An OCSP response counts when the authority that issued the certificate signed it, or a responder whose
+certificate is marked for OCSP signing and was issued by that authority or by a trusted one above it.
+An authority between the two counts only when it is trusted itself, as anyone can make a certificate
+that seems to put them there. If your responder's certificate comes from such an authority, trust that
+authority as **CA** or **ANY**. If another responder answers for your certificates, trust its own
+certificate in the same way; it must be marked for OCSP signing too. A responder that one of your
+trusted lists names counts without that.
 
 When a chain holds several trusted certificates, the one nearest to the signature or timestamp decides.
 A timestamp authority's own certificate trusted as **CA** therefore keeps its timestamps from counting,

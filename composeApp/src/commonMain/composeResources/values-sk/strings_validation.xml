@@ -51,6 +51,7 @@
 	<string name="validation_timestamp_policy_untrusted">Časová pečiatka nie je podľa zásady dôveryhodná: jej kotva dôvery je dôveryhodná len ako certifikačná autorita, nie pre časové pečiatky</string>
 	<string name="validation_rejected_timestamp_no_proof">Časová pečiatka, ktorá nie je podľa zásady dôveryhodná, nedokladá, kedy tento podpis vznikol, preto bol podpis posúdený bez nej</string>
 	<string name="validation_issued_by_non_authority">Nie je podľa zásady dôveryhodné: opiera sa o dôveryhodný certifikát, ktorý nepatrí certifikačnej autorite, a preto ručí len za to, čo je ním podpísané, nie za certifikáty, ktoré vydal</string>
+	<string name="validation_ocsp_response_disregarded">Odpoveď OCSP sa neberie do úvahy, pretože nie je doložené, že ten, kto ju podpísal, smie odpovedať za certifikát, ktorého sa týka</string>
 	<string name="validation_hash_disabled">Hašovací algoritmus %1$s je vo vašej konfigurácii zakázaný</string>
 	<string name="validation_encryption_disabled">Šifrovací algoritmus %1$s je vo vašej konfigurácii zakázaný</string>
 	<string name="validation_eu_lotl_unavailable">Nepodarilo sa stiahnuť zoznam dôveryhodných zoznamov EÚ (LOTL), takže podpis alebo časovú pečiatku nebolo možné overiť voči dôvere EÚ. Obnovte pripojenie, aktualizujte dôveryhodné zoznamy a overte znova.</string>

@@ -156,6 +156,10 @@ sealed interface SigningError : OperationError, LocalizableError {
 		fun tokenNotAnswering(tokenName: String): TokenAccessError =
 			TokenAccessError(LocalizableText.of(MessageKey.SIGNING_TOKEN_NOT_ANSWERING, tokenName))
 
+		/** The PKCS#11 library of the token named [tokenName] lies under a path that Java cannot hand to Windows. */
+		fun libraryNotLoadable(tokenName: String): TokenAccessError =
+			TokenAccessError(LocalizableText.of(MessageKey.SIGNING_LIBRARY_NOT_LOADABLE, tokenName))
+
 		/** The certificate store of the operating system named [storeName] does not answer. */
 		fun storeNotAnswering(storeName: String): TokenAccessError =
 			TokenAccessError(LocalizableText.of(MessageKey.SIGNING_STORE_NOT_ANSWERING, storeName))
@@ -179,6 +183,13 @@ sealed interface SigningError : OperationError, LocalizableError {
 		/** No certificate matching the requested [alias] was found. */
 		fun noCertificateFoundForAlias(alias: String): TokenAccessError =
 			TokenAccessError(LocalizableText.of(MessageKey.SIGNING_NO_CERT_FOUND_FOR_ALIAS, alias))
+
+		/**
+		 * The requested [alias] names more than one certificate of its token, which is refused rather than
+		 * guessed at. [certificates] lists them, each by the alias of its own and its issuer.
+		 */
+		fun aliasNotUnique(alias: String, certificates: String): InvalidParameters =
+			InvalidParameters(LocalizableText.of(MessageKey.SIGNING_ALIAS_NOT_UNIQUE, alias, certificates))
 
 		/**
 		 * The PKCS#12 file holds more than one key, and no alias names the one to sign with, which is refused

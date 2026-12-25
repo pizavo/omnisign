@@ -5,6 +5,7 @@ import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.ades.policy.AdESPolicy
+import cz.pizavo.omnisign.data.file.isReadableDataFile
 import cz.pizavo.omnisign.data.trust.certFingerprint
 import cz.pizavo.omnisign.data.util.extractCertificateDetails
 import cz.pizavo.omnisign.data.util.readableDistinguishedName
@@ -58,8 +59,6 @@ import eu.europa.esig.dss.validation.reports.Reports
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.Locale
 import kotlin.io.path.Path
-import kotlin.io.path.isReadable
-import kotlin.io.path.isRegularFile
 
 private val logger = KotlinLogging.logger {}
 
@@ -280,21 +279,34 @@ class DssValidationRepository(
 			fun unvouchedIn(data: DiagnosticData): Set<String> =
 				data.vouchedForByNonAuthority(nonAuthorities) { trustedByList(data, it) }
 
+			val responderRule = cv.ocspResponderRule(storedCertificates)
+
+			/** The OCSP answers in [data] that do not count, by the certificate they report on. */
+			fun refusedIn(data: DiagnosticData): Map<String, Set<String>> =
+				data.refusedOcspAnswers(responderRule, cv.trustedCertSources)
+
 			val (reports, dssVerdicts) = judge()
 			val unvouched = unvouchedIn(reports.diagnosticData)
 			val rejected = dssVerdicts.rejectedTimestamps() - unvouched
 			val distrusted = rejected + unvouched
-			val report = if (distrusted.isEmpty()) {
+			val refused = refusedIn(reports.diagnosticData)
+			val report = if (distrusted.isEmpty() && refused.isEmpty()) {
 				dssVerdicts
 			} else {
 				cv.timestampTokenVerifier = RejectedTimestampVerifier(distrusted)
 				validator.setProcessExecutor(
-					TrustPolicyExecutor(distrusted) { data ->
-						unvouchedIn(data) + data.timestampsDowngradedByPolicy(anchorTypes) { trustedByList(data, it) }
-					},
+					TrustPolicyExecutor(
+						rejected = distrusted,
+						rejectedIn = { data ->
+							unvouchedIn(data) +
+								data.timestampsDowngradedByPolicy(anchorTypes) { trustedByList(data, it) }
+						},
+						refusedIn = ::refusedIn,
+					),
 				)
 				validator.setEnableEtsiValidationReport(false)
-				dssVerdicts.underTrustPolicy(rejected, unvouched, judge().second)
+				val withoutAnswer = reports.diagnosticData.restingOn(refused.keys)
+				dssVerdicts.underTrustPolicy(rejected, unvouched, withoutAnswer, judge().second)
 			}
 			val euLotlWarning = if (
 				euLotlUnavailableWarranted(
@@ -372,9 +384,9 @@ class DssValidationRepository(
 	 * non-compliant.
 	 *
 	 * A custom policy is never replaced by the default one, which could report valid what the
-	 * custom policy rejects. A custom policy without a path, a path that names no regular, readable
-	 * file, and a file that does not load as a validation policy each give a
-	 * [ValidationError.InvalidPolicy].
+	 * custom policy rejects. A custom policy without a path, a path that names no readable file that
+	 * holds data ([isReadableDataFile]), and a file that does not load as a validation policy each give
+	 * a [ValidationError.InvalidPolicy].
 	 */
 	private fun resolveValidationPolicy(
 		config: ResolvedConfig?,
@@ -386,7 +398,7 @@ class DssValidationRepository(
 		if (policyPath != null && policyPath.isBlank()) return ValidationError.policyFileNotSet().left()
 		val policyFile = policyPath?.let { path ->
 			runCatching { Path(path) }.getOrNull()
-				?.takeIf { it.isRegularFile() && it.isReadable() }
+				?.takeIf { it.isReadableDataFile() }
 				?.toFile()
 				?: return ValidationError.policyFileUnreadable(path).left()
 		}

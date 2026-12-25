@@ -184,7 +184,8 @@ paths:
                     rejected with `MISSING_CERTIFICATE_ALIAS` when the list holds several. Without
                     the list, a server that signs from a keystore signs with its only key, and
                     rejects a request that leaves the alias out with `INVALID_PARAMETERS` when the
-                    keystore holds several.
+                    keystore holds several. An alias that two certificates share is rejected with
+                    `INVALID_PARAMETERS` too, and the message lists the alias of each.
                 hashAlgorithm:
                   allOf:
                     - $ref: '#/components/schemas/HashAlgorithm'
@@ -252,7 +253,8 @@ paths:
         '400':
           description: >
             Missing file, no certificate alias although the server allows several or its
-            keystore holds several keys (`INVALID_PARAMETERS`), malformed
+            keystore holds several keys (`INVALID_PARAMETERS`), an alias that names more than one
+            certificate (`INVALID_PARAMETERS`), malformed
             (non-PDF) document, an unknown algorithm name (`INVALID_ALGORITHM`) or signature level
             (`INVALID_SIGNATURE_LEVEL`), more than one file part
             (`TOO_MANY_FILES`), more than 32 parts (`TOO_MANY_PARTS`), a body that is not
@@ -275,6 +277,8 @@ paths:
                   value: { error: MISSING_CERTIFICATE_ALIAS, message: "Multipart field 'certificateAlias' is required: this server signs only with the certificates on its allowed list, which GET /api/v1/certificates returns" }
                 keystoreCertificateRequired:
                   value: { error: INVALID_PARAMETERS, message: "The PKCS#12 file holds more than one key, so the alias of the certificate to sign with is required" }
+                certificateAliasNotUnique:
+                  value: { error: INVALID_PARAMETERS, message: "Alias 'University Seal-1f3a@pkcs11-5A3C0F12' names more than one certificate: University Seal-1f3a.3fa9c0d1@pkcs11-5A3C0F12 (First CA); University Seal-1f3a.77b2e04c@pkcs11-5A3C0F12 (Second CA). Choose one of them by its own alias, shown here with the certificate's issuer in brackets" }
                 malformed:
                   value: { error: MALFORMED_DOCUMENT, message: "The upload is not a valid PDF" }
         '401':
@@ -607,7 +611,8 @@ paths:
                 $ref: '#/components/schemas/DocumentTimestampInfo'
         '400':
           description: >
-            Missing file, more than one file part (`TOO_MANY_FILES`), more than 32 parts
+            A document that is no PDF or is too damaged to read (`MALFORMED_DOCUMENT`), a missing
+            file, more than one file part (`TOO_MANY_FILES`), more than 32 parts
             (`TOO_MANY_PARTS`), a body that is not well-formed multipart or has a part header line
             longer than 8 KiB (`MALFORMED_MULTIPART`), a profile named in the query string
             (`PROFILE_IN_QUERY`), or a `Content-Type` that cannot be parsed or a malformed `%` in the
@@ -616,6 +621,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+              examples:
+                malformedDocument:
+                  value: { error: MALFORMED_DOCUMENT, message: "The file is not a valid PDF or could not be parsed", details: "input has no %PDF- header" }
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -627,11 +635,17 @@ paths:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
-          description: The requested profile's configuration does not resolve (`INVALID_CONFIGURATION`).
+          description: >
+            The PDF needs a password to open (`ENCRYPTED_DOCUMENT`), or the requested profile's
+            configuration does not resolve (`INVALID_CONFIGURATION`). An encrypted PDF that opens
+            without a password is inspected.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+              examples:
+                encryptedDocument:
+                  value: { error: ENCRYPTED_DOCUMENT, message: "The PDF is encrypted or password-protected and cannot be extended", details: "Cannot decrypt PDF, the password is incorrect" }
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -2272,6 +2286,9 @@ components:
             `<common name>-<serial number in hex>@<source id>`. The common name stands as the
             certificate holds it, where `subjectDN` escapes some characters with a backslash:
             `ACME, s.r.o.-1f3a@pkcs11-5A3C0F12` for the subject `CN=ACME\, s.r.o.,O=ACME,C=CZ`.
+            A certificate without a common name has `certificate` in its place. Certificates of one
+            source that share both the common name and the serial number have a short fingerprint
+            after the serial number, as in `ACME, s.r.o.-1f3a.3fa9c0d1@pkcs11-5A3C0F12`.
         subjectDN:
           type: string
           description: >

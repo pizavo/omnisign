@@ -5,7 +5,7 @@ import javax.security.auth.x500.X500Principal
 
 /**
  * Extract the Common Name (CN) from an [X500Principal], falling back to the full
- * distinguished name when no CN attribute is present.
+ * distinguished name when no CN attribute, or only a blank one, is present.
  *
  * The CN is typically the most recognizable part of a certificate subject
  * (e.g. "PostSignum Qualified CA 4") and is suitable for display alongside the

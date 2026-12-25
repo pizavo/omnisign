@@ -134,6 +134,24 @@ certificate expired that may no longer list it, never makes the conclusion say *
 check is accepted when the signing certificate's chain leads to no trusted certificate, or when the
 signing certificate is trusted directly, since the validation then needs none.
 
+An `OCSP` check is accepted only when whoever signed the response may answer for the certificate it
+reports on:
+
+- the certificate authority that issued the certificate;
+- a responder whose certificate is marked for OCSP signing and was issued by that authority, or by a
+  trusted one above it: one that a trusted list names, or that you trust with the **CA** or **ANY**
+  role. One with the **TSA** role counts when no other trusted authority is above the certificate, as is
+  so for most timestamp authorities;
+- a responder that one of your trusted lists names, or whose certificate, marked for OCSP signing, is
+  one of your [trusted certificates](trusted-certificates.mdx) with the **CA** or **ANY** role.
+
+That holds for the certificates of the signer and the timestamp authorities, and for those of the
+authorities above them. The signature or timestamp is also judged as if the document did not hold any
+other response, and gets the stricter of the two results. When that changes its result, the first of its
+**Errors** says so; otherwise a warning does. The raw XML reports hold what DSS makes of the whole
+document, in which such a response still counts.
+Newer revocation data is downloaded in place of such a response, unless revocation checking is off.
+
 It then lists every check in full. Each shows its **Status** (`GOOD` / `REVOKED` / `UNKNOWN`),
 **Accepted by validation: No** when the validation did not accept it, **Method** (`OCSP` / `CRL`),
 **Source** (embedded in the document — and whether a document timestamp seals it — or retrieved

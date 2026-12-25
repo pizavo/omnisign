@@ -18,6 +18,7 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.usecase.ManageProfileUseCase
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.engine.spec.tempdir
 import io.kotest.engine.spec.tempfile
 import io.kotest.koin.KoinExtension
 import io.kotest.koin.KoinLifecycleMode
@@ -33,6 +34,7 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import org.koin.dsl.module
+import java.io.File
 import kotlin.time.Instant
 
 /**
@@ -46,7 +48,8 @@ import kotlin.time.Instant
  * such, not as a prefix that matched nothing, which would send the user looking for a typo. A
  * `--profile` that names no profile is refused before the store is touched, so a mistyped name never
  * leaves certificates that a profile created later under it would trust; so is one given while the
- * configuration cannot be read, with the error that names the file. `list` prints expiry dates in the
+ * configuration cannot be read, with the error that names the file. A certificate file that `add` finds gone
+ * when it reads it is named with the reason. `list` prints expiry dates in the
  * format set with `config date-format`, which the spec stubs rather than reading the real preference.
  */
 class ConfigTrustTest : FunSpec({
@@ -87,6 +90,22 @@ class ConfigTrustTest : FunSpec({
 		result.statusCode shouldBe 1
 		result.stderr shouldContain "Could not parse the certificate"
 		result.stderr shouldContain "Details: not an X.509 certificate"
+	}
+
+	test("add names a certificate file that is gone by the time it is read, says why, and leaves the store alone") {
+		val gone = File(tempdir(), "gone.pem").apply { createNewFile() }
+		coEvery { configRepository.loadConfig() } answers {
+			gone.delete()
+			AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work"))).right()
+		}
+
+		val result = Omnisign().test(
+			listOf("config", "trust", "add", "--cert", gone.absolutePath, "--profile", "work"),
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldBe "❌ Cannot read file '${gone.absolutePath}': No such file or directory\n"
+		coVerify(exactly = 0) { trustStore.add(any(), any(), any(), any()) }
 	}
 
 	test("list prints each expiry in the date format set with config date-format") {

@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import javax.smartcardio.CardTerminal
 import javax.smartcardio.CardTerminals
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -34,6 +35,12 @@ import kotlin.time.Duration.Companion.milliseconds
  * attached, or no smart-card driver is installed).  In that case [currentReaders] returns an
  * empty list and [events] emits nothing, so diagnostics still render gracefully; the watcher
  * keeps trying to open the readers, and emits their events once the stack can be reached.
+ *
+ * A stack that can be reached may still not answer, when the smart-card service, a reader's
+ * driver or a card hangs.  Every call to it is therefore given up after a limit, which is
+ * logged once ([PcscCalls]): [currentReaders] then returns no readers, and the watcher asks
+ * again every few seconds, keeping what it last knew of the readers, so that none is taken for
+ * unplugged and what has changed meanwhile is reported once the stack answers.
  *
  * The event coroutine runs on a [SupervisorJob] tied to a private scope so individual loop
  * failures don't propagate up.  The loop survives a stack that goes away and comes back, but
@@ -57,13 +64,19 @@ import kotlin.time.Duration.Companion.milliseconds
  *   [SupervisorJob]-backed [Dispatchers.IO] scope so collector failures never propagate
  *   and the daemon threads don't keep the JVM alive; tests override with a `TestScope`
  *   so the no-readers poll can be advanced in virtual time.
+ * @param callLimit How long a call to the PC/SC stack may take before it is given up, on top of
+ *   [pollTimeoutMillis] for one that waits.  Defaults to ten seconds, the limit of
+ *   [Pkcs11PcscCalaisResolver] too.
  */
 class PcscMonitorService(
 	private val recovery: PcscContextRecovery = PcscContextRecovery(),
 	private val terminalsProvider: () -> CardTerminals? = recovery::openTerminals,
 	private val pollTimeoutMillis: Long = DEFAULT_POLL_TIMEOUT_MILLIS,
 	private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
+	callLimit: Duration = PcscCalls.DEFAULT_LIMIT,
 ) : AutoCloseable {
+
+	private val calls = PcscCalls(callLimit)
 
 	private val _events = MutableSharedFlow<PcscEvent>(
 		replay = 0,
@@ -78,7 +91,8 @@ class PcscMonitorService(
 	 *
 	 * The watcher checks for cancellation on every turn of its loop, so it ends as soon as
 	 * the [CardTerminals.waitForChange] it is blocked in returns, at most [pollTimeoutMillis]
-	 * later, or at once while it pauses between polls.  After [close] the service can no
+	 * later, or at once while it pauses between polls.  A call that hangs holds it up only until
+	 * the call is given up, and is left to a daemon thread.  After [close] the service can no
 	 * longer emit events — [events] subscribers see no further values and the snapshot path
 	 * ([currentReaders]) still works because it does not depend on the watcher.
 	 *
@@ -107,14 +121,16 @@ class PcscMonitorService(
 	/**
 	 * Synchronous snapshot of every reader visible to the PC/SC subsystem right now.
 	 *
-	 * Returns an empty list when the PC/SC stack is unreachable or no readers are present.
+	 * Returns an empty list when the PC/SC stack is unreachable or does not answer in time, or no
+	 * readers are present.  A reader that does not say in time whether it holds a card is listed as
+	 * holding none, and a card that does not answer in time without its ATR.
 	 * Never throws — diagnostic and UI callers can rely on this for graceful rendering.
 	 */
 	fun currentReaders(): List<PcscReader> {
 		return runCatching {
 			withStaleContextRecovery {
-				val terminals = terminalsProvider()
-				terminals?.list()?.map { it.snapshot() } ?: emptyList()
+				val terminals = calls.within(OPENING) { terminalsProvider() }
+				terminals?.let { calls.within(LISTING) { it.list() } }?.map { it.snapshot() } ?: emptyList()
 			}
 		}.onFailure { logger.debug(it) { "PC/SC reader enumeration failed" } }
 			.getOrDefault(emptyList())
@@ -132,7 +148,7 @@ class PcscMonitorService(
 		return try {
 			block()
 		} catch (e: Exception) {
-			if (recovery.isStaleContext(e) && recovery.resetContext()) {
+			if (e !is PcscNotAnsweringException && recovery.isStaleContext(e) && resetContext()) {
 				logger.info { "PC/SC stale context reset — retrying the failed reader operation once" }
 				block()
 			} else {
@@ -141,11 +157,14 @@ class PcscMonitorService(
 		}
 	}
 
+	/** Reset the PC/SC context through [recovery], and return whether it did ([PcscContextRecovery.resetContext]). */
+	private fun resetContext(): Boolean = calls.within("resetting the context") { recovery.resetContext() }
+
 	/**
 	 * Lazily starts a single background coroutine that loops on [CardTerminals.waitForChange]
 	 * and emits [PcscEvent] values via [_events].  Idempotent — repeated calls reuse the
-	 * existing watcher.  The watcher starts even when [terminalsProvider] cannot open the
-	 * readers yet; it then keeps trying until the PC/SC stack can be reached.
+	 * existing watcher.  The readers are opened in that coroutine, so that a PC/SC stack that does
+	 * not answer holds up no subscriber.
 	 */
 	private fun ensureWatcherRunning() {
 		val current = watcher
@@ -153,21 +172,33 @@ class PcscMonitorService(
 		synchronized(this) {
 			val rechecked = watcher
 			if (rechecked != null && rechecked.isActive) return
-			val terminals = acquireTerminals()
-			if (terminals == null) {
-				logger.info {
-					"PC/SC monitor: PC/SC stack unreachable — watcher starting anyway, retrying every " +
-						"$RECOVERY_BACKOFF_MILLIS ms until the smart-card service can be reached"
-				}
-			} else {
-				val initialReaders = runCatching { terminals.list() }.getOrDefault(emptyList())
-				logger.info {
-					"PC/SC monitor: watcher starting — initial reader count=${initialReaders.size}, " +
-						"names=${initialReaders.map { it.name }}"
-				}
-			}
-			watcher = scope.launch { runWatchLoop(terminals) }
+			watcher = scope.launch { runWatchLoop() }
 		}
+	}
+
+	/**
+	 * Open the readers for [runWatchLoop] and take the first snapshot, which its events are measured
+	 * against, or return `null` when the PC/SC stack cannot be reached or does not answer.  Either is
+	 * logged at INFO.
+	 */
+	private fun firstReaders(): Pair<CardTerminals, Map<String, PcscReader>>? {
+		val opened = try {
+			acquireTerminals()?.let { it to snapshot(it, emptyMap()) }
+		} catch (_: PcscNotAnsweringException) {
+			null
+		}
+		if (opened == null) {
+			logger.info {
+				"PC/SC monitor: PC/SC stack unreachable — watcher starting anyway, retrying every " +
+					"$RECOVERY_BACKOFF_MILLIS ms until the smart-card service can be reached"
+			}
+		} else {
+			logger.info {
+				"PC/SC monitor: watcher starting — initial reader count=${opened.second.size}, " +
+					"names=${opened.second.keys}"
+			}
+		}
+		return opened
 	}
 
 	/**
@@ -180,6 +211,12 @@ class PcscMonitorService(
 	 * [terminalsProvider] again, and once the readers open, emits every difference from the
 	 * last snapshot it took, so that the reader whose arrival started the smart-card service
 	 * triggers rediscovery.
+	 *
+	 * A call that is given up as the stack does not answer ([PcscNotAnsweringException]) ends the
+	 * turn, and the loop goes on in the same way: the terminals are opened anew, since the JDK lets
+	 * no call pass another one that hangs on the same terminals, and the last snapshot stays the
+	 * one that changes are measured against.  While a wait hangs and the listing answers, each
+	 * attempt thus stands in for the wait.
 	 *
 	 * [CardTerminals.waitForChange] failures are classified into three cases so the
 	 * watcher survives the conditions that previously killed it:
@@ -212,59 +249,75 @@ class PcscMonitorService(
 	 * a turn whose [CardTerminals.waitForChange] reports no change, or whose events fit in the
 	 * buffer, never suspends; a cancellation that ends a pause is passed on rather than logged
 	 * as a failure.
-	 *
-	 * @param initialTerminals The terminals acquired at watcher start, or `null` when the
-	 *   PC/SC stack could not be reached then; reopened after a stale-context recovery.
 	 */
-	private suspend fun runWatchLoop(initialTerminals: CardTerminals?) {
-		var terminals = initialTerminals
-		var previous = terminals?.let { snapshot(it) }.orEmpty()
+	private suspend fun runWatchLoop() {
 		try {
+			val first = firstReaders()
+			var terminals = first?.first
+			var previous = first?.second.orEmpty()
 			while (currentCoroutineContext().isActive) {
-				val watched = terminals
-				if (watched == null) {
-					delay(RECOVERY_BACKOFF_MILLIS.milliseconds)
-					terminals = acquireTerminals()?.also {
-						logger.info { "PC/SC monitor: PC/SC stack reachable — watching its readers" }
-						previous = emitSnapshotDiff(it, previous)
-					}
-					continue
-				}
-				val poll = runCatching { watched.waitForChange(pollTimeoutMillis) }
-				val failure = poll.exceptionOrNull()
-				when {
-					failure != null && recovery.isStaleContext(failure) -> {
-						logger.info { "PC/SC watcher hit a stale context ($failure) — resetting and rebuilding the reader watcher" }
-						if (!recovery.resetContext()) {
-							logger.warn { "PC/SC watcher could not recover the context; reader-state events will not resume until restart" }
-							return
-						}
+				try {
+					val watched = terminals
+					if (watched == null) {
 						delay(RECOVERY_BACKOFF_MILLIS.milliseconds)
 						terminals = acquireTerminals()?.also {
-							val postReset = snapshot(it)
-							if (postReset != previous) {
-								logStaleResetRecovery(previous, postReset)
-								emitDiff(previous, postReset)
+							previous = emitSnapshotDiff(it, previous)
+							if (!calls.anyHanging) {
+								logger.info { "PC/SC monitor: PC/SC stack reachable — watching its readers" }
 							}
-							previous = postReset
+						}
+						continue
+					}
+					val poll = runCatching {
+						calls.within(WAITING, waiting = pollTimeoutMillis.milliseconds) {
+							watched.waitForChange(pollTimeoutMillis)
 						}
 					}
+					val failure = poll.exceptionOrNull()
+					when {
+						failure is PcscNotAnsweringException -> throw failure
 
-					failure != null && isEmptyReaderSet(failure) -> {
-						previous = emitSnapshotDiff(watched, previous)
-						delay(NO_READERS_POLL_INTERVAL_MILLIS)
-					}
+						failure != null && recovery.isStaleContext(failure) -> {
+							logger.info {
+								"PC/SC watcher hit a stale context ($failure) — resetting and rebuilding the " +
+									"reader watcher"
+							}
+							if (!resetContext()) {
+								logger.warn {
+									"PC/SC watcher could not recover the context; reader-state events will not " +
+										"resume until restart"
+								}
+								return
+							}
+							delay(RECOVERY_BACKOFF_MILLIS.milliseconds)
+							terminals = acquireTerminals()?.also {
+								val postReset = snapshot(it, previous)
+								if (postReset != previous) {
+									logStaleResetRecovery(previous, postReset)
+									emitDiff(previous, postReset)
+								}
+								previous = postReset
+							}
+						}
 
-					failure != null -> {
-						logger.warn(failure) { "PC/SC watcher loop terminated; PCSCEvent flow will no longer emit" }
-						return
-					}
+						failure != null && isEmptyReaderSet(failure) -> {
+							previous = emitSnapshotDiff(watched, previous)
+							delay(NO_READERS_POLL_INTERVAL_MILLIS)
+						}
 
-					else -> {
-						val changed = poll.getOrDefault(false) ||
-							presence(watched) != previous.mapValues { it.value.cardPresent }
-						if (changed) previous = emitSnapshotDiff(watched, previous)
+						failure != null -> {
+							logger.warn(failure) { "PC/SC watcher loop terminated; PCSCEvent flow will no longer emit" }
+							return
+						}
+
+						else -> {
+							val changed = poll.getOrDefault(false) ||
+								presence(watched, previous) != previous.mapValues { it.value.cardPresent }
+							if (changed) previous = emitSnapshotDiff(watched, previous)
+						}
 					}
+				} catch (_: PcscNotAnsweringException) {
+					terminals = null
 				}
 			}
 		} catch (e: CancellationException) {
@@ -299,12 +352,13 @@ class PcscMonitorService(
 	 * @param terminals The terminals to snapshot.
 	 * @param previous The prior snapshot to diff against.
 	 * @return the snapshot just taken, to become the loop's new baseline.
+	 * @throws PcscNotAnsweringException When the readers are not listed in time; nothing is emitted then.
 	 */
 	private suspend fun emitSnapshotDiff(
 		terminals: CardTerminals,
 		previous: Map<String, PcscReader>,
 	): Map<String, PcscReader> {
-		val current = snapshot(terminals)
+		val current = snapshot(terminals, previous)
 		if (current != previous) emitDiff(previous, current)
 		return current
 	}
@@ -343,31 +397,42 @@ class PcscMonitorService(
 	/**
 	 * Open the readers through [terminalsProvider], or return `null` when it fails or the
 	 * PC/SC stack cannot be reached.
+	 *
+	 * @throws PcscNotAnsweringException When the readers do not open in time.
 	 */
-	private fun acquireTerminals(): CardTerminals? = runCatching { terminalsProvider() }.getOrNull()
+	private fun acquireTerminals(): CardTerminals? =
+		calls.within(OPENING) { runCatching { terminalsProvider() }.getOrNull() }
 
 	/**
 	 * Read which readers exist and whether each holds a card, without connecting to any card:
 	 * the check [runWatchLoop] makes after each wait before it takes a full [snapshot].
 	 * Returns an empty map when enumeration fails, as [snapshot] does, and reports a reader
-	 * whose card presence cannot be read as holding none, as [snapshot] does.
+	 * whose card presence cannot be read as holding none, and one that does not answer in time as
+	 * it was in [previous], as [snapshot] does.
+	 *
+	 * @throws PcscNotAnsweringException When the readers are not listed in time.
 	 */
-	private fun presence(terminals: CardTerminals): Map<String, Boolean> {
-		return runCatching {
-			terminals.list().associate { it.name to runCatching { it.isCardPresent }.getOrDefault(false) }
-		}.getOrDefault(emptyMap())
-	}
+	private fun presence(terminals: CardTerminals, previous: Map<String, PcscReader>): Map<String, Boolean> =
+		readersOf(terminals).associate { it.name to (it.holdsCard() ?: (previous[it.name]?.cardPresent == true)) }
 
 	/**
 	 * Read the current snapshot of every reader.  Returns an empty map when enumeration
 	 * fails so the diff logic still works (it just looks like every reader disappeared,
-	 * which is the right semantic in that case).
+	 * which is the right semantic in that case).  A reader that does not say in time whether it
+	 * holds a card stays as it was in [previous].
+	 *
+	 * @throws PcscNotAnsweringException When the readers are not listed in time.
 	 */
-	private fun snapshot(terminals: CardTerminals): Map<String, PcscReader> {
-		return runCatching {
-			terminals.list().associate { it.name to it.snapshot() }
-		}.getOrDefault(emptyMap())
-	}
+	private fun snapshot(terminals: CardTerminals, previous: Map<String, PcscReader>): Map<String, PcscReader> =
+		readersOf(terminals).associate { it.name to it.snapshot(previous[it.name]) }
+
+	/**
+	 * The readers [terminals] list, or none when listing them fails.
+	 *
+	 * @throws PcscNotAnsweringException When they are not listed in time.
+	 */
+	private fun readersOf(terminals: CardTerminals): List<CardTerminal> =
+		calls.within(LISTING) { runCatching { terminals.list() }.getOrDefault(emptyList()) }
 
 	/**
 	 * Emit one [PcscEvent] for each difference between [previous] and [current] snapshots.
@@ -397,26 +462,52 @@ class PcscMonitorService(
 	 * Snapshot a single [CardTerminal]: read its name and card-presence flag.
 	 *
 	 * Reading the ATR requires opening a connection, which can fail or block on a card in
-	 * mute / locked state — so this method tolerates failure and returns `atrHex = null`
-	 * rather than propagating.  Card-present detection still works without ATR.
+	 * mute / locked state — so this method tolerates failure, gives up on a card that does not
+	 * answer in time, and returns `atrHex = null` rather than propagating.  Card-present detection
+	 * still works without ATR.
+	 *
+	 * @param earlier The reader as it was, which is returned when it does not say in time whether it
+	 *   holds a card, or `null` when it was not there; it then counts as holding none.
 	 */
-	private fun CardTerminal.snapshot(): PcscReader {
-		val present = runCatching { isCardPresent }.getOrDefault(false)
+	private fun CardTerminal.snapshot(earlier: PcscReader? = null): PcscReader {
+		val present = holdsCard() ?: return earlier ?: PcscReader(name, cardPresent = false, atrHex = null)
 		val atr = if (present) {
 			runCatching {
-				val card = connect("*")
-				try {
-					card.atr.bytes.joinToString("") { "%02X".format(it) }
-				} finally {
-					runCatching { card.disconnect(false) }
+				calls.within("reading the card in '$name'") {
+					val card = connect("*")
+					try {
+						card.atr.bytes.joinToString("") { "%02X".format(it) }
+					} finally {
+						runCatching { card.disconnect(false) }
+					}
 				}
 			}.getOrNull()
 		} else null
 		return PcscReader(name, present, atr)
 	}
 
+	/**
+	 * Whether this reader holds a card, `false` when that cannot be read, or `null` when it does not
+	 * answer in time.
+	 */
+	private fun CardTerminal.holdsCard(): Boolean? =
+		try {
+			calls.within("asking '$name' for a card") { runCatching { isCardPresent }.getOrDefault(false) }
+		} catch (_: PcscNotAnsweringException) {
+			null
+		}
+
 	private companion object {
 		val logger = KotlinLogging.logger {}
+
+		/** The call that opens the readers, as [PcscCalls] knows and logs it. */
+		const val OPENING = "opening the readers"
+
+		/** The call that lists the readers, as [PcscCalls] knows and logs it. */
+		const val LISTING = "listing the readers"
+
+		/** The call that waits for a card to be inserted or removed, as [PcscCalls] knows and logs it. */
+		const val WAITING = "waiting for a card"
 
 		/**
 		 * Default poll timeout for [CardTerminals.waitForChange].  The JDK waits only on the

@@ -30,7 +30,9 @@ by the default ETSI policy: when the custom policy is selected, with `-p` or wit
 set, does not exist, cannot be read or holds no validation policy, the command fails with a
 validation error that names the file and validates nothing. The configuration and its profiles
 name the file with `--validation-policy-file` — see
-[Custom validation policy](../configuration/overview#custom-validation-policy).
+[Custom validation policy](../configuration/overview#custom-validation-policy). The file may lie in
+a folder that OneDrive or another cloud store synchronises: when its data is only in the cloud,
+Windows downloads it as the policy is read.
 
 ## Examples
 
@@ -150,6 +152,23 @@ full-certificate view.
 In the `Revocation:` block, `sealed by document timestamp` says that a document timestamp covers the
 revocation data in the document and so proves when it already existed. Only a timestamp that passed
 validation itself, and whose authority is trusted for timestamping, seals anything.
+
+`Accepted by validation: No` marks a check the validation did not accept, such as an OCSP response whose
+signer may not answer for the certificate. These may:
+
+- the certificate authority that issued the certificate;
+- a responder whose certificate is marked for OCSP signing and was issued by that authority, or by a
+  trusted one above it: one that a trusted list names, or that you trust with the role `CA` or `ANY`.
+  One with the role `TSA` counts when no other trusted authority is above the certificate, as is so for
+  most timestamp authorities;
+- a responder that a trusted list names, or whose certificate, marked for OCSP signing, is one of your
+  [trusted certificates](../configuration/trust) with the role `CA` or `ANY`.
+
+That holds for the certificates of the signer and the timestamp authorities, and for those of the
+authorities above them. The signature or timestamp is also judged as if the document did not hold any
+other response, and gets the stricter of the two results. When that changes its result, the first of its
+errors says so; otherwise a warning does.
+Newer revocation data is downloaded in place of such a response, unless revocation checking is off.
 
 A value the report takes from the document or a certificate, such as the signer's name, a
 distinguished name, a policy notice or a message, is printed as it is, except that a line break, a
@@ -296,8 +315,9 @@ A timestamp marked `policyUntrusted` proves nothing about the signatures it cove
 the `indication` it would have if nobody trusted that timestamp, unless the validation gave it a
 stricter one, and when that changes its result, the first of its `errors` says so. A signature whose
 certificate has expired since is then `INDETERMINATE`, for example, unless another timestamp proves
-that it was made before. The raw report of `--report-out` knows nothing of the trust store's roles: it
-holds what DSS makes of the whole document, so it can call such a signature `TOTAL_PASSED`.
+that it was made before. The raw report of `--report-out` knows nothing of the trust store's roles, nor
+of who may answer for a certificate: it holds what DSS makes of the whole document, so it can call
+such a signature `TOTAL_PASSED`.
 
 What only a trusted certificate that is no certificate authority vouches for, because that certificate
 issued the signer's or the timestamp authority's (see

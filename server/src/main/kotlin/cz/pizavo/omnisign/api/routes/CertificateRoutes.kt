@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.api.routes
 
 import arrow.core.getOrElse
+import cz.pizavo.omnisign.api.allowedBy
 import cz.pizavo.omnisign.api.exception.OperationException
 import cz.pizavo.omnisign.api.logLine
 import cz.pizavo.omnisign.api.requireOperation
@@ -48,7 +49,7 @@ private val logger = KotlinLogging.logger {}
  * Certificate discovery is not profile-scoped — available certificates depend only on the
  * server's hardware, software token, and file-keystore configuration, not on the active profile.
  * The [OperationsConfig.certificateAliases][cz.pizavo.omnisign.config.OperationsConfig.certificateAliases]
- * allow-list is applied to either source alike.
+ * allow-list is applied to either source alike ([allowedBy]).
  *
  * Either source blocks while the server talks to its tokens or reads the keystore, so discovery runs
  * on [Dispatchers.IO], off the engine's call threads.
@@ -75,7 +76,7 @@ fun Route.certificateRoutes() {
 
 		val allowedAliases = serverConfig.operations.certificateAliases
 		val response = if (allowedAliases != null) {
-			listed.copy(certificates = listed.certificates.filter { it.alias in allowedAliases })
+			listed.copy(certificates = listed.certificates.allowedBy(allowedAliases))
 		} else {
 			listed
 		}

@@ -10,9 +10,12 @@ import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldMatch
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -23,7 +26,8 @@ import kotlinx.coroutines.runBlocking
  * not, so that a listing that fails, as on a stale PIN, leaves no provider or session behind; and that a token that
  * cannot be closed then still reports why its keys could not be read. Closing the listing logs the token out, so a
  * session that an unlock stored meanwhile is dropped from the [Pkcs11SessionCache], even when a JVM error ends the
- * listing; a keystore file's listing drops none. The token is a MockK [AbstractSignatureTokenConnection] that the
+ * listing; a keystore file's listing drops none, and the error of one that cannot be read names the file and says
+ * why. The token is a MockK [AbstractSignatureTokenConnection] that the
  * service opens through its token factory.
  */
 class DssTokenServiceSilentListingTest : FunSpec({
@@ -125,5 +129,15 @@ class DssTokenServiceSilentListingTest : FunSpec({
 
 		verify(exactly = 0) { kept.close() }
 		cache.get("file-SILENT")?.token shouldBe kept
+	}
+
+	test("a keystore file that cannot be read is named in the error's details with the reason") {
+		val folder = tempdir().path
+		val keystore = card.copy(id = "file-SILENT", type = TokenType.FILE, path = folder)
+
+		val error = DssTokenService(mockk<PasswordCallback>())
+			.loadCertificatesSilent(keystore, "1234".sensitive()).shouldBeLeft()
+
+		error.details.shouldNotBeNull() shouldMatch Regex("${Regex.escape(folder)} \\(.+\\)")
 	}
 })

@@ -23,6 +23,9 @@ import kotlinx.coroutines.launch
  * adding and removing certificates happens in the Settings dialog (global scope) and the profile
  * editor (profile scope), staged with the rest of those forms.
  *
+ * A configuration that cannot be read leaves the active profile unknown, which the state reports as
+ * [TrustedCertsPanelState.configError], beside the global certificates and any error of the store.
+ *
  * On the web the store is the server's, read through a [read-only][TrustStore.readOnly] remote
  * store, which the panel state passes on, as its certificates are changed on the server only. Where
  * no [TrustStore] is bound, the panel state is marked unavailable and rendered empty.
@@ -47,8 +50,9 @@ class TrustedCertsViewModel(
      * Reload trusted certificates from the trust store.
      *
      * Resolves the active profile name from the configuration, then lists the global scope
-     * and (when a profile is active) the active profile scope. A no-op load that yields an empty,
-     * unavailable state when no [TrustStore] backend is present.
+     * and (when a profile is active) the active profile scope. When the configuration cannot be read,
+     * the global scope is listed alone and the read's error is reported. A no-op load that yields an
+     * empty, unavailable state when no [TrustStore] backend is present.
      *
      * Call this when the panel becomes visible, after the user saves certificate changes in the
      * Settings dialog or the profile editor, and after the certificate view of a validation report
@@ -60,12 +64,10 @@ class TrustedCertsViewModel(
             _state.update { TrustedCertsPanelState(available = false) }
             return
         }
-        _state.update { it.copy(loading = true, error = null) }
+        _state.update { it.copy(loading = true, error = null, configError = null) }
         viewModelScope.launch {
-            val activeProfileName = getConfigUseCase().fold(
-                ifLeft = { null },
-                ifRight = { it.activeProfile },
-            )
+            val config = getConfigUseCase()
+            val activeProfileName = config.getOrNull()?.activeProfile
 
             val globalResult = store.list(TrustScope.Global)
             val profileResult = activeProfileName?.let { store.list(TrustScope.Profile(it)) }
@@ -82,6 +84,7 @@ class TrustedCertsViewModel(
                     readOnly = store.readOnly,
                     loading = false,
                     error = error,
+                    configError = config.leftOrNull()?.localizableText(),
                 )
             }
         }

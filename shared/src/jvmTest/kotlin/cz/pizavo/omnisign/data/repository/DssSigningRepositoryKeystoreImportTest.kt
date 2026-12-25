@@ -52,6 +52,8 @@ import java.io.File
 import java.math.BigInteger
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.cert.X509Certificate
 import java.util.Date
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
@@ -61,8 +63,9 @@ import kotlin.time.Duration.Companion.days
  * PKCS#12 file, as the desktop's signing dialog does, sign a document once their alias is handed
  * back with the file as [SigningParameters.keystoreFile], and that the import lists them as
  * [DssSigningRepository.listCertificatesFromKeystore] does. Also verifies what a file signs with
- * when no alias is given: its only key, and nothing when it holds several keys or none; and that the password of a
- * protected file is asked for when none is given, but not when an empty one is.
+ * when no alias is given: its only key, and nothing when it holds several keys or none; that of two certificates with
+ * the same name and serial number each signs under an alias of its own, and neither under the one they share; and that
+ * the password of a protected file is asked for when none is given, but not when an empty one is.
  *
  * The repository runs on a real [DssTokenService] that opens the files, with a [PasswordCallback]
  * mock in place of the password dialog and a [Pkcs11Discoverer] mock that finds no tokens.
@@ -75,9 +78,9 @@ class DssSigningRepositoryKeystoreImportTest : FunSpec({
 	/**
 	 * A PKCS#12 file named [fileName] holding an RSA key and a self-signed certificate for each of
 	 * [subjects], distinguished names stored in that order, with serial numbers from 1 up, or all 1
-	 * when [sameSerial] is set, and, when [qualified] is set, a QCStatements extension that marks
-	 * each certificate as qualified and its key as held on a QSCD. The file and its keys are protected with
-	 * [filePassword].
+	 * when [sameSerial] is set, so that a subject named twice gives two certificates of one issuer, and,
+	 * when [qualified] is set, a QCStatements extension that marks each certificate as qualified and its
+	 * key as held on a QSCD. The file and its keys are protected with [filePassword].
 	 */
 	fun keystore(
 		fileName: String,
@@ -114,7 +117,7 @@ class DssSigningRepositoryKeystoreImportTest : FunSpec({
 			}
 			val certificate = JcaX509CertificateConverter()
 				.getCertificate(builder.build(JcaContentSignerBuilder("SHA256withRSA").build(keyPair.private)))
-			store.setKeyEntry(subjectName, keyPair.private, filePassword.toCharArray(), arrayOf(certificate))
+			store.setKeyEntry("$index $subjectName", keyPair.private, filePassword.toCharArray(), arrayOf(certificate))
 		}
 		return File(dir, fileName).also { file ->
 			file.outputStream().use { store.store(it, filePassword.toCharArray()) }
@@ -127,6 +130,12 @@ class DssSigningRepositoryKeystoreImportTest : FunSpec({
 		"twins.p12",
 		"CN=OmniSign Import Twin,O=First",
 		"CN=OmniSign Import Twin,O=Second",
+		sameSerial = true,
+	)
+	val doubles = keystore(
+		"doubles.p12",
+		"CN=OmniSign Import Double",
+		"CN=OmniSign Import Double",
 		sameSerial = true,
 	)
 	val single = keystore("single.p12", "CN=OmniSign Import Single")
@@ -221,31 +230,93 @@ class DssSigningRepositoryKeystoreImportTest : FunSpec({
 		verify(exactly = 0) { discoverer.getCachedTokens() }
 	}
 
-	test("of two certificates a file holds under one alias, the one the import lists first is the one that signs") {
-		val (repository) = fixture()
-
-		val imported = repository.loadCertificatesFromFile(twins.absolutePath).shouldBeRight()
-		imported shouldHaveSize 2
-		val alias = imported.map { it.alias }.distinct().single()
-		imported.first().subjectDN shouldContain "O=First"
-
+	/**
+	 * The certificate that signs a PDF when [repository] is given [alias], the PKCS#12 file [file] and, unless it is
+	 * `null`, [fingerprint].
+	 */
+	suspend fun signerOf(
+		repository: DssSigningRepository,
+		file: File,
+		alias: String,
+		fingerprint: String? = null,
+	): X509Certificate {
 		val result = repository.signDocument(
 			SigningParameters(
 				inputBytes = plainPdf(),
 				inputName = "input.pdf",
 				certificateAlias = alias,
-				keystoreFile = twins.absolutePath,
+				certificateFingerprint = fingerprint,
+				keystoreFile = file.absolutePath,
 				addTimestamp = false,
 				resolvedConfig = config,
 			)
 		).shouldBeRight()
-
 		val signature = PDFDocumentValidator(InMemoryDocument(result.outputBytes))
 			.apply { setCertificateVerifier(CommonCertificateVerifier()) }
 			.signatures
 			.single()
 		signature.signatureCryptographicVerification.isSignatureValid.shouldBeTrue()
-		signature.signingCertificateToken.certificate.subjectX500Principal.name shouldContain "O=First"
+		return signature.signingCertificateToken.certificate
+	}
+
+	listOf(twins to "different issuers", doubles to "one issuer").forEach { (file, issuers) ->
+		test("of two certificates of $issuers with one name and serial number, each signs under its own alias") {
+			val (repository) = fixture()
+
+			val imported = repository.loadCertificatesFromFile(file.absolutePath).shouldBeRight()
+
+			imported.map { it.alias }.distinct() shouldHaveSize 2
+			imported.forEach { listed ->
+				val signer = signerOf(repository, file, listed.alias)
+				signer.subjectX500Principal.name shouldBe listed.subjectDN
+				val fingerprint = MessageDigest.getInstance("SHA-256").digest(signer.encoded).toHexString().take(8)
+				listed.alias shouldContain ".$fingerprint@"
+			}
+		}
+	}
+
+	test("the alias that two certificates of a file share signs with neither, and the error lists both") {
+		val (repository) = fixture()
+		val imported = repository.loadCertificatesFromFile(twins.absolutePath).shouldBeRight()
+		val shared = imported.first().alias.replace(Regex("\\.[0-9a-f]{8}@"), "@")
+
+		val error = repository.signDocument(
+			SigningParameters(
+				inputBytes = plainPdf(),
+				inputName = "input.pdf",
+				certificateAlias = shared,
+				keystoreFile = twins.absolutePath,
+				addTimestamp = false,
+				resolvedConfig = config,
+			)
+		).shouldBeLeft()
+
+		error shouldBe SigningError.aliasNotUnique(
+			shared,
+			imported.joinToString("; ") { "${it.alias} (OmniSign Import Twin)" },
+		)
+	}
+
+	test("the certificate of a file chosen by its fingerprint signs under the alias it shares, or none does") {
+		val (repository) = fixture()
+		val imported = repository.loadCertificatesFromFile(twins.absolutePath).shouldBeRight()
+		val shared = imported.first().alias.replace(Regex("\\.[0-9a-f]{8}@"), "@")
+
+		imported.forEach {
+			val signer = signerOf(repository, twins, shared, it.fingerprint)
+			MessageDigest.getInstance("SHA-256").digest(signer.encoded).toHexString() shouldBe it.fingerprint
+		}
+		repository.signDocument(
+			SigningParameters(
+				inputBytes = plainPdf(),
+				inputName = "input.pdf",
+				certificateAlias = imported.first().alias,
+				certificateFingerprint = "00".repeat(32),
+				keystoreFile = twins.absolutePath,
+				addTimestamp = false,
+				resolvedConfig = config,
+			)
+		).shouldBeLeft() shouldBe SigningError.noCertificateFoundForAlias(imported.first().alias)
 	}
 
 	test("the import lists a file's certificates as the keystore listing does, qualified flags included") {

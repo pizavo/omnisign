@@ -165,7 +165,9 @@ whoever logs in meanwhile, so ask `readyForLogin` with the lock held before ever
 
 Nothing may wait for a token between `beginDiscovery` and `endDiscovery`, as every search for tokens
 waits for `discoveryRunning`: a call that can hang there, such as one to PC/SC, runs on a thread of its
-own that is given up after a while (`Pkcs11PcscCalaisResolver`). A search lists each token it logs in
+own that is given up after a while (`Pkcs11PcscCalaisResolver`). `PcscMonitorService` makes its calls
+to PC/SC through `PcscCalls`, which gives them up in the same way and does not pile up the threads of
+those that hang, as the monitor asks again every few seconds. A search lists each token it logs in
 to, and each store of the operating system, under `TokenListingLimit`, so that one that hangs keeps no
 other from being listed. Leave the time in which the user types a PIN out of it, and ask
 `awaitEarlier` before you ask the user for one, so that nobody types a PIN for a token that hangs. A

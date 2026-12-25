@@ -40,6 +40,9 @@ that is in progress, and once that has ended, another starts at once and takes i
 installing it again with the same options leaves the job, and a run in progress, alone. On Windows
 the job also starts while a laptop runs on battery, and a run goes on when you unplug it.
 
+By default the job runs only while you are logged in. What you can do about that on a server differs
+between [Linux](#lingering), [Windows](#logged-out-windows) and [macOS](#logged-out-macos).
+
 Once the job is installed, `schedule install` stores the program, the run time and the log file it
 installed the job with in the configuration, which the desktop app shares, as saving the desktop
 app's settings does. The desktop app then shows that run time and log file in its settings, and
@@ -79,6 +82,43 @@ you set it up on over SSH and then left, and a run missed meanwhile waits for yo
 Lingering keeps your service manager running from boot to shutdown, so the job runs at its time
 whether you are logged in or not. Where `loginctl` is missing or cannot tell, the job is installed
 without a warning.
+
+### While you are logged out, on Windows {/* #logged-out-windows */}
+
+On Windows the job is a task of Task Scheduler, named `omnisign-renewal`, and Windows starts it only
+while you are logged on. That goes for the run that makes up a missed one too. On a server where you
+installed the job and then signed out, nothing is renewed until you log on again. Microsoft's
+documentation does not say whether a run missed while you were logged out is then made up at once or
+the next one comes at the usual time.
+
+To let the job run while nobody is logged on:
+
+1. Open Task Scheduler and select `omnisign-renewal` in the **Task Scheduler Library**.
+2. Open its **Properties**, and on the **General** tab choose **Run whether user is logged on or not**.
+   Leave **Do not store password** unticked: a task without a stored password reaches neither the
+   network, and so no timestamp server, nor encrypted files.
+3. Confirm with **OK**. Windows may ask for the password of your account, which it stores for the task.
+
+The task then runs outside your session, which changes a few things:
+
+- A drive letter you connected to a network folder may be missing there. In the job's patterns, name
+  the folder by its network path instead, such as `\\server\share\contracts\**\*.pdf`.
+- Don't count on notifications. Look at [`schedule status`](#schedule-status) from time to time.
+- Your account needs the right to **Log on as a batch job**, which administrators have by default.
+- We cannot promise that the task can read the passwords OmniSign keeps in Windows Credential Manager,
+  such as the one of your timestamp server. Try it: start the task with **Run** in Task Scheduler while
+  a document is due for renewal, and see in `schedule status` whether it was renewed.
+
+`schedule install` registers the task anew each time you run it, which undoes this change. So does the
+desktop app, when you save its settings or import a configuration while there are renewal jobs, and
+when it sets the job up again after an upgrade or a move. Make the change again afterwards.
+
+### While you are logged out, on macOS {/* #logged-out-macos */}
+
+On macOS the job is a launch agent, which launchd runs only while you are logged in to the Mac's
+desktop. A login over SSH does not count, and logging out stops a renewal in progress. As the job runs
+each time you log in, your next login makes up a run missed meanwhile. OmniSign sets up no job that
+runs without a login, so stay logged in on a Mac that is to renew documents unattended.
 
 ## `schedule uninstall`
 

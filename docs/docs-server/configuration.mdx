@@ -180,7 +180,16 @@ operations:
 The common name stands in the alias as the certificate holds it, where the certificate's subject
 escapes some characters with a backslash: the certificate whose subject is
 `CN=ACME\, s.r.o.,O=ACME,C=CZ` has an alias such as `ACME, s.r.o.-1f3a@pkcs11-5A3C0F12`. Keep each
-alias in quotes, as in the example above, since a common name may hold a comma.
+alias in quotes, as in the example above, since a common name may hold a comma. A certificate without
+a common name, or with an empty one, is listed as `certificate-1f3a@pkcs11-5A3C0F12`.
+
+When two certificates of one source share the common name and the serial number, as certificates from
+two issuers can, each is listed with a short fingerprint after the serial number, such as
+`University Seal-1f3a.3fa9c0d1@pkcs11-5A3C0F12`. List that alias here: the one without the fingerprint
+names both certificates, so `GET /api/v1/certificates` then lists neither, and a sign request with it
+is rejected with `400 INVALID_PARAMETERS` and a message that names both. The alias with the fingerprint
+also works while the certificate is the only one of its name.
+
 With `certificateAliases` set, a sign request that names no certificate signs with the only listed
 alias. When the list holds several, the request has to name one, and is otherwise rejected with
 `400 MISSING_CERTIFICATE_ALIAS`.

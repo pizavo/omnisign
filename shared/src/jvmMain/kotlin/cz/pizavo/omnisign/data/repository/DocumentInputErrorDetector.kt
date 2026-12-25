@@ -4,6 +4,7 @@ import eu.europa.esig.dss.pades.exception.InvalidPasswordException
 import eu.europa.esig.dss.pades.exception.ProtectedDocumentException
 import eu.europa.esig.dss.spi.exception.IllegalInputException
 import org.apache.pdfbox.Loader
+import org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException as PdfBoxInvalidPasswordException
 import java.io.IOException
 
 /**
@@ -11,9 +12,9 @@ import java.io.IOException
  * validation): an encrypted / password-protected PDF, a PDF locked against further signatures, or
  * input that is not a PDF at all or a PDF nothing can read.
  *
- * [isEncrypted] and [isLocked] walk the full cause chain and key off exception types, DSS's own and
- * the [SignatureRestrictionException] that [SignatureRestrictionChecker] raises, so they are
- * independent of message wording and DSS version. [looksLikePdf] is a cheap structural
+ * [isEncrypted] and [isLocked] walk the full cause chain and key off exception types, DSS's own,
+ * PDFBox's and the [SignatureRestrictionException] that [SignatureRestrictionChecker] raises, so they
+ * are independent of message wording and DSS version. [looksLikePdf] is a cheap structural
  * pre-check on the raw bytes, run before the document is handed to DSS so a non-PDF is reported with
  * a clear, actionable error instead of DSS's generic input exception.
  *
@@ -21,15 +22,18 @@ import java.io.IOException
  * PDF", "no signature to extend", a malformed byte range, …), so classifying that type as
  * "malformed" is deliberately avoided: it cannot tell a corrupt file apart from a valid one the
  * operation simply cannot be applied to. Such residual failures surface as the operation's generic
- * error instead. [isUnreadable], for validation, therefore never goes by an exception alone: it also
- * looks at the document, which has to bear out that it is the one at fault.
+ * error instead. [isUnreadable], for validation, and [isDamaged], for the inspection behind the
+ * timestamp dialog, therefore never go by an exception alone: they also look at the document, which has
+ * to bear out that it is the one at fault.
  */
 class DocumentInputErrorDetector {
 
 	/**
 	 * Whether [exception] — or any exception in its cause chain — signals an encrypted or
 	 * password-protected PDF that cannot be modified (DSS `ProtectedDocumentException` /
-	 * `InvalidPasswordException`).
+	 * `InvalidPasswordException`), or that cannot be opened without its password (the
+	 * `InvalidPasswordException` of PDFBox, which DSS replaces with its own but which reaches a caller
+	 * that opens the document with PDFBox itself).
 	 *
 	 * A [SignatureRestrictionException] does not count, though it is a `ProtectedDocumentException`:
 	 * it is about a document locked against further signatures, which [isLocked] reports.
@@ -38,7 +42,8 @@ class DocumentInputErrorDetector {
 		generateSequence(exception) { it.cause }
 			.any {
 				(it is ProtectedDocumentException && it !is SignatureRestrictionException) ||
-						it is InvalidPasswordException
+						it is InvalidPasswordException ||
+						it is PdfBoxInvalidPasswordException
 			}
 
 	/**
@@ -74,19 +79,30 @@ class DocumentInputErrorDetector {
 	 * a validator missing from the class path, so they count only when the document does not start with
 	 * the `%PDF-` header by which DSS knows a PDF.
 	 *
-	 * For a PDF that PDFBox cannot parse, DSS throws a `DSSException` caused by PDFBox's
-	 * `IOException`, which is also what a disk without room for DSS's temporary files gives. Such a
-	 * failure counts only when PDFBox cannot open [bytes] in memory either.
+	 * A PDF that PDFBox cannot parse is told by [isDamaged].
 	 *
 	 * Everything else, and so every fault of OmniSign or of the machine it runs on, is not the
 	 * document's.
 	 */
 	fun isUnreadable(exception: Throwable, bytes: ByteArray): Boolean = when {
 		isEncrypted(exception) -> true
-		startsWithPdfHeader(bytes) ->
-			generateSequence(exception) { it.cause }.any { it is IOException } && !opensInMemory(bytes)
+		startsWithPdfHeader(bytes) -> isDamaged(exception, bytes)
 		else -> exception is UnsupportedOperationException || exception is IllegalInputException
 	}
+
+	/**
+	 * Whether [exception], with which reading the document [bytes] ended, arose because PDFBox cannot
+	 * parse them, as a PDF that was cut short, rather than from a fault of the machine.
+	 *
+	 * PDFBox throws an `IOException` for such a document, and DSS a `DSSException` caused by it, which is
+	 * also what a disk without room for DSS's temporary files gives. Such a failure counts only when
+	 * PDFBox cannot open [bytes] in memory either.
+	 *
+	 * It cannot open an encrypted document whose password it is not given either, so ask [isEncrypted]
+	 * first.
+	 */
+	fun isDamaged(exception: Throwable, bytes: ByteArray): Boolean =
+		generateSequence(exception) { it.cause }.any { it is IOException } && !opensInMemory(bytes)
 
 	/** Whether [bytes] start with `%PDF-`, as DSS wants a PDF to, unlike [looksLikePdf]. */
 	private fun startsWithPdfHeader(bytes: ByteArray): Boolean =

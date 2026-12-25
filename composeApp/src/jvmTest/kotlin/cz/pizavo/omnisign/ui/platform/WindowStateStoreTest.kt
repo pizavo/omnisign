@@ -4,13 +4,20 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
+import cz.pizavo.omnisign.data.file.replaceFileContents
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import io.mockk.verify
+import java.io.IOException
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
+import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.writeText
 
 /**
@@ -20,7 +27,8 @@ import kotlin.io.path.writeText
  * Every failure path here is swallowed by design: a window store that threw would take the whole
  * application down on launch over a preference nobody would miss. That makes the swallow worth
  * exercising — a corrupt or half-written file has to read back as "no saved state" so the window
- * opens at its default, rather than as an exception on the startup path.
+ * opens at its default, rather than as an exception on the startup path. A save replaces the file through
+ * [replaceFileContents], so one that fails part way leaves the state the file held.
  */
 class WindowStateStoreTest : FunSpec({
 
@@ -122,6 +130,48 @@ class WindowStateStoreTest : FunSpec({
 
 		path.exists() shouldBe true
 		store.load() shouldBe null
+	}
+
+	test("a save that fails, as on a full disk, leaves the state the file holds") {
+		val (store, path) = storeAt("kept.properties")
+		store.save(
+			placement = WindowPlacement.Floating,
+			size = DpSize(800.dp, 600.dp),
+			position = WindowPosition.Absolute(30.dp, 40.dp),
+		)
+		val held = store.load().shouldNotBeNull()
+
+		mockkStatic("cz.pizavo.omnisign.data.file.FileReplacementKt")
+		try {
+			every { replaceFileContents(any(), any()) } throws IOException("There is not enough space on the disk")
+			store.save(
+				placement = WindowPlacement.Maximized,
+				size = DpSize(1280.dp, 720.dp),
+				position = WindowPosition.Absolute(0.dp, 0.dp),
+			)
+			verify(exactly = 1) { replaceFileContents(path, any()) }
+		} finally {
+			unmockkStatic("cz.pizavo.omnisign.data.file.FileReplacementKt")
+		}
+
+		store.load() shouldBe held
+	}
+
+	test("a save leaves nothing beside the file it replaces") {
+		val directory = tmpDir.toPath().resolve("alone")
+		val path = directory.resolve("window-state.properties")
+		val store = WindowStateStore(path)
+
+		for (width in listOf(800, 900)) {
+			store.save(
+				placement = WindowPlacement.Floating,
+				size = DpSize(width.dp, 600.dp),
+				position = WindowPosition.Absolute(0.dp, 0.dp),
+			)
+
+			store.load().shouldNotBeNull().width shouldBe width.toFloat()
+			directory.listDirectoryEntries() shouldBe listOf(path)
+		}
 	}
 
 	test("swallows a save it cannot perform rather than taking the window down") {

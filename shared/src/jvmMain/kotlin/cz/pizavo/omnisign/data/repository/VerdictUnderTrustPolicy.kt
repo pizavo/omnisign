@@ -31,8 +31,9 @@ internal fun ValidationReport.rejectedTimestamps(): Set<String> =
 
 /**
  * This report with the verdicts of [rerun], the report on the same document in which what the trust policy
- * rejects is not trusted and its timestamps prove nothing. A [rejected] timestamp keeps the result, the mark
- * and the message it has here; every signature and every other timestamp takes the result it has in [rerun].
+ * rejects is not trusted, its timestamps prove nothing and the OCSP answers that do not count are left out.
+ * A [rejected] timestamp keeps the result, the mark and the message it has here; every signature and every
+ * other timestamp takes the result it has in [rerun].
  *
  * A verdict only ever becomes stricter: a signature or timestamp whose result would be a better one in
  * [rerun] keeps the one it has here. DSS holds a rejected timestamp against a signature too, for example
@@ -41,29 +42,41 @@ internal fun ValidationReport.rejectedTimestamps(): Set<String> =
  *
  * A signature whose indication or sub-indication changes says so first of its errors, because DSS's own
  * messages only say what the signature lacks then, not that the document has a timestamp which would have
- * proven it, or a trusted certificate that must not vouch for it. An [unvouched] timestamp always says why
- * it is distrusted, and is marked when a custom policy lets it pass all the same, since it proves nothing.
+ * proven it, a trusted certificate that must not vouch for it, or an OCSP answer that must not count. An
+ * [unvouched] timestamp always says why it is distrusted, and is marked when a custom policy lets it pass
+ * all the same, since it proves nothing. What an OCSP answer was left out for warns of it even when its
+ * result stays the same.
  *
  * @param rejected The timestamps whose authority is not trusted for timestamping (see [rejectedTimestamps]).
  * @param unvouched The signatures, timestamps and revocation data that only a certificate which is no
  *   authority vouches for (see [vouchedForByNonAuthority]).
+ * @param withoutAnswer The signatures and timestamps that rest on a certificate about which an OCSP answer
+ *   does not count (see [refusedOcspAnswers]).
  * @throws NoSuchElementException When [rerun] lacks a signature or an accepted timestamp of this report,
  *   which would otherwise keep a verdict that may rest on a rejected timestamp.
  */
 internal fun ValidationReport.underTrustPolicy(
 	rejected: Set<String>,
 	unvouched: Set<String>,
+	withoutAnswer: Set<String>,
 	rerun: ValidationReport,
 ): ValidationReport {
 	val rerunSignatures = rerun.signatures.associateBy { it.signatureId }
 	val rerunTimestamps = rerun.allTimestamps().associateBy { it.timestampId }
 	val losesTimestamps = rejected.isNotEmpty() || allTimestamps().any { it.timestampId in unvouched }
+	val noAnswer = LocalizableText.of(MessageKey.VALIDATION_OCSP_RESPONSE_DISREGARDED)
 
 	/** The result [timestamp] takes. */
 	fun judged(timestamp: TimestampValidationResult): TimestampValidationResult {
 		if (timestamp.timestampId in rejected) return timestamp
 		val other = rerunTimestamps.getValue(timestamp.timestampId)
-		val result = if (other.strictness >= timestamp.strictness) other else timestamp
+		val stricter = if (other.strictness >= timestamp.strictness) other else timestamp
+		val changed = stricter.indication != timestamp.indication || stricter.subIndication != timestamp.subIndication
+		val result = when {
+			timestamp.timestampId !in withoutAnswer -> stricter
+			changed -> stricter.copy(errors = listOf(noAnswer) + stricter.errors)
+			else -> stricter.copy(warnings = listOf(noAnswer) + stricter.warnings)
+		}
 		if (timestamp.timestampId !in unvouched) return result
 		return result.copy(
 			errors = listOf(LocalizableText.of(MessageKey.VALIDATION_ISSUED_BY_NON_AUTHORITY)) + result.errors,
@@ -71,14 +84,16 @@ internal fun ValidationReport.underTrustPolicy(
 		)
 	}
 
-	/** Why the result of [signature] changes: for its own certificate, or for a timestamp it loses. */
-	fun reason(signature: SignatureValidationResult): LocalizableText = LocalizableText.of(
-		if (signature.signatureId in unvouched || !losesTimestamps) {
-			MessageKey.VALIDATION_ISSUED_BY_NON_AUTHORITY
-		} else {
-			MessageKey.VALIDATION_REJECTED_TIMESTAMP_NO_PROOF
-		},
-	)
+	/** Why the result of [signature] changes: for its own certificate, a timestamp it loses, or an OCSP answer. */
+	fun reasons(signature: SignatureValidationResult): List<LocalizableText> {
+		val lostTrust = when {
+			signature.signatureId in unvouched -> MessageKey.VALIDATION_ISSUED_BY_NON_AUTHORITY
+			losesTimestamps -> MessageKey.VALIDATION_REJECTED_TIMESTAMP_NO_PROOF
+			unvouched.isNotEmpty() -> MessageKey.VALIDATION_ISSUED_BY_NON_AUTHORITY
+			else -> null
+		}?.let { LocalizableText.of(it) }
+		return listOfNotNull(lostTrust, noAnswer.takeIf { lostTrust == null || signature.signatureId in withoutAnswer })
+	}
 
 	/** The result [signature] takes. */
 	fun judged(signature: SignatureValidationResult): SignatureValidationResult {
@@ -89,8 +104,10 @@ internal fun ValidationReport.underTrustPolicy(
 			signature.copy(revocations = other.revocations)
 		}
 		val changed = result.indication != signature.indication || result.subIndication != signature.subIndication
+		val warned = !changed && signature.signatureId in withoutAnswer
 		return result.copy(
-			errors = if (changed) listOf(reason(signature)) + result.errors else result.errors,
+			errors = if (changed) reasons(signature) + result.errors else result.errors,
+			warnings = if (warned) listOf(noAnswer) + result.warnings else result.warnings,
 			timestamps = signature.timestamps.map(::judged),
 		)
 	}

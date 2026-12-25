@@ -10,6 +10,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -29,8 +30,9 @@ import kotlin.time.Duration.Companion.days
 /**
  * Verifies that [DssTokenService.listCertificatesNoLogin] lists only the certificates of the
  * slots that hold the token it is asked about, that it gives its probe the configured probe
- * timeout, and that it lists a token unlocked earlier from its open session, followed by the
- * public certificates that session does not hold.
+ * timeout, that it lists a token unlocked earlier from its open session, followed by the
+ * public certificates that session does not hold, and that two certificates which share an alias,
+ * wherever on the token each was found, are both listed, each under an alias of its own.
  *
  * The `--certs` probe of a library walks every token-present slot, and other tokens on the same
  * middleware sit in some of them. Its output is scripted on a [Pkcs11Prober] mock, whose identity
@@ -187,6 +189,50 @@ class DssTokenServiceNoLoginListingTest : FunSpec({
 			"CN=Card A Private",
 			"CN=Card A Issuer",
 		)
+	}
+
+	test("two certificates that share an alias are both listed, each under its own alias and in its own slot") {
+		val first = certificate("Jan", 0x1f)
+		val second = certificate("Jan", 0x1f)
+		val other = certificate("Eva", 0x1f)
+		val stdout = probeOutput(
+			identityLine("Card A", "SN-A", 1),
+			identityLine("Card A", "SN-A", 2),
+			certLine(1, first),
+			certLine(1, other),
+			certLine(2, second),
+			certLine(2, other),
+		)
+		val cardA = card("SN-A", 1)
+
+		val listed = service(prober(stdout)).listCertificatesNoLogin(cardA).shouldBeRight()
+
+		listed.map { it.alias to it.pkcs11SlotId } shouldContainExactly listOf(
+			fingerprintedPkcs11CertAlias(first, cardA) to 1L,
+			pkcs11CertAlias(other, cardA) to 1L,
+			fingerprintedPkcs11CertAlias(second, cardA) to 2L,
+		)
+		listed.map { it.sharedAliases } shouldBe listOf(
+			setOf(pkcs11CertAlias(first, cardA)), emptySet(), setOf(pkcs11CertAlias(second, cardA)),
+		)
+		listed.map { it.fingerprint } shouldBe listOf(first, other, second).map(::fingerprintOf)
+	}
+
+	test("a public certificate that shares an alias with one of the open session is listed beside it") {
+		val ofSession = certificate("Jan", 0x1f)
+		val publicOnly = certificate("Jan", 0x1f)
+		val stdout = probeOutput(
+			identityLine("Card A", "SN-A", 1),
+			certLine(1, ofSession),
+			certLine(1, publicOnly),
+		)
+		val cardA = card("SN-A", 1)
+		val service = service(prober(stdout), sessionCache = unlocked(cardA, ofSession))
+
+		val listed = service.listCertificatesNoLogin(cardA).shouldBeRight()
+
+		listed.map { it.alias } shouldContainExactly
+			listOf(fingerprintedPkcs11CertAlias(ofSession, cardA), fingerprintedPkcs11CertAlias(publicOnly, cardA))
 	}
 
 	test("a token matches its slots when the probe run pads and cases its serial differently") {

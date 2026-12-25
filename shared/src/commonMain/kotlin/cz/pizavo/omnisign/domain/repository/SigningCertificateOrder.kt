@@ -26,7 +26,7 @@ import cz.pizavo.omnisign.domain.model.value.commonNameOf
 val signingCertificateOrder: Comparator<AvailableCertificateInfo> =
 	compareBy<AvailableCertificateInfo> { CertificateTrustTier.of(it.isQualified, it.isQscd).sortRank }
 		.thenByDescending { it.validTo }
-		.thenBy { commonNameOf(it.subjectDN)?.takeIf { name -> name.isNotEmpty() } ?: it.subjectDN }
+		.thenBy { commonNameOf(it.subjectDN) ?: it.subjectDN }
 
 /**
  * These certificates as they are offered for signing: the ones that [isSigningCapable], in

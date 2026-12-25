@@ -44,7 +44,8 @@ class Pkcs11TokenInfoDeduplicator {
 
 		for ((_, path, identities) in sortedWithIdentities) {
 			for (identity in identities) {
-				if (seenSerials.add(normalizeSerial(identity.serialNumber))) {
+				val serial = normalizeSerial(identity.serialNumber)
+				if (seenSerials.add(serial)) {
 					result += TokenInfo(
 						id = pkcs11TokenId(identity.serialNumber),
 						name = identity.label,
@@ -52,6 +53,7 @@ class Pkcs11TokenInfoDeduplicator {
 						path = path,
 						requiresPin = true,
 						pkcs11SlotId = identity.slotId,
+						severalSlots = identities.count { normalizeSerial(it.serialNumber) == serial } > 1,
 					)
 				}
 			}

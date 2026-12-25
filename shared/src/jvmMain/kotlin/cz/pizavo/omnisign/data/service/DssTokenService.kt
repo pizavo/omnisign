@@ -58,9 +58,11 @@ import kotlin.coroutines.cancellation.CancellationException
  * @property probeTimeout Process-global probe-timeout holder ([Pkcs11ProbeTimeout]); read when
  *   [listCertificatesNoLogin] spawns its probe, so that probe honours the configured
  *   `pkcs11ProbeTimeoutSeconds` as the discovery probes do.
+ * @property libraryNames Finds the name by which the JDK can load a token's library. A PKCS#11 token whose
+ *   library has none is refused before its PIN is asked for ([unloadable]).
  * @property openPkcs11Token Opens a PKCS#11 token at the slot its [TokenInfo] is pinned to, to log in with
  *   the PIN the [PasswordInputCallback] gives when the token asks for one; by default a DSS
- *   [Pkcs11SignatureToken] that loads the library at exactly the token's path.
+ *   [Pkcs11SignatureToken] that loads the library at exactly the token's path, by the name [libraryNames] gives.
  */
 class DssTokenService(
 	private val passwordCallback: PasswordCallback,
@@ -74,8 +76,9 @@ class DssTokenService(
 	private val sessionCache: Pkcs11SessionCache = Pkcs11SessionCache(),
 	private val tokenLocks: Pkcs11TokenLocks = Pkcs11TokenLocks(),
 	private val probeTimeout: Pkcs11ProbeTimeout = Pkcs11ProbeTimeout(),
+	private val libraryNames: SunPkcs11LibraryNames = SunPkcs11LibraryNames(),
 	private val openPkcs11Token: (TokenInfo, PasswordInputCallback) -> AbstractSignatureTokenConnection =
-		{ tokenInfo, callback -> pkcs11Token(tokenInfo, callback) },
+		{ tokenInfo, callback -> pkcs11Token(tokenInfo, callback, libraryNames) },
 ) : TokenService {
 
 	override val discoveryRunning: StateFlow<Boolean> = pkcs11Discoverer.discoveryRunning
@@ -196,12 +199,15 @@ class DssTokenService(
 	 * A token whose library the user registered as having its own PIN pad ([hasOwnPinPad]) is unlocked
 	 * with no PIN, which it asks for on that pad. When it has no pad after all, that login ends before
 	 * anything is sent to the token ([MissingTokenPinException]), and the user is asked for the PIN once.
+	 *
+	 * No PIN is asked for either for a token whose library the JDK cannot load ([unloadable]).
 	 */
 	override suspend fun loadCertificates(
 		tokenInfo: TokenInfo,
 		password: Sensitive<String>?,
 	): OperationResult<List<CertificateEntry>> {
 		unlockedCertificates(tokenInfo)?.let { return it.right() }
+		unloadable(tokenInfo)?.let { return it.left() }
 		currentCoroutineContext().ensureActive()
 		var missingPin: MissingTokenPinException? = null
 		if (password == null && hasOwnPinPad(tokenInfo)) {
@@ -259,7 +265,7 @@ class DssTokenService(
 	 */
 	private suspend fun unlockedCertificates(tokenInfo: TokenInfo): List<CertificateEntry>? {
 		if (tokenInfo.type != TokenType.PKCS11) return null
-		return sessionCache.get(tokenInfo.id)?.keys?.map { buildCertificateEntry(it.certificate.certificate, tokenInfo) }
+		return sessionCache.get(tokenInfo.id)?.keys?.let { certificateEntries(it, tokenInfo) }
 	}
 
 	/**
@@ -300,7 +306,7 @@ class DssTokenService(
 			val session = sessionCache.get(tokenInfo.id)
 				?: notAnswering(tokenInfo)?.let { return@withLock it.left() }
 				?: unlock(tokenInfo, password)
-			session.keys.map { buildCertificateEntry(it.certificate.certificate, tokenInfo) }.right()
+			certificateEntries(session.keys, tokenInfo).right()
 		} catch (e: CancellationException) {
 			throw e
 		} catch (e: Exception) {
@@ -320,6 +326,16 @@ class DssTokenService(
 	 */
 	private suspend fun notAnswering(tokenInfo: TokenInfo): SigningError? =
 		if (sessionCache.readyForLogin(tokenInfo.id)) null else SigningError.tokenNotAnswering(tokenInfo.name)
+
+	/**
+	 * The error that the JDK cannot load the library of the PKCS#11 token [tokenInfo] from where it lies
+	 * ([SunPkcs11LibraryNames.loadableName]), or null when it can, and for a token of another type.
+	 */
+	private fun unloadable(tokenInfo: TokenInfo): SigningError? {
+		if (tokenInfo.type != TokenType.PKCS11) return null
+		val path = tokenInfo.path ?: return null
+		return if (libraryNames.loadableName(path) == null) SigningError.libraryNotLoadable(tokenInfo.name) else null
+	}
 
 	/**
 	 * Open the PKCS#11 token [tokenInfo] with [password], read its keys in one login (`C_Login`), and
@@ -371,7 +387,8 @@ class DssTokenService(
 	 * unlock that uses the token, and then reads the session the unlock kept. A PKCS#11 token opened for
 	 * the listing is counted as logged out once it has closed ([Pkcs11SessionCache.invalidate]), however the
 	 * listing ended, so that the cache keeps no session that this has logged out. None is opened while an older
-	 * session of the token is still closing ([notAnswering]).
+	 * session of the token is still closing ([notAnswering]), nor one whose library the JDK cannot load
+	 * ([unloadable]).
 	 */
 	override suspend fun loadCertificatesSilent(
 		tokenInfo: TokenInfo,
@@ -379,6 +396,7 @@ class DssTokenService(
 	): OperationResult<List<CertificateEntry>> {
 		unlockedCertificates(tokenInfo)?.let { return it.right() }
 		if (tokenInfo.type != TokenType.PKCS11) return loadCertificatesInternal(tokenInfo, password)
+		unloadable(tokenInfo)?.let { return it.left() }
 		if (password?.value.isNullOrEmpty()) {
 			return SigningError.loadCertificatesFromTokenFailed(
 				tokenInfo.name,
@@ -403,7 +421,8 @@ class DssTokenService(
 	 * certificates are private objects would be listed as locked again after it was unlocked, and
 	 * unlocking it again would ask for a PIN that its open session leaves unchecked. The public
 	 * certificates the probe lists then follow, those already listed from the session left out, as
-	 * they have the same alias.
+	 * they have the same alias. The aliases are told apart among all of them ([CertificateAliases]), in
+	 * whichever slot each was found.
 	 *
 	 * The public ones are read by [publicCertificates]. It runs the out-of-process `--certs` probe
 	 * ([Pkcs11Prober.runCertProbe]) so a misbehaving
@@ -432,16 +451,17 @@ class DssTokenService(
 		tokenInfo: TokenInfo,
 	): OperationResult<List<CertificateEntry>> {
 		if (tokenInfo.type != TokenType.PKCS11) return emptyList<CertificateEntry>().right()
-		val unlocked = unlockedCertificates(tokenInfo).orEmpty()
-		return (unlocked + publicCertificates(tokenInfo)).distinctBy { it.alias }.right()
+		val unlocked = sessionCache.get(tokenInfo.id)?.keys.orEmpty().inPinnedSlot(tokenInfo)
+		return locatedEntries(unlocked + publicCertificates(tokenInfo), tokenInfo).distinctBy { it.alias }.right()
 	}
 
 	/**
 	 * The certificates the `--certs` probe lists as public objects in the slots of the PKCS#11
-	 * token [tokenInfo], as [listCertificatesNoLogin] describes, or an empty list when the token's
-	 * id carries no serial or a blank one, or the probe fails.
+	 * token [tokenInfo], as [listCertificatesNoLogin] describes, each with the exact slot it was
+	 * enumerated in, or an empty list when the token's id carries no serial or a blank one, or the
+	 * probe fails.
 	 */
-	private fun publicCertificates(tokenInfo: TokenInfo): List<CertificateEntry> {
+	private fun publicCertificates(tokenInfo: TokenInfo): List<Pair<X509Certificate, Long?>> {
 		val libraryPath = tokenInfo.path ?: return emptyList()
 		val serial = tokenInfo.pkcs11TokenSerial()?.let(::normalizeSerial)?.takeIf { it.isNotEmpty() }
 			?: return emptyList()
@@ -453,7 +473,7 @@ class DssTokenService(
 					.mapTo(mutableSetOf()) { it.slotId }
 				parseProbeNoLoginCerts(result.stdout)
 					.filter { it.slotId in ownSlots }
-					.map { it.toCertificateEntry(tokenInfo) }
+					.map { it.certificate to it.slotId }
 			} else {
 				emptyList()
 			}
@@ -470,12 +490,14 @@ class DssTokenService(
 	 *
 	 * The caller holds the lock of a PKCS#11 token ([Pkcs11TokenLocks]) from before this call until it has
 	 * closed the connection, as the lock could not outlast this call if it were taken here. Such a token is not
-	 * opened while an older session of it is still closing ([notAnswering]).
+	 * opened while an older session of it is still closing ([notAnswering]), nor when the JDK cannot load its
+	 * library ([unloadable]).
 	 */
 	override suspend fun openSigningToken(
 		tokenInfo: TokenInfo,
 		password: Sensitive<String>?,
 	): OperationResult<SigningToken> {
+		unloadable(tokenInfo)?.let { return it.left() }
 		if (tokenInfo.type == TokenType.PKCS11) notAnswering(tokenInfo)?.let { return it.left() }
 		return try {
 			DssSigningToken(createDssToken(tokenInfo, password)).right()
@@ -504,7 +526,7 @@ class DssTokenService(
 		return try {
 			val token = createDssToken(tokenInfo, password)
 			val certificates = try {
-				token.keys.map { buildCertificateEntry(it.certificate.certificate, tokenInfo) }
+				certificateEntries(token.keys, tokenInfo)
 			} catch (e: Throwable) {
 				runCatching { token.close() }.exceptionOrNull()?.let(e::addSuppressed)
 				throw e
@@ -517,62 +539,58 @@ class DssTokenService(
 	}
 
 	/**
-	 * Build a [CertificateEntry] for [certToken] read from [tokenInfo], deriving the deterministic
-	 * alias, DN strings, validity window, key usages, and QC-statement flags.  Shared by the
-	 * logged-in enumeration paths ([loadCertificatesInternal] and [loadCertificatesUnlocking]) so
-	 * a certificate listed at unlock time resolves to the same alias the signature matches.
+	 * Build a [CertificateEntry] for the certificate of each of [keys], read together from [tokenInfo] at the slot
+	 * it is pinned to.  Shared by the logged-in enumeration paths ([loadCertificatesInternal],
+	 * [loadCertificatesUnlocking] and [unlockedCertificates]), so a certificate listed at unlock time resolves to
+	 * the same alias the signature matches.
 	 */
-	private fun buildCertificateEntry(certToken: X509Certificate, tokenInfo: TokenInfo): CertificateEntry {
-		val (isQualified, isQscd) = extractQcStatements(certToken)
-		return CertificateEntry(
-			alias = pkcs11CertAlias(certToken, tokenInfo),
-			subjectDN = certToken.subjectX500Principal.name,
-			issuerDN = certToken.issuerX500Principal.name,
-			serialNumber = certToken.serialNumber.toString(),
-			validFrom = certToken.notBefore.toKotlinInstant(),
-			validTo = certToken.notAfter.toKotlinInstant(),
-			keyUsages = extractKeyUsages(certToken.keyUsage),
-			tokenInfo = tokenInfo,
-			isQualified = isQualified,
-			isQscd = isQscd,
-			pkcs11SlotId = tokenInfo.pkcs11SlotId,
-			keyAlgorithm = certToken.publicKey.algorithm,
-			keySize = keySizeOf(certToken),
-		)
+	private fun certificateEntries(keys: List<DSSPrivateKeyEntry>, tokenInfo: TokenInfo): List<CertificateEntry> =
+		locatedEntries(keys.inPinnedSlot(tokenInfo), tokenInfo)
+
+	/** The certificate of each of these keys, with the slot that [tokenInfo] is pinned to. */
+	private fun List<DSSPrivateKeyEntry>.inPinnedSlot(tokenInfo: TokenInfo): List<Pair<X509Certificate, Long?>> =
+		map { it.certificate.certificate to tokenInfo.pkcs11SlotId }
+
+	/**
+	 * Build a [CertificateEntry] for each of [certificates], all those listed together from [tokenInfo], each
+	 * with the slot it was found in, or null outside PKCS#11, deriving the deterministic aliases
+	 * ([CertificateAliases]), DN strings, validity window, key usages, and QC-statement flags.
+	 *
+	 * [CertificateEntry.pkcs11SlotId] is the exact slot a certificate was found in, so a card that
+	 * exposes several token-present slots resolves each certificate to the slot that holds its key,
+	 * even though discovery collapses the card to a single [TokenInfo].
+	 */
+	private fun locatedEntries(
+		certificates: List<Pair<X509Certificate, Long?>>,
+		tokenInfo: TokenInfo,
+	): List<CertificateEntry> {
+		val aliases = CertificateAliases.of(certificates.map { it.first }, tokenInfo)
+		return certificates.zip(aliases) { (certificate, slotId), names ->
+			val (isQualified, isQscd) = extractQcStatements(certificate)
+			CertificateEntry(
+				alias = names.listed,
+				subjectDN = certificate.subjectX500Principal.name,
+				issuerDN = certificate.issuerX500Principal.name,
+				serialNumber = certificate.serialNumber.toString(),
+				validFrom = certificate.notBefore.toKotlinInstant(),
+				validTo = certificate.notAfter.toKotlinInstant(),
+				keyUsages = extractKeyUsages(certificate.keyUsage),
+				tokenInfo = tokenInfo,
+				isQualified = isQualified,
+				isQscd = isQscd,
+				pkcs11SlotId = slotId,
+				keyAlgorithm = certificate.publicKey.algorithm,
+				keySize = keySizeOf(certificate),
+				otherAliases = names.others,
+				sharedAliases = names.shared,
+				fingerprint = fingerprintOf(certificate),
+			)
+		}
 	}
 
 	/** The size of the key of [certificate] in bits as DSS counts it, or `null` when DSS cannot tell. */
 	private fun keySizeOf(certificate: X509Certificate): Int? =
 		DSSPKUtils.getPublicKeySize(certificate.publicKey).takeIf { it > 0 }
-
-	/**
-	 * Build a [CertificateEntry] from a no-login-parsed certificate, mirroring the field
-	 * derivation of [loadCertificatesInternal] (same alias, DN formatting, validity, key
-	 * usages, and QC-statement extraction) so the two paths are interchangeable.
-	 *
-	 * [CertificateEntry.pkcs11SlotId] is taken from the probe's per-certificate
-	 * [Pkcs11NoLoginParsedCert.slotId] — the exact slot the object was enumerated in — so a
-	 * card that exposes several token-present slots resolves each certificate to the slot
-	 * that holds its key, even though discovery collapses the card to a single [TokenInfo].
-	 */
-	private fun Pkcs11NoLoginParsedCert.toCertificateEntry(tokenInfo: TokenInfo): CertificateEntry {
-		val (isQualified, isQscd) = extractQcStatements(certificate)
-		return CertificateEntry(
-			alias = pkcs11CertAlias(certificate, tokenInfo),
-			subjectDN = certificate.subjectX500Principal.name,
-			issuerDN = certificate.issuerX500Principal.name,
-			serialNumber = certificate.serialNumber.toString(),
-			validFrom = certificate.notBefore.toKotlinInstant(),
-			validTo = certificate.notAfter.toKotlinInstant(),
-			keyUsages = extractKeyUsages(certificate.keyUsage),
-			tokenInfo = tokenInfo,
-			isQualified = isQualified,
-			isQscd = isQscd,
-			pkcs11SlotId = slotId,
-			keyAlgorithm = certificate.publicKey.algorithm,
-			keySize = keySizeOf(certificate),
-		)
-	}
 
 	/**
 	 * Convert the X.509 key usage bitmask returned by
@@ -614,6 +632,9 @@ class DssTokenService(
 	 * [password] as its PIN ([pinCallback]), a PKCS#12 file with [password] as the file's password, or the
 	 * operating system's certificate store, which takes no password.
 	 *
+	 * DSS is given the PKCS#12 file as a stream, which it closes: opening the file itself, it would fail with an
+	 * exception whose message is the path alone when the file cannot be read, where that of the stream adds why.
+	 *
 	 * @throws IllegalStateException when a PKCS#12 file is given no [password].
 	 * @throws IllegalArgumentException when a PKCS#12 file token has no path.
 	 */
@@ -626,7 +647,7 @@ class DssTokenService(
 			val filePath = tokenInfo.path
 				?: throw IllegalArgumentException("Path required for file token '${tokenInfo.name}'")
 			val pwd = password ?: error("Password required for file token '${tokenInfo.name}'")
-			Pkcs12SignatureToken(File(filePath), KeyStore.PasswordProtection(pwd.value.toCharArray()))
+			Pkcs12SignatureToken(File(filePath).inputStream(), KeyStore.PasswordProtection(pwd.value.toCharArray()))
 		}
 		TokenType.WINDOWS_MY -> MSCAPISignatureToken()
 		TokenType.MACOS_KEYCHAIN -> AppleSignatureToken()
@@ -668,12 +689,17 @@ class DssTokenService(
 		 * when it is pinned to none, to log in with the PIN [callback] gives.
 		 *
 		 * DSS only doubles the backslashes of the library's path, so the JDK would read a line break in
-		 * `C:\Program Files\nCipher`. The token has the path written by [sunPkcs11LibraryText] instead.
+		 * `C:\Program Files\nCipher`. The token has the name [libraryNames] finds for the library instead,
+		 * written by [sunPkcs11LibraryText].
 		 */
-		fun pkcs11Token(tokenInfo: TokenInfo, callback: PasswordInputCallback): Pkcs11SignatureToken =
+		fun pkcs11Token(
+			tokenInfo: TokenInfo,
+			callback: PasswordInputCallback,
+			libraryNames: SunPkcs11LibraryNames,
+		): Pkcs11SignatureToken =
 			object : Pkcs11SignatureToken(tokenInfo.path, callback, tokenInfo.pkcs11SlotId?.toInt() ?: 0, -1, null) {
 				override fun escapePath(pathToEscape: String?): String =
-					pathToEscape?.let { sunPkcs11LibraryText(it) }.orEmpty()
+					pathToEscape?.let { sunPkcs11LibraryText(libraryNames.requireLoadableName(it)) }.orEmpty()
 			}
 
 		/**

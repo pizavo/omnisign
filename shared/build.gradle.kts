@@ -22,6 +22,9 @@ plugins {
  * library of the JDK that runs Gradle, so a build started on an older one, such as the JDK 17 that
  * CodeQL's autobuild uses, cannot resolve the foreign function API that `SecretFileReader` calls.
  * Dokka takes the JDK version of its links from the toolchain as well.
+ *
+ * The JVM tests go to a new process after every 100 classes. What they leave behind, above all their mocks and
+ * what those were given, stays in memory until the process ends, and the whole suite does not fit into one.
  */
 kotlin {
 	jvmToolchain(25)
@@ -34,6 +37,7 @@ kotlin {
 		testRuns.configureEach {
 			executionTask.configure {
 				useJUnitPlatform()
+				setForkEvery(100)
 				jvmArgs(
 					"-XX:+EnableDynamicAgentLoading",
 					"-Xshare:off",

@@ -178,6 +178,7 @@ class DssSigningRepositoryExpiredKeyTest : FunSpec({
 		now: Instant = expiry,
 		encryption: EncryptionAlgorithm? = null,
 		config: ResolvedConfig = configured(FAIL),
+		fingerprint: String? = null,
 	) = DssSigningRepository(
 		tokens, scene.configRepository(), mockk(relaxed = true) { coEvery { getPassword(any(), any()) } returns null },
 		scene.factory, AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
@@ -186,7 +187,8 @@ class DssSigningRepositoryExpiredKeyTest : FunSpec({
 	).signDocument(
 		SigningParameters(
 			inputBytes = scene.plainPdf(), inputName = "contract.pdf", certificateAlias = "User-7@pkcs11-CARD",
-			certificateSlotId = 0L, encryptionAlgorithm = encryption, resolvedConfig = config,
+			certificateFingerprint = fingerprint, certificateSlotId = 0L, encryptionAlgorithm = encryption,
+			resolvedConfig = config,
 		),
 	)
 
@@ -238,6 +240,19 @@ class DssSigningRepositoryExpiredKeyTest : FunSpec({
 			signOn(tokens).shouldBeLeft() shouldBe SigningError.pinEntryCancelled(card.name)
 
 			coVerify(exactly = 1) { tokens.requestPin(card) }
+		}
+	}
+
+	test("before the PIN too, the key of the certificate chosen by its fingerprint is the one judged") {
+		val tokens = lockedCard(
+			false, listed("RSA", 3072).copy(fingerprint = "aa"), listed("RSA", 2048).copy(fingerprint = "bb"),
+		)
+
+		signOn(tokens, fingerprint = "bb").shouldBeLeft().shouldBeExpiredKey("RSA", 2048, "2027-01-01")
+		coVerify(exactly = 0) { tokens.requestPin(any()) }
+
+		for (fingerprint in listOf("aa", "cc")) {
+			signOn(tokens, fingerprint = fingerprint).shouldBeLeft() shouldBe SigningError.pinEntryCancelled(card.name)
 		}
 	}
 

@@ -81,6 +81,7 @@ class TrustedCertsViewModelTest : FunSpec({
             state.available shouldBe true
             state.loading shouldBe false
             state.error.shouldBeNull()
+            state.configError.shouldBeNull()
         }
     }
 
@@ -157,19 +158,51 @@ class TrustedCertsViewModelTest : FunSpec({
         }
     }
 
-    test("refresh still lists global scope when config loading fails") {
+    test("a configuration that cannot be read is reported beside the global certificates until it can be") {
         runTest(testDispatcher) {
-            coEvery { configRepository.loadConfig() } returns
-                ConfigurationError.LoadFailed(LocalizableText.Literal("boom")).left()
+            val unreadable = ConfigurationError.unreadable("/cfg/config.json")
+            coEvery { configRepository.loadConfig() } returns unreadable.left()
             coEvery { trustStore.list(TrustScope.Global) } returns listOf(cert("g")).right()
 
             val vm = TrustedCertsViewModel(getConfig, trustStore)
             vm.refresh()
             advanceUntilIdle()
 
-            val state = vm.state.value
-            state.profileName.shouldBeNull()
-            state.globalCertificates shouldHaveSize 1
+            vm.state.value.configError shouldBe unreadable.text
+            vm.state.value.error.shouldBeNull()
+            vm.state.value.profileName.shouldBeNull()
+            vm.state.value.globalCertificates shouldHaveSize 1
+            vm.state.value.loading shouldBe false
+
+            coEvery { configRepository.loadConfig() } returns
+                    AppConfig(profiles = mapOf("dev" to ProfileConfig(name = "dev")), activeProfile = "dev").right()
+            coEvery { trustStore.list(TrustScope.Profile("dev")) } returns listOf(cert("profile-ca")).right()
+            vm.refresh()
+            vm.state.value.loading shouldBe true
+            vm.state.value.configError.shouldBeNull()
+            advanceUntilIdle()
+
+            vm.state.value.configError.shouldBeNull()
+            vm.state.value.profileName shouldBe "dev"
+            vm.state.value.profileCertificates shouldHaveSize 1
+        }
+    }
+
+    test("a server that cannot be reached is reported for the configuration and for the certificates") {
+        runTest(testDispatcher) {
+            val noConfiguration = ConfigurationError.loadFromServerFailed(details = "Failed to fetch")
+            val noCertificates = TrustStoreError.operationFailed(details = "Failed to fetch")
+            every { trustStore.readOnly } returns true
+            coEvery { configRepository.loadConfig() } returns noConfiguration.left()
+            coEvery { trustStore.list(TrustScope.Global) } returns noCertificates.left()
+
+            val vm = TrustedCertsViewModel(getConfig, trustStore)
+            vm.refresh()
+            advanceUntilIdle()
+
+            vm.state.value.configError shouldBe noConfiguration.text
+            vm.state.value.error shouldBe noCertificates.text
+            vm.state.value.globalCertificates.shouldBeEmpty()
         }
     }
 

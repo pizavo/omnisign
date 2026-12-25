@@ -101,6 +101,7 @@ class DssSigningRepositoryTest : FunSpec({
 			every { subjectX500Principal } returns javax.security.auth.x500.X500Principal(subjectDN)
 			every { issuerX500Principal } returns javax.security.auth.x500.X500Principal(issuerDN)
 			every { serialNumber } returns java.math.BigInteger(serial)
+			every { encoded } returns "$subjectDN from $issuerDN: $serial".encodeToByteArray()
 		}
 		val mockCertToken = mockk<eu.europa.esig.dss.model.x509.CertificateToken> {
 			every { certificate } returns mockX509
@@ -926,31 +927,6 @@ class DssSigningRepositoryTest : FunSpec({
 
 		io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(cardA, "pin-a".sensitive()) }
 		io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(cardB, "pin-b".sensitive()) }
-	}
-
-	test("selectSigningKey resolves the certificate by serial when several share a subject DN") {
-		val expiredKey = dssKey(subjectDN = "CN=User", issuerDN = "CN=CA", serial = "100")
-		val validKey = dssKey(subjectDN = "CN=User", issuerDN = "CN=CA", serial = "200")
-		val selectedValid = CertificateEntry(
-			alias = "User-c8@pkcs11-XYZ", subjectDN = "CN=User", issuerDN = "CN=CA",
-			serialNumber = "200", validFrom = Instant.parse("2025-01-01T00:00:00Z"),
-			validTo = Instant.parse("2027-01-01T00:00:00Z"), keyUsages = emptyList(),
-			tokenInfo = TokenInfo(id = "pkcs11-XYZ", name = "Card", type = TokenType.PKCS11, requiresPin = true),
-		)
-
-		selectSigningKey(listOf(expiredKey, validKey), selectedValid) shouldBe validKey
-	}
-
-	test("selectSigningKey falls back to the first key when no certificate matches") {
-		val onlyKey = dssKey(subjectDN = "CN=User", issuerDN = "CN=CA", serial = "100")
-		val selectedUnknown = CertificateEntry(
-			alias = "User-ff@pkcs11-XYZ", subjectDN = "CN=User", issuerDN = "CN=CA",
-			serialNumber = "999", validFrom = Instant.parse("2024-01-01T00:00:00Z"),
-			validTo = Instant.parse("2026-01-01T00:00:00Z"), keyUsages = emptyList(),
-			tokenInfo = TokenInfo(id = "pkcs11-XYZ", name = "Card", type = TokenType.PKCS11, requiresPin = true),
-		)
-
-		selectSigningKey(listOf(onlyKey), selectedUnknown) shouldBe onlyKey
 	}
 
 	test("listAvailableCertificates uses stored password for PIN token") {

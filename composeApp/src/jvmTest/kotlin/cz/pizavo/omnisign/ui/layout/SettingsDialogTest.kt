@@ -49,12 +49,15 @@ import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.action_save
 import omnisign.composeapp.generated.resources.customtl_build_button
 import omnisign.composeapp.generated.resources.err_config_password_name_invalid
+import omnisign.composeapp.generated.resources.err_config_password_store_failed
 import omnisign.composeapp.generated.resources.hint_password_stored
 import omnisign.composeapp.generated.resources.hint_password_stored_for_other_server
 import omnisign.composeapp.generated.resources.label_password
 import omnisign.composeapp.generated.resources.label_username
 import omnisign.composeapp.generated.resources.settings_backup_export_description
 import omnisign.composeapp.generated.resources.settings_backup_import_description
+import omnisign.composeapp.generated.resources.settings_error_proxy_password_not_stored
+import omnisign.composeapp.generated.resources.settings_error_proxy_password_not_stored_tsa_stored
 import omnisign.composeapp.generated.resources.settings_pkcs11_add_path_label
 import omnisign.composeapp.generated.resources.settings_proxy_bypass_label
 import omnisign.composeapp.generated.resources.settings_proxy_host_label
@@ -541,6 +544,21 @@ class SettingsDialogTest : FunSpec({
 			onNodeWithText("evil.example").assertExists()
 			onNodeWithText(reason).assertExists()
 			onNodeWithText(kept).assertDoesNotExist()
+		}
+	}
+
+	test("a proxy password that was not stored is reported with what became of the timestamp server's") {
+		val failure = ConfigurationError.passwordStoreFailed("The keyring is locked").text
+		val reason = getString(Res.string.err_config_password_store_failed)
+		for ((tsaPasswordStored, text) in mapOf(
+			false to getString(Res.string.settings_error_proxy_password_not_stored, reason),
+			true to getString(Res.string.settings_error_proxy_password_not_stored_tsa_stored, reason),
+		)) {
+			val error = SettingsError.ProxyPasswordNotStored(failure, tsaPasswordStored)
+
+			showSettings(SettingsCategory.Proxy, readOnly = false, state = GlobalConfigEditState(error = error)) {
+				onNodeWithText(text).assertExists()
+			}
 		}
 	}
 

@@ -18,13 +18,18 @@ internal fun nonAuthoritiesAmong(trusted: List<CertificateToken>): Set<String> =
 	trusted.groupBy { it.entityKey.asXmlId() }.filterValues { same -> same.none { it.mayIssueCertificates() } }.keys
 
 /**
- * Whether this certificate belongs to a certificate authority: its basic constraints say so, and its key
- * usage, when it has one, allows signing certificates. A certificate of version 1 or 2 has no extension that
- * could say either, so whoever trusts one decides (RFC 5280, 6.1.4 (k)).
+ * Whether this certificate, which the user trusts, belongs to a certificate authority. One of version 1 or 2
+ * has no extension that could say so, so whoever trusts it decides (RFC 5280, 6.1.4 (k)).
  */
-private fun CertificateToken.mayIssueCertificates(): Boolean =
-	certificate.version < FIRST_VERSION_WITH_EXTENSIONS ||
-		isCA && (certificate.keyUsage == null || checkKeyUsage(KeyUsageBit.KEY_CERT_SIGN))
+internal fun CertificateToken.mayIssueCertificates(): Boolean =
+	certificate.version < FIRST_VERSION_WITH_EXTENSIONS || isMarkedAsAuthority()
+
+/**
+ * Whether this certificate says that it belongs to a certificate authority: in its basic constraints, and in
+ * its key usage, when it has one, which then allows signing certificates.
+ */
+internal fun CertificateToken.isMarkedAsAuthority(): Boolean =
+	isCA && (certificate.keyUsage == null || checkKeyUsage(KeyUsageBit.KEY_CERT_SIGN))
 
 /**
  * The identifiers of the signatures, the timestamps and the revocation data that are trusted only because

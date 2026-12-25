@@ -79,6 +79,9 @@ enum class MessageKey {
 	/** A token does not answer, or another operation still uses it (arg: token name). */
 	SIGNING_TOKEN_NOT_ANSWERING,
 
+	/** The path of a token's PKCS#11 library keeps it from being loaded (arg: token name). */
+	SIGNING_LIBRARY_NOT_LOADABLE,
+
 	/** A certificate store of the operating system does not answer (arg: store name). */
 	SIGNING_STORE_NOT_ANSWERING,
 
@@ -114,6 +117,9 @@ enum class MessageKey {
 
 	/** No certificate matching the requested alias was found (arg: alias). */
 	SIGNING_NO_CERT_FOUND_FOR_ALIAS,
+
+	/** The requested alias names more than one certificate (args: alias, the certificates' own aliases and issuers). */
+	SIGNING_ALIAS_NOT_UNIQUE,
 
 	/** A PKCS#12 file holds more than one key, and no alias names the one to sign with. */
 	SIGNING_KEYSTORE_CERT_REQUIRED,
@@ -758,6 +764,9 @@ enum class MessageKey {
 	 * did not sign it itself. No arguments.
 	 */
 	VALIDATION_ISSUED_BY_NON_AUTHORITY,
+
+	/** Validation: an OCSP response was left out, as its signer may not answer for the certificate. No arguments. */
+	VALIDATION_OCSP_RESPONSE_DISREGARDED,
 
 	/** Validation: the signature's hash algorithm is disabled in the active configuration (arg: algorithm). */
 	VALIDATION_HASH_DISABLED,

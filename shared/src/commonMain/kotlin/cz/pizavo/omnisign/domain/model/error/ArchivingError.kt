@@ -67,7 +67,8 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 
 	/**
 	 * The input PDF is encrypted or password-protected, so the in-place modification an extension
-	 * requires is not possible. Supplying the document's password is out of scope for unattended
+	 * requires is not possible, and one that needs a password to open cannot be inspected for the
+	 * timestamp dialog either. Supplying the document's password is out of scope for unattended
 	 * renewal and archiving.
 	 */
 	data class EncryptedDocument(
@@ -81,7 +82,8 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 	 *
 	 * This is a structural pre-check (`DocumentInputErrorDetector.looksLikePdf`),
 	 * not a guarantee the body is well-formed; a header-bearing but otherwise unextendable document
-	 * surfaces as the generic [ExtensionFailed] instead.
+	 * surfaces as the generic [ExtensionFailed] instead. The inspection for the timestamp dialog
+	 * reports a PDF that is too damaged to open as this error too.
 	 */
 	data class MalformedDocument(
 		override val text: LocalizableText,

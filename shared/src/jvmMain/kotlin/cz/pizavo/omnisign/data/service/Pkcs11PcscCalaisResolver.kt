@@ -14,7 +14,6 @@ import javax.smartcardio.CardTerminal
 import javax.smartcardio.CardTerminals
 import kotlin.concurrent.thread
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * Windows-only resolver: maps the cards in connected PC/SC readers to their PKCS#11
@@ -54,7 +53,7 @@ class Pkcs11PcscCalaisResolver(
 	private val pcscRecovery: PcscContextRecovery = PcscContextRecovery(),
 	private val terminalsProvider: () -> CardTerminals? = pcscRecovery::openTerminals,
 	private val calaisCards: () -> Map<String, Map<String, Any>> = { readCalaisCards() },
-	private val readerTimeout: Duration = DEFAULT_READER_TIMEOUT,
+	private val readerTimeout: Duration = PcscCalls.DEFAULT_LIMIT,
 	private val expandVariables: (String) -> String = Kernel32Util::expandEnvironmentStrings,
 ) {
 
@@ -287,11 +286,6 @@ class Pkcs11PcscCalaisResolver(
 
 	private companion object {
 		val logger = KotlinLogging.logger {}
-
-		/**
-		 * How long listing the readers, and then each reader, may take by default: ten seconds.
-		 */
-		val DEFAULT_READER_TIMEOUT: Duration = 10.seconds
 
 		/**
 		 * The registry key, under `HKEY_LOCAL_MACHINE`, that holds a subkey for every smart card
