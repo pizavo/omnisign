@@ -34,9 +34,10 @@ import java.io.Serializable
  * revocation data and downloaded it, and the certificates that came with it may complete the chain of a
  * timestamp that proved nothing before. So the trust policy is applied to the data of this run as well.
  *
- * An OCSP answer whose signer may not answer for a certificate (see [refusedOcspAnswers]) is taken out of the
- * revocation data of that certificate while DSS judges, so that it counts under no policy, and is put back
- * for the report, which lists it as not accepted.
+ * An OCSP answer whose signer may not answer for a certificate (see [refusedOcspAnswers]), or whose signer's
+ * certificate was revoked (see [withAnswersOfRevokedResponders]), is taken out of the revocation data of that
+ * certificate while DSS judges, so that it counts under no policy, and is put back for the report, which lists
+ * it as not accepted.
  *
  * @param rejected The DSS identifiers of the tokens rejected in the first run.
  * @param rejectedIn The DSS identifiers of the tokens the trust policy rejects in the given data.

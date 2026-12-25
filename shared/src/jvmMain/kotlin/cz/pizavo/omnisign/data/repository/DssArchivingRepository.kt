@@ -996,8 +996,8 @@ class DssArchivingRepository(
 	}
 
 	/**
-	 * The OCSP answers in [data] that do not count because their signer may not answer for the certificate,
-	 * by the identifier of the certificate.
+	 * The OCSP answers in [data] that do not count because their signer may not answer for the certificate, or
+	 * because its own was revoked, by the identifier of the certificate.
 	 *
 	 * @param verifier The verifier that [data] was gathered with, for the trusted lists it trusts.
 	 * @param anchors The directly-trusted certificates [verifier] was built with.
@@ -1008,7 +1008,10 @@ class DssArchivingRepository(
 		anchors: List<ResolvedTrustAnchor>,
 	): Map<String, Set<String>> {
 		val rule = verifier.ocspResponderRule(anchors.map { DSSUtils.loadCertificate(it.der) to it.type })
-		return data.refusedOcspAnswers(rule, verifier.trustedCertSources)
+		return data.withAnswersOfRevokedResponders(
+			data.refusedOcspAnswers(rule, verifier.trustedCertSources),
+			TimestampWrapper::isIntactAndTrusted,
+		)
 	}
 
 	/** The revocation data embedded for [certificate], without what is [refused]. */

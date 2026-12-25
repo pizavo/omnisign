@@ -30,6 +30,14 @@ internal fun ValidationReport.rejectedTimestamps(): Set<String> =
 	allTimestamps().filter { it.policyUntrusted }.map { it.timestampId }.toSet()
 
 /**
+ * The DSS identifiers of the timestamps in this report, those of the signatures included, that passed and that
+ * the trust policy does not reject.
+ */
+internal fun ValidationReport.passedTimestamps(): Set<String> = allTimestamps()
+	.filter { it.indication == ValidationIndication.TOTAL_PASSED && !it.policyUntrusted }
+	.map { it.timestampId }.toSet()
+
+/**
  * This report with the verdicts of [rerun], the report on the same document in which what the trust policy
  * rejects is not trusted, its timestamps prove nothing and the OCSP answers that do not count are left out.
  * A [rejected] timestamp keeps the result, the mark and the message it has here; every signature and every
@@ -51,7 +59,7 @@ internal fun ValidationReport.rejectedTimestamps(): Set<String> =
  * @param unvouched The signatures, timestamps and revocation data that only a certificate which is no
  *   authority vouches for (see [vouchedForByNonAuthority]).
  * @param withoutAnswer The signatures and timestamps that rest on a certificate about which an OCSP answer
- *   does not count (see [refusedOcspAnswers]).
+ *   does not count (see [refusedOcspAnswers] and [withAnswersOfRevokedResponders]).
  * @throws NoSuchElementException When [rerun] lacks a signature or an accepted timestamp of this report,
  *   which would otherwise keep a verdict that may rest on a rejected timestamp.
  */

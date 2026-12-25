@@ -383,20 +383,31 @@ that a certificate is checked only against an authority that a trusted one vouch
 every result for the next answer. `OcspResponderRuleCostTest` counts the checks, and compares the rule
 with one that checks every certificate against every authority of its issuer's name.
 
-`DssValidationRepository` validates a document that holds any other answer a second
-time without it: `refusedOcspAnswers` finds those answers and `TrustPolicyExecutor` takes them out
-before DSS judges. A CRL needs no such rule, as DSS takes one only from the certificate's issuer.
+DSS wants revocation data about the signer of an answer, but its verdict does not ask what that data
+says. An answer signed with the stolen key of a responder would count for as long as the document lives,
+although its issuer revoked the responder. So `withAnswersOfRevokedResponders` refuses every answer of
+a revoked signer, whatever time the answer names, unless a valid timestamp from before the revocation
+covers it. A timestamp proves nothing by such an answer itself: the timestamps that count are gathered
+from none upwards, or a stolen responder key and a stolen key of a timestamp authority could vouch for
+each other. A signer that is trusted itself, or whose certificate carries `id-pkix-ocsp-nocheck`, is not
+asked about.
+
+`DssValidationRepository` validates a document that holds any answer refused by one of the two rules a
+second time without it: `refusedOcspAnswers` and `withAnswersOfRevokedResponders` find those answers and
+`TrustPolicyExecutor` takes them out before DSS judges. A CRL needs no such rule, as DSS takes one only
+from the certificate's issuer.
 
 The second run would come too late for newer revocation data, though. DSS downloads none for a
 certificate when the document holds an answer it calls acceptable and fresh, and asks for no CRL when a
 responder gave it an acceptable answer. So every verifier the factory builds gets an
 `OcspResponderVerifier`, a `RevocationDataVerifier` that calls an answer neither unless its signer
-passes the rule. DSS then goes on as if it did not have the answer, and its alerts say that newer data
-is missing when none can be had. It extends `WorkCheckingRevocationDataVerifier`, which checks the
-computing time described below and repeats the settings of `createDefaultRevocationDataVerifier()`, as
-that gives a class of its own that cannot be extended. `OcspResponderVerifierTest` compares them with
-DSS's. `NewerRevocationDataTest` counts the requests: honest documents cause the same ones as with DSS's
-own check.
+passes the rule and was not revoked. DSS's own check asks whether the signer's certificate was good when
+it is first known to exist, which an older answer of the same signer may prove. DSS then goes on as if
+it did not have the answer, and its alerts say that newer data is missing when none can be had. The
+class extends `WorkCheckingRevocationDataVerifier`, which checks the computing time described below and
+repeats the settings of `createDefaultRevocationDataVerifier()`, as that gives a class of its own that
+cannot be extended. `OcspResponderVerifierTest` compares them with DSS's. `NewerRevocationDataTest`
+counts the requests: honest documents cause the same ones as with DSS's own check.
 
 The check and `refusedOcspAnswers` have to agree. If the check let an answer count that the verdict
 then leaves out, nobody would have fetched the revocation list, and the report would say that no

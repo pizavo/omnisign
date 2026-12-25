@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.data.repository
 
 import eu.europa.esig.dss.enumerations.Context
+import eu.europa.esig.dss.enumerations.RevocationReason
 import eu.europa.esig.dss.enumerations.RevocationType
 import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.model.x509.X500PrincipalHelper
@@ -8,6 +9,7 @@ import eu.europa.esig.dss.spi.validation.ValidationContext
 import eu.europa.esig.dss.spi.x509.ListCertificateSource
 import eu.europa.esig.dss.spi.x509.TokenIssuerSelector
 import eu.europa.esig.dss.spi.x509.revocation.RevocationToken
+import eu.europa.esig.dss.spi.x509.tsp.TimestampToken
 import java.util.Date
 
 /**
@@ -24,6 +26,10 @@ import java.util.Date
  * downloaded, and the report would only say that nothing is known about the certificate. DSS does process
  * such a certificate once it takes it for the issuer of something, a downloaded revocation list for one,
  * which it may where an authority has several certificates. One that a trusted authority issued counts then.
+ *
+ * For the same reason an answer counts for nothing here when the certificate of its signer was revoked, unless a
+ * timestamp proves that the answer is older (see [withAnswersOfRevokedResponders]). DSS asks only whether the
+ * certificate was good when it is first known to exist, which an older answer of the same signer may prove.
  *
  * Everything else is checked as a [WorkCheckingRevocationDataVerifier] does, which is how DSS checks it by
  * default, within the computing time a document may take.
@@ -71,15 +77,48 @@ internal class OcspResponderVerifier(
 
 	/**
 	 * Whether [answer] is a revocation list, which DSS takes from the issuer of the certificate alone, or was
-	 * given by a [signer] that may answer for the certificate.
+	 * given by a [signer] that may answer for the certificate and that was not revoked by then.
 	 */
-	private fun mayCount(answer: RevocationToken<*>, signer: CertificateToken?): Boolean {
+	private fun mayCount(answer: RevocationToken<*>, signer: CertificateToken?): Boolean =
+		isAuthorised(answer, signer) && (signer == null || !isOutdated(answer, signer))
+
+	/** Whether [answer] is a revocation list, or was given by a [signer] that may answer for the certificate. */
+	private fun isAuthorised(answer: RevocationToken<*>, signer: CertificateToken?): Boolean {
 		val certificate = answer.relatedCertificate
 		if (answer.revocationType != RevocationType.OCSP || certificate == null) return true
 		DocumentWork.current()?.check()
 		if (signer == null) return false
 		processIssuerOf(signer, answer)
 		return rule.mayAnswer(signer, certificate, knownBeside(signer))
+	}
+
+	/**
+	 * Whether the certificate of the [signer] of [answer] was revoked and no timestamp proves that the answer is
+	 * older than that. A signer that needs no revocation data, as one that is trusted itself, is not asked about.
+	 */
+	private fun isOutdated(answer: RevocationToken<*>, signer: CertificateToken): Boolean {
+		val context = validation ?: return false
+		if (answer.revocationType != RevocationType.OCSP || isRevocationDataSkip(signer)) return false
+		context.addCertificateTokenForVerification(signer)
+		val revoked = context.getRevocationData(signer)
+			.filter { it.status?.isKnown == true && it.isValid && isAuthorised(it, signerOf(it)) }
+			.map {
+				val since = if (it.status.isRevoked) it.revocationDate else null
+				RevocationStatement(it.productionDate, since, it.reason == RevocationReason.CERTIFICATE_HOLD)
+			}.revokedSince() ?: return false
+		return context.processedTimestamps.none { timestamp ->
+			timestamp.generationTime.before(revoked) && timestamp.isValid && isTrusted(timestamp) &&
+				timestamp.timestampedReferences.any { it.objectId == answer.dssIdAsString }
+		}
+	}
+
+	/** Whether the certificate that signed [timestamp], or one above it, is trusted. */
+	private fun isTrusted(timestamp: TimestampToken): Boolean {
+		val seen = mutableSetOf<CertificateToken>()
+		val signer = TokenIssuerSelector(timestamp, processed()).issuer
+		return generateSequence(signer) { rule.issuerOf(it, knownBeside(it)) }
+			.takeWhile { seen.add(it) }
+			.any { trusted().isKnown(it) }
 	}
 
 	/** The certificates known by now, [signer] among them, which DSS processes when it takes its answer. */

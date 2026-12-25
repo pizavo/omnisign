@@ -1,7 +1,11 @@
 package cz.pizavo.omnisign.data.repository
 
 import cz.pizavo.omnisign.e2e.TestPki
+import eu.europa.esig.dss.enumerations.CertificateStatus
 import eu.europa.esig.dss.enumerations.Context
+import eu.europa.esig.dss.enumerations.RevocationReason
+import eu.europa.esig.dss.enumerations.RevocationType
+import eu.europa.esig.dss.enumerations.TimestampedObjectType
 import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.model.x509.X500PrincipalHelper
@@ -10,8 +14,11 @@ import eu.europa.esig.dss.spi.validation.RevocationDataVerifier
 import eu.europa.esig.dss.spi.validation.ValidationContext
 import eu.europa.esig.dss.spi.x509.CommonCertificateSource
 import eu.europa.esig.dss.spi.x509.ListCertificateSource
+import eu.europa.esig.dss.spi.x509.revocation.RevocationToken
 import eu.europa.esig.dss.spi.x509.revocation.crl.ExternalResourcesCRLSource
 import eu.europa.esig.dss.spi.x509.revocation.ocsp.OCSPToken
+import eu.europa.esig.dss.spi.x509.tsp.TimestampToken
+import eu.europa.esig.dss.spi.x509.tsp.TimestampedReference
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
@@ -209,6 +216,115 @@ class OcspResponderVerifierTest : FunSpec({
 
 		verifierWith(rule(asking), without).relyOn(token).toSet() shouldBe setOf(false)
 		verifierWith(rule(asking), with).relyOn(token).toSet() shouldBe setOf(true)
+		verifyOrder {
+			with.addCertificateTokenForVerification(token(asking))
+			with.getRevocationData(token(asking))
+		}
+	}
+
+	context("the certificate of the signer was revoked") {
+		val asking = lab.certificate("Asking responder", issuing, ocspSigning = true, noCheck = false)
+		val token = read(lab.ocspResponse(signer, issuing, asking))
+		val tsaRoot = lab.authority("TSA root")
+		val tsa = lab.authority("TSA", tsaRoot)
+		val stamper = lab.certificate("Stamper", tsa, timeStamping = true)
+		val stranger = lab.certificate("Stranger", timeStamping = true)
+
+		/**
+		 * What the issuer's list, or an answer of [answerer], says of the signer on the day [made]: that it was
+		 * revoked on the day [revoked], or without one that it is good.
+		 */
+		fun statement(
+			revoked: Int? = null,
+			made: Int = -1,
+			why: RevocationReason = RevocationReason.KEY_COMPROMISE,
+			valid: Boolean = true,
+			what: CertificateStatus = if (revoked == null) CertificateStatus.GOOD else CertificateStatus.REVOKED,
+			answerer: TestPki.Leaf? = null,
+		): RevocationToken<*> = mockk<OCSPToken> {
+			every { isValid } returns valid
+			every { status } returns what
+			every { reason } returns why.takeIf { revoked != null }
+			every { revocationDate } returns revoked?.let { lab.day(it) }
+			every { productionDate } returns lab.day(made)
+			every { revocationType } returns if (answerer == null) RevocationType.CRL else RevocationType.OCSP
+			every { relatedCertificate } returns token(asking)
+			every { issuerCertificateToken } returns answerer?.let { token(it) }
+			every { publicKeyOfTheSigner } returns null
+		}
+
+		/** A timestamp of [authority] from the day [made] that covers the answer [covered]. */
+		fun timestamp(
+			made: Int = -6,
+			valid: Boolean = true,
+			authority: TestPki.Leaf? = stamper,
+			covered: String = token.dssIdAsString,
+		): TimestampToken = mockk {
+			every { generationTime } returns lab.day(made)
+			every { isValid } returns valid
+			every { creationDate } returns lab.day(made)
+			every { issuerX500Principal } returns null
+			every { isSignedBy(any<CertificateToken>()) } answers {
+				firstArg<CertificateToken>() == authority?.let { token(it) }
+			}
+			every { timestampedReferences } returns listOf(
+				TimestampedReference("C-1", TimestampedObjectType.CERTIFICATE),
+				TimestampedReference(covered, TimestampedObjectType.REVOCATION),
+			)
+		}
+
+		/** Whether DSS may take the answer for fresh when it knows these [statements] and [timestamps]. */
+		fun taken(statements: List<RevocationToken<*>>, vararg timestamps: TimestampToken): Boolean {
+			val validation = validation(issuing, stranger, stamper, tsa, tsaRoot)
+			every { validation.getRevocationData(token(asking)) } returns statements
+			every { validation.processedTimestamps } returns timestamps.toSet()
+			return verifierWith(rule(asking, responder), validation, tsaRoot)
+				.isRevocationDataFresh(token, lab.day(-1), Context.SIGNATURE)
+		}
+
+		val revoked = listOf(statement(revoked = -5))
+
+		test("its answer counts for nothing, also where DSS asks about a day before that, unless it is proven older") {
+			val list = ExternalResourcesCRLSource(
+				InMemoryDocument(lab.revocationList(issuing, 0, asking to lab.day(-5))),
+			).getRevocationToken(token(asking), token(issuing))
+			val validation = validation(issuing)
+			every { validation.getRevocationData(token(asking)) } returns listOf(list)
+			every { validation.processedCertificates } returns setOf(token(issuing), token(tsa), token(stamper))
+			val answerer = token.issuerCertificateToken
+
+			listOf(emptySet<TimestampToken>() to false, setOf(timestamp()) to true).forEach { (timestamps, counts) ->
+				every { validation.processedTimestamps } returns timestamps
+				verifierWith(rule(asking), validation, tsaRoot)
+					.isAcceptable(token, answerer, listOf(answerer, token(issuing)), lab.day(-7)) shouldBe counts
+			}
+		}
+
+		test("what is not known, not valid or not for its signer to say does not revoke it") {
+			val hold = RevocationReason.CERTIFICATE_HOLD
+
+			taken(emptyList()) shouldBe true
+			taken(listOf(statement())) shouldBe true
+			taken(revoked) shouldBe false
+			taken(listOf(statement(), statement(revoked = -5))) shouldBe false
+			taken(listOf(statement(revoked = -5, valid = false))) shouldBe true
+			taken(listOf(statement(revoked = -5, what = CertificateStatus.UNKNOWN))) shouldBe true
+			taken(listOf(statement(revoked = -5, answerer = responder))) shouldBe false
+			taken(listOf(statement(revoked = -5, answerer = signer))) shouldBe true
+			taken(listOf(statement(revoked = -5, made = -4, why = hold), statement())) shouldBe true
+			taken(listOf(statement(revoked = -5, made = -4, why = hold))) shouldBe false
+		}
+
+		test("a valid timestamp of a trusted authority from before that proves that the answer is older") {
+			taken(revoked, timestamp()) shouldBe true
+			taken(revoked, timestamp(made = -4), timestamp()) shouldBe true
+			taken(revoked, timestamp(made = -4)) shouldBe false
+			taken(revoked, timestamp(valid = false)) shouldBe false
+			taken(revoked, timestamp(covered = "R-another")) shouldBe false
+			taken(revoked, timestamp(authority = null)) shouldBe false
+			taken(revoked, timestamp(authority = stranger)) shouldBe false
+			taken(revoked, timestamp(authority = tsaRoot)) shouldBe true
+		}
 	}
 
 	test("the rule gets what DSS has processed and what is trusted, and nothing that merely lies about") {

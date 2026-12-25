@@ -292,7 +292,7 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 	/**
 	 * What [responder] answers when asked about [subject], which [issuer] issued: that its certificate is good,
 	 * or what [status] says. The answer comes with the certificates of the responder and of [alongside], or
-	 * with none when it is [bare], and says that it was made on the day [made].
+	 * with none when it is [bare], and says that it was made on the day [made], about what was known at [asOf].
 	 */
 	fun ocspResponse(
 		subject: TestPki.Leaf,
@@ -302,13 +302,14 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 		alongside: List<TestPki.Leaf> = emptyList(),
 		bare: Boolean = false,
 		made: Date = day(0),
+		asOf: Date = day(0),
 	): ByteArray {
 		val digest = JcaDigestCalculatorProviderBuilder().build().get(CertificateID.HASH_SHA1)
 		val id = CertificateID(digest, JcaX509CertificateHolder(issuer.certificate), subject.certificate.serialNumber)
 		val certificates = (listOf(responder) + alongside).map { JcaX509CertificateHolder(it.certificate) }
 		val contentSigner = JcaContentSignerBuilder("SHA256withRSA").build(responder.privateKey)
 		val response = BasicOCSPRespBuilder(RespID(certificates.first().subject))
-			.addResponse(id, status, day(0), day(30))
+			.addResponse(id, status, asOf, day(30))
 			.build(contentSigner, certificates.takeUnless { bare }?.toTypedArray(), made)
 		return OCSPRespBuilder().build(OCSPRespBuilder.SUCCESSFUL, response).encoded
 	}

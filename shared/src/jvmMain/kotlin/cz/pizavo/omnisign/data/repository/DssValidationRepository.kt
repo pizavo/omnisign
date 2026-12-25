@@ -293,13 +293,17 @@ class DssValidationRepository(
 
 			val responderRule = cv.ocspResponderRule(storedCertificates)
 
-			/** The OCSP answers in [data] that do not count, by the certificate they report on. */
-			fun refusedIn(data: DiagnosticData): Map<String, Set<String>> =
-				data.refusedOcspAnswers(responderRule, cv.trustedCertSources)
-
 			val (reports, dssVerdicts) = judge()
 			val unvouched = unvouchedIn(reports.diagnosticData)
 			val rejected = dssVerdicts.rejectedTimestamps() - unvouched
+			val valid = dssVerdicts.passedTimestamps() - unvouched
+
+			/** The OCSP answers in [data] that do not count, by the certificate they report on. */
+			fun refusedIn(data: DiagnosticData): Map<String, Set<String>> =
+				data.withAnswersOfRevokedResponders(
+					data.refusedOcspAnswers(responderRule, cv.trustedCertSources),
+				) { it.id in valid }
+
 			val distrusted = rejected + unvouched
 			val refused = refusedIn(reports.diagnosticData)
 			val report = if (distrusted.isEmpty() && refused.isEmpty()) {
