@@ -22,6 +22,13 @@ class DocumentRequestsConfigValidatorTest : FunSpec({
 		DocumentRequestsConfig(total = 1).perClient shouldBe 1
 	}
 
+	test("the largest number is a limit like any other, and one client may have half of it") {
+		val config = DocumentRequestsConfig(total = Int.MAX_VALUE)
+
+		config.perClient shouldBe 1_073_741_824
+		shouldNotThrowAny { validateDocumentRequestsConfig(config) }
+	}
+
 	test("accepts the defaults, a single document at a time, and as many for one client as for all") {
 		shouldNotThrowAny {
 			validateDocumentRequestsConfig(DocumentRequestsConfig())

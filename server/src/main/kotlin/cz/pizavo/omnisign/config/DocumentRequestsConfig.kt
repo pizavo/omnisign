@@ -19,5 +19,5 @@ package cz.pizavo.omnisign.config
  */
 data class DocumentRequestsConfig(
 	val total: Int = 100,
-	val perClient: Int = (total + 1) / 2,
+	val perClient: Int = total - total / 2,
 )
