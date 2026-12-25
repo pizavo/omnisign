@@ -998,7 +998,7 @@ class DssArchivingRepository(
 
 	/**
 	 * The OCSP answers in [data] that do not count because their signer may not answer for the certificate, or
-	 * because its own was revoked, by the identifier of the certificate.
+	 * because its own was revoked or that of the key it answers by, by the identifier of the certificate.
 	 *
 	 * @param verifier The verifier that [data] was gathered with, for the trusted lists it trusts.
 	 * @param anchors The directly-trusted certificates [verifier] was built with.
@@ -1013,8 +1013,10 @@ class DssArchivingRepository(
 		val newest by lazy {
 			data.newestAcceptableData(EtsiValidationPolicyFactory().loadDefaultValidationPolicy())
 		}
+		val rule = verifier.ocspResponderRule(stored)
 		return data.withAnswersOfRevokedResponders(
-			data.refusedOcspAnswers(verifier.ocspResponderRule(stored), verifier.trustedCertSources),
+			data.refusedOcspAnswers(rule, verifier.trustedCertSources),
+			data.renewedKeysBehindAnswers(rule, verifier.trustedCertSources),
 			{ newest(it) },
 		) { it.isIntactAndTrusted(authorities) }.refused
 	}

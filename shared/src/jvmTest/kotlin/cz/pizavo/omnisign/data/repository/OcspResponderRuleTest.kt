@@ -3,10 +3,14 @@ package cz.pizavo.omnisign.data.repository
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.e2e.TestPki
 import eu.europa.esig.dss.model.x509.CertificateToken
+import eu.europa.esig.dss.model.x509.X500PrincipalHelper
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
+import org.bouncycastle.asn1.x509.BasicConstraints
+import java.util.Date
 
 /**
  * Verifies whom [OcspResponderRule] lets answer for a certificate: its issuer, a marked responder of the
@@ -34,8 +38,25 @@ class OcspResponderRuleTest : FunSpec({
 	fun responder(name: String, issuer: TestPki.Leaf?) = lab.certificate(name, issuer, ocspSigning = true)
 
 	/**
-	 * Whether [answerer] may answer for [subject] when the user trusts [stored] and a trusted list names
-	 * [listed], and the certificates of [more] are known beside the usual ones.
+	 * What the rule says to [question] when the user trusts [stored] and a trusted list names [listed], and the
+	 * certificates of [more] are known beside the usual ones.
+	 */
+	fun <T> asked(
+		stored: List<Pair<TestPki.Leaf, TrustedCertificateType>>,
+		listed: List<TestPki.Leaf>,
+		more: List<TestPki.Leaf>,
+		question: OcspResponderRule.((X500PrincipalHelper) -> Collection<CertificateToken>) -> T,
+	): T {
+		val onList = listed.map { it.token() }
+		val known = (everybody + more + stored.map { it.first } + listed).map { it.token() }
+		return OcspResponderRule(stored.map { (owner, type) -> owner.token() to type }) { certificate ->
+			onList.filter { it.entityKey == certificate.entityKey }
+		}.question { name -> known.filter { it.subject.principal == name.principal } }
+	}
+
+	/**
+	 * Whether [answerer] may answer for [subject] in an answer that was [made] then, when the user trusts [stored]
+	 * and a trusted list names [listed], and the certificates of [more] are known beside the usual ones.
 	 */
 	fun mayAnswer(
 		answerer: TestPki.Leaf,
@@ -43,15 +64,8 @@ class OcspResponderRuleTest : FunSpec({
 		stored: List<Pair<TestPki.Leaf, TrustedCertificateType>> = listOf(root to ca, otherRoot to ca),
 		listed: List<TestPki.Leaf> = emptyList(),
 		more: List<TestPki.Leaf> = emptyList(),
-	): Boolean {
-		val onList = listed.map { it.token() }
-		val known = (everybody + more + answerer + stored.map { it.first } + listed).map { it.token() }
-		return OcspResponderRule(stored.map { (owner, type) -> owner.token() to type }) { certificate ->
-			onList.filter { it.entityKey == certificate.entityKey }
-		}.mayAnswer(answerer.token(), subject.token()) { name ->
-			known.filter { it.subject.principal == name.principal }
-		}
-	}
+		made: Date = Date(),
+	): Boolean = asked(stored, listed, more + answerer) { mayAnswer(answerer.token(), subject.token(), made, it) }
 
 	test("the issuer may answer itself, and no other authority may, not even one above it") {
 		mayAnswer(issuing) shouldBe true
@@ -255,6 +269,91 @@ class OcspResponderRuleTest : FunSpec({
 		mayAnswer(answerer, listed = listOf(renewedRoot), more = more) shouldBe true
 		mayAnswer(answerer, more = more) shouldBe false
 		mayAnswer(renewedRoot, subject = issuing, more = more) shouldBe false
+	}
+
+	/** The certificate of the authority called [name] that [issuer] issued and that expired two days ago. */
+	fun expired(name: String, issuer: TestPki.Leaf?) =
+		lab.certificate(name, issuer, BasicConstraints(true), lab.authorityUsage, until = lab.day(-2))
+
+	test("a renewed key counts for nothing once its certificate has expired, unless that one is trusted itself") {
+		val old = expired("Issuing CA", root)
+		val more = listOf(old)
+		val late = lab.day(-1)
+
+		listOf(old, responder("Responder", old)).forEach { answerer ->
+			withClue(answerer.certificate) {
+				mayAnswer(answerer, more = more, made = late) shouldBe false
+				mayAnswer(answerer, more = more, made = lab.day(-3)) shouldBe true
+				mayAnswer(answerer, more = more, made = old.certificate.notAfter) shouldBe true
+				mayAnswer(answerer, stored = listOf(root to ca, old to ca), more = more, made = late) shouldBe true
+				mayAnswer(answerer, listed = listOf(root, old), more = more, made = late) shouldBe true
+			}
+		}
+	}
+
+	test("whether the issuer or a trusted authority had expired is not for the rule to say") {
+		val oldRoot = expired("Old root", null)
+		val oldIssuer = expired("Old issuer", oldRoot)
+		val subject = lab.certificate("Old signer", oldIssuer)
+
+		listOf(oldIssuer, responder("Responder", oldIssuer), responder("Responder", oldRoot)).forEach { answerer ->
+			withClue(answerer.certificate) {
+				mayAnswer(
+					answerer,
+					subject,
+					stored = listOf(oldRoot to ca),
+					more = listOf(oldIssuer),
+					made = lab.day(-1),
+				) shouldBe true
+			}
+		}
+	}
+
+	/** The certificates of a renewed key by which alone [answerer] may answer for the signer. */
+	fun behind(
+		answerer: TestPki.Leaf,
+		stored: List<Pair<TestPki.Leaf, TrustedCertificateType>> = listOf(root to ca, otherRoot to ca),
+		listed: List<TestPki.Leaf> = emptyList(),
+		more: List<TestPki.Leaf> = emptyList(),
+		made: Date = Date(),
+	): List<CertificateToken> =
+		asked(stored, listed, more + answerer) { renewedKeysBehind(answerer.token(), signer.token(), made, it) }
+
+	test("the certificates of a renewed key are told when a signer may answer by that key alone") {
+		val renewed = lab.authority("Issuing CA", root)
+		val again = lab.authority("Issuing CA", issuing, key = lab.keyOf(renewed))
+		val another = lab.authority("Issuing CA", root)
+		val copy = lab.certificate("Issuing CA", noCheck = true, key = lab.keyOf(renewed))
+
+		listOf(renewed, copy, responder("Responder", renewed)).forEach { answerer ->
+			withClue(answerer.certificate) {
+				behind(answerer, more = listOf(renewed, another)) shouldBe listOf(renewed.token())
+				behind(answerer, more = listOf(renewed, again, another)) shouldContainExactlyInAnyOrder
+					listOf(renewed.token(), again.token())
+			}
+		}
+	}
+
+	test("no key is told of a signer that the issuer or a trusted authority vouches for, or nobody") {
+		val renewed = lab.authority("Issuing CA", root)
+		val answerer = responder("Responder", renewed)
+		val more = listOf(renewed)
+		val local = responder("Local responder", null)
+		val reissued = lab.authority("Issuing CA", otherRoot, key = lab.keyOf(issuing))
+		val old = expired("Issuing CA", root)
+
+		listOf(issuing, reissued, responder("Responder", issuing), responder("Responder", root), local).forEach {
+			withClue(it.certificate) { behind(it, more = more + reissued) shouldBe emptyList() }
+		}
+		listOf(ca, any, tsa).forEach { type ->
+			withClue(type) {
+				behind(answerer, stored = listOf(root to ca, renewed to type), more = more) shouldBe emptyList()
+			}
+		}
+		behind(answerer, listed = listOf(renewed), more = more) shouldBe emptyList()
+		behind(answerer, stored = listOf(root to ca, answerer to ca), more = more) shouldBe emptyList()
+		behind(answerer, listed = listOf(answerer), more = more) shouldBe emptyList()
+		behind(responder("Responder", old), more = listOf(old), made = lab.day(-1)) shouldBe emptyList()
 	}
 
 	test("a renewed key counts for one step only") {

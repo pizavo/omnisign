@@ -14,6 +14,7 @@ import io.kotest.matchers.shouldBe
 import org.bouncycastle.asn1.x509.BasicConstraints
 import java.security.KeyPairGenerator
 import java.security.PublicKey
+import java.util.Date
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.minutes
 
@@ -46,11 +47,14 @@ class OcspResponderRuleCostTest : FunSpec({
 					BasicConstraints(random.nextInt(6) > 0),
 					lab.authorityUsage,
 					ocspSigning = isResponder,
+					until = lab.day(random.nextInt(-1, 4)),
 					key = lab.keyOf(holder),
 				)
 			}
 			val pool = (certificates + holders).map { CertificateToken(it.certificate) }
 			val decisions = mutableListOf<Boolean>()
+			val renewedKeys = mutableListOf<Int>()
+			val made = lab.day(0)
 
 			repeat(300) { round ->
 				val known = pool.shuffled(random).take(random.nextInt(4, 14))
@@ -64,9 +68,13 @@ class OcspResponderRuleCostTest : FunSpec({
 				known.forEach { signer ->
 					known.forEach { certificate ->
 						withClue("round $round, ${known.indexOf(signer)} answers for ${known.indexOf(certificate)}") {
-							val decision = rule.mayAnswer(signer, certificate, named(known))
-							decision shouldBe plain.mayAnswer(signer, certificate)
+							val decision = rule.mayAnswer(signer, certificate, made, named(known))
+							decision shouldBe plain.mayAnswer(signer, certificate, made)
 							decisions += decision
+
+							val behind = rule.renewedKeysBehind(signer, certificate, made, named(known))
+							behind.toSet() shouldBe plain.renewedKeysBehind(signer, certificate, made)
+							renewedKeys += behind.size
 						}
 					}
 				}
@@ -74,6 +82,8 @@ class OcspResponderRuleCostTest : FunSpec({
 
 			decisions.count { it } shouldBeGreaterThan 1000
 			decisions.count { !it } shouldBeGreaterThan 1000
+			renewedKeys.count { it > 0 } shouldBeGreaterThan 50
+			renewedKeys.count { it > 1 } shouldBeGreaterThan 0
 		}
 
 	test("no more signatures are checked than there are certificates, however many answers there are")
@@ -109,9 +119,12 @@ class OcspResponderRuleCostTest : FunSpec({
 			).flatten().map { counted(it) }
 			val rule = OcspResponderRule(listOf(counted(root) to TrustedCertificateType.CA)) { emptyList() }
 
-			/** Whether a responder of [issuer] may answer for the signer. */
-			fun mayAnswer(issuer: TestPki.Leaf): Boolean =
-				rule.mayAnswer(counted(lab.certificate("Responder", issuer, ocspSigning = true)), signer, named(known))
+			/** Whether a responder of [issuer] may answer for the signer. No renewed key is behind any. */
+			fun mayAnswer(issuer: TestPki.Leaf): Boolean {
+				val responder = counted(lab.certificate("Responder", issuer, ocspSigning = true))
+				rule.renewedKeysBehind(responder, signer, Date(), named(known)) shouldBe emptyList()
+				return rule.mayAnswer(responder, signer, Date(), named(known))
+			}
 
 			repeat(3) {
 				mayAnswer(nobody) shouldBe false

@@ -67,7 +67,7 @@ class OcspResponderVerifierTest : FunSpec({
 	/** A rule that says that [allowed] signers may answer, and otherwise is the real one. */
 	fun rule(vararg allowed: TestPki.Leaf): OcspResponderRule = spyk(OcspResponderRule(emptyList()) { emptyList() }) {
 		val signers = allowed.map { token(it) }
-		every { mayAnswer(any(), any(), any()) } answers { firstArg<CertificateToken>() in signers }
+		every { mayAnswer(any(), any(), any(), any()) } answers { firstArg<CertificateToken>() in signers }
 	}
 
 	/** A source of certificates that holds those of [leaves]. */
@@ -398,6 +398,46 @@ class OcspResponderVerifierTest : FunSpec({
 			verifierWith(rule(asking, responder), validation, tsaRoot).takeTheAnswer() shouldBe true
 		}
 
+		test("nor does it while the key behind the responder that vouches for its authority was revoked") {
+			val renewed = lab.authority("Issuing CA", issuing)
+			val under = lab.certificate("New responder", renewed, ocspSigning = true)
+			val vouched = statement(made = -3, answerer = under)
+
+			listOf(revoked to false, listOf(statement()) to true).forEach { (ofKey, proves) ->
+				val validation = knowing(revoked, timestamp(), revokedStamper = stamper, ofStamper = listOf(vouched))
+				every { validation.processedCertificates } returns
+					listOf(issuing, renewed, stamper, tsa, tsaRoot).map { token(it) }.toSet()
+				every { validation.getRevocationData(token(renewed)) } returns ofKey
+
+				verifierWith(rule(asking, under), validation, tsaRoot).takeTheAnswer() shouldBe proves
+			}
+		}
+
+		test("the first revocation decides when the key behind the signer was revoked as well") {
+			val renewed = lab.authority("Issuing CA", issuing)
+			val under = lab.certificate("New responder", renewed, ocspSigning = true, noCheck = false)
+			val byKey = read(lab.ocspResponse(signer, issuing, under))
+
+			/** Whether the answer counts when a timestamp from the day [stamped] covers it. */
+			fun counts(ofSigner: Int?, ofKey: Int?, stamped: Int): Boolean {
+				val validation = validation(issuing, renewed, stamper, tsa, tsaRoot)
+				every { validation.getRevocationData(token(under)) } returns listOf(statement(revoked = ofSigner))
+				every { validation.getRevocationData(token(renewed)) } returns listOf(statement(revoked = ofKey))
+				every { validation.processedTimestamps } returns
+					setOf(timestamp(made = stamped, covered = byKey.dssIdAsString))
+				return verifierWith(rule(under), validation, tsaRoot)
+					.isRevocationDataFresh(byKey, lab.day(-1), Context.SIGNATURE)
+			}
+
+			counts(null, null, stamped = -1) shouldBe true
+			listOf(-5 to -3, -3 to -5, null to -5, -5 to null).forEach { (ofSigner, ofKey) ->
+				withClue(ofSigner to ofKey) {
+					counts(ofSigner, ofKey, stamped = -4) shouldBe false
+					counts(ofSigner, ofKey, stamped = -6) shouldBe true
+				}
+			}
+		}
+
 		test("after two verdicts that disagree no timestamp proves anything") {
 			val timestamps = List(4) { timestamp(identifier = "T-${it + 1}") }.toTypedArray()
 			val verifier = verifierWith(rule(asking, responder), knowing(revoked, *timestamps), tsaRoot)
@@ -461,12 +501,14 @@ class OcspResponderVerifierTest : FunSpec({
 		/**
 		 * An operation that finds a [list] online, and an [ocspAnswer] before it, which tell of [about].
 		 *
-		 * @property about The signer of [ofSigner].
-		 * @property ofSigner The answer whose signer is in question.
+		 * @property about The certificate in question.
+		 * @property by The signer of [ofSigner], when that is another.
+		 * @property ofSigner The answer that rests on the certificate.
 		 */
 		class Operation(
 			val about: TestPki.Leaf = asking,
-			val ofSigner: OCSPToken = read(lab.ocspResponse(signer, issuing, about)),
+			val by: TestPki.Leaf = about,
+			val ofSigner: OCSPToken = read(lab.ocspResponse(signer, issuing, by)),
 			ocspAnswer: () -> OCSPToken? = { null },
 			list: () -> CRLToken?,
 		) {
@@ -501,7 +543,7 @@ class OcspResponderVerifierTest : FunSpec({
 			): Boolean {
 				val held = statements.toMutableList()
 				var given = false
-				val validation = validation(issuing, stamper, revokedStamper, tsaRoot)
+				val validation = validation(issuing, about, stamper, revokedStamper, tsaRoot)
 				every { validation.addCertificateTokenForVerification(token(about)) } answers { given = true }
 				every { validation.currentTime } returns Date()
 				every { validation.processedTimestamps } returns timestamps.toSet()
@@ -514,7 +556,7 @@ class OcspResponderVerifierTest : FunSpec({
 				every { validation.addRevocationTokenForVerification(any()) } answers {
 					held += firstArg<RevocationToken<*>>()
 				}
-				val verifier = verifierWith(rule(about, responder), validation, issuing, tsaRoot, online = sources)
+				val verifier = verifierWith(rule(by, responder), validation, issuing, tsaRoot, online = sources)
 				return List(2) { verifier.isRevocationDataFresh(ofSigner, lab.day(-9), Context.SIGNATURE) }
 					.distinct().single()
 			}
@@ -568,6 +610,29 @@ class OcspResponderVerifierTest : FunSpec({
 			}
 		}
 
+		test("it is asked for about the key behind the signer as well, whatever the signer's certificate says") {
+			val renewed = lab.authority("Issuing CA", issuing)
+			val copy = lab.certificate("Issuing CA", noCheck = true, key = lab.keyOf(renewed))
+			val under = lab.certificate("New responder", renewed, ocspSigning = true)
+
+			listOf(renewed, copy, under).forEach { answerer ->
+				/** Whether the answer counts when a timestamp from the day [stamped] covers it, if from any. */
+				fun counts(stamped: Int?, vararg revoked: Pair<TestPki.Leaf, Date>): Boolean {
+					val operation = Operation(renewed, answerer) { list(0, *revoked, about = renewed) }
+					val timestamps = listOfNotNull(stamped).map { operation.timestamp(lab.day(it)) }
+					return operation.counts(listOf(list(-5, about = renewed)), *timestamps.toTypedArray())
+						.also { operation.asked shouldBe listOf("OCSP", "CRL") }
+				}
+
+				withClue(answerer.certificate) {
+					counts(null) shouldBe true
+					counts(null, renewed to lab.day(-3)) shouldBe false
+					counts(-2, renewed to lab.day(-3)) shouldBe false
+					counts(-4, renewed to lab.day(-3)) shouldBe true
+				}
+			}
+		}
+
 		test("it also tells whether a timestamp still proves the age of the answer") {
 			val vouched = mockk<OCSPToken> {
 				every { status } returns CertificateStatus.GOOD
@@ -608,8 +673,9 @@ class OcspResponderVerifierTest : FunSpec({
 			val answer = read(lab.ocspResponse(signer, issuing, expired, made = lab.day(-2), asOf = lab.day(-2)))
 			val before = listOf(list(-3, about = expired))
 
-			Operation(expired, answer) { list(0, about = expired, silent = true) }.counts(before) shouldBe true
-			Operation(expired, answer) { list(0, expired to lab.day(-4), about = expired, silent = true) }
+			Operation(expired, ofSigner = answer) { list(0, about = expired, silent = true) }
+				.counts(before) shouldBe true
+			Operation(expired, ofSigner = answer) { list(0, expired to lab.day(-4), about = expired, silent = true) }
 				.counts(before) shouldBe false
 		}
 	}
@@ -682,7 +748,7 @@ class OcspResponderVerifierTest : FunSpec({
 		val answerer = token(responder)
 		val known = slot<(X500PrincipalHelper) -> Collection<CertificateToken>>()
 		val rule = rule()
-		every { rule.mayAnswer(token(responder), token(signer), capture(known)) } returns true
+		every { rule.mayAnswer(token(responder), token(signer), token.productionDate, capture(known)) } returns true
 		val validation = validation(processed, issuing, unused = sourceOf(inDocument))
 
 		verifierWith(rule, validation, trusted)

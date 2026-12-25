@@ -303,6 +303,7 @@ class DssValidationRepository(
 			fun countingIn(data: DiagnosticData, valid: Set<String>): CountingEvidence =
 				data.withAnswersOfRevokedResponders(
 					data.refusedOcspAnswers(responderRule, cv.trustedCertSources),
+					data.renewedKeysBehindAnswers(responderRule, cv.trustedCertSources),
 					data.newestAcceptableData(policy),
 				) { it.id in valid }
 

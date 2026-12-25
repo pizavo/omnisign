@@ -31,16 +31,23 @@ import java.util.Date
  * A signer whose certificate carries `id-pkix-ocsp-nocheck` is not asked about, since its issuer says so (RFC 6960,
  * section 4.2.2.2.1), nor is one that is trusted itself.
  *
+ * Nor does DSS ask what the data on an authority above the signer says. When the signer may answer only by a renewed
+ * key of the certificate's issuer, the certificates of that key [behind] the answer are asked about like the signer,
+ * whatever the signer's own certificate says. Of the other authorities, one is trusted, and the issuer is judged with
+ * the certificate itself.
+ *
  * @param refused The answers whose signer may not answer for the certificate (see [refusedOcspAnswers]).
+ * @param behind The certificates one of which has to be good for an answer to count (see [renewedKeysBehindAnswers]).
  * @param newest What DSS's verdict goes by for a certificate (see [newestAcceptableData]).
  * @param valid Whether a timestamp is valid, apart from what the answers say.
  */
 internal fun DiagnosticData.withAnswersOfRevokedResponders(
 	refused: Map<String, Set<String>>,
+	behind: (CertificateRevocationWrapper, CertificateWrapper) -> List<CertificateWrapper>,
 	newest: (CertificateWrapper) -> CertificateRevocationWrapper?,
 	valid: (TimestampWrapper) -> Boolean,
 ): CountingEvidence {
-	val doubtful = answersOfRevokedResponders(refused)
+	val doubtful = answersOfRevokedResponders(refused, behind)
 	val candidates = timestampList.filter(valid)
 	var proofs = emptyList<TimestampWrapper>()
 	while (true) {
@@ -51,7 +58,7 @@ internal fun DiagnosticData.withAnswersOfRevokedResponders(
 		}
 		val next = candidates.filterNot { it.restsOn(all, newest) }
 		if (next.size == proofs.size) {
-			if (all != refused) return withAnswersOfRevokedResponders(all, newest, valid)
+			if (all != refused) return withAnswersOfRevokedResponders(all, behind, newest, valid)
 			return CountingEvidence(refused, proofs.map { it.id }.toSet())
 		}
 		proofs = next
@@ -86,30 +93,39 @@ internal fun TimestampWrapper.isIntactAndTrusted(authorities: TimestampAuthority
 		authorities.mayStateTime(chain.map { DSSUtils.loadCertificate(it.binaries ?: return false) })
 }
 
-/** The OCSP answers that are not [refused] and whose signer's certificate was revoked at some time. */
-private fun DiagnosticData.answersOfRevokedResponders(refused: Map<String, Set<String>>): List<DoubtfulAnswer> =
-	usedCertificates.flatMap { certificate ->
-		certificate.certificateRevocationData
-			.filter { it.revocationType == RevocationType.OCSP && it.id !in refused[certificate.id].orEmpty() }
-			.mapNotNull { answer ->
-				answer.signingCertificate?.revokedSince(refused)?.let { DoubtfulAnswer(certificate.id, answer.id, it) }
-			}
-	}
+/**
+ * The OCSP answers that are not [refused] and whose signer's certificate was revoked at some time, or all of those
+ * [behind] them.
+ */
+private fun DiagnosticData.answersOfRevokedResponders(
+	refused: Map<String, Set<String>>,
+	behind: (CertificateRevocationWrapper, CertificateWrapper) -> List<CertificateWrapper>,
+): List<DoubtfulAnswer> = usedCertificates.flatMap { certificate ->
+	certificate.certificateRevocationData
+		.filter { it.revocationType == RevocationType.OCSP && it.id !in refused[certificate.id].orEmpty() }
+		.mapNotNull { answer ->
+			val signerRevoked = answer.signingCertificate?.revokedSince(refused)
+			val keyRevoked = behind(answer, certificate).map { it.saidToBeRevokedSince(refused) }.allRevokedSince()
+			listOfNotNull(signerRevoked, keyRevoked).minOrNull()?.let { DoubtfulAnswer(certificate.id, answer.id, it) }
+		}
+}
 
 /**
  * Since when this certificate is revoked, or `null` when nothing but a [refused] answer says that it is, or when
  * nobody has to ask.
  */
-private fun CertificateWrapper.revokedSince(refused: Map<String, Set<String>>): Date? {
-	if (isTrusted || isIdPkixOcspNoCheck) return null
-	return certificateRevocationData
+private fun CertificateWrapper.revokedSince(refused: Map<String, Set<String>>): Date? =
+	if (isTrusted || isIdPkixOcspNoCheck) null else saidToBeRevokedSince(refused)
+
+/** Since when this certificate is revoked, or `null` when nothing but a [refused] answer says that it is. */
+private fun CertificateWrapper.saidToBeRevokedSince(refused: Map<String, Set<String>>): Date? =
+	certificateRevocationData
 		.filter { it.isKnown && it.isSignatureValid && it.id !in refused[id].orEmpty() }
 		.map {
 			val revoked = if (it.isRevoked) it.revocationDate else null
 			RevocationStatement(it.productionDate, revoked, it.reason == RevocationReason.CERTIFICATE_HOLD)
 		}.revokedSince()
-}
 
-/** Whether this timestamp covers [answer] and was made before the certificate of its signer was revoked. */
+/** Whether this timestamp covers [answer] and was made before the signer of that one lost its say. */
 private fun TimestampWrapper.provesAgeOf(answer: DoubtfulAnswer): Boolean =
 	productionTime.before(answer.signerRevoked) && timestampedRevocations.any { it.id == answer.answerId }

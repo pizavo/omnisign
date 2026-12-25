@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.data.repository
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import eu.europa.esig.dss.enumerations.ExtendedKeyUsage
 import eu.europa.esig.dss.model.x509.CertificateToken
+import java.util.Date
 import javax.security.auth.x500.X500Principal
 
 /**
@@ -27,22 +28,42 @@ internal class PlainOcspResponderRule(
 
 	private val nonAuthorities = nonAuthoritiesAmong(trustedByUser)
 
-	/** Whether [signer] may answer for [certificate]. */
-	fun mayAnswer(signer: CertificateToken, certificate: CertificateToken): Boolean {
-		if (signer.isSameAs(certificate)) return false
-		if (signer.isIn(listed + trustedByUserForSigners.filter { it.isMarkedForOcsp() })) return true
-		if (signer.issued(certificate)) return true
+	/** Whether [signer] may answer for [certificate] in an answer that was [made] then. */
+	fun mayAnswer(signer: CertificateToken, certificate: CertificateToken, made: Date): Boolean =
+		!signer.isSameAs(certificate) &&
+			(answersByItself(signer, certificate) || authoritiesBehind(signer, certificate, made).isNotEmpty())
 
+	/** The certificates of a renewed key by which alone [signer] may answer for [certificate]. */
+	fun renewedKeysBehind(
+		signer: CertificateToken,
+		certificate: CertificateToken,
+		made: Date,
+	): Set<CertificateToken> {
+		val authorities = authoritiesBehind(signer, certificate, made).toSet()
+		val isShared = authorities.any { it.isIn(listed + trustedByUser) || it.issued(certificate) }
+		return if (isShared || answersByItself(signer, certificate)) emptySet() else authorities
+	}
+
+	/** Whether [signer] may answer for [certificate] because it is trusted for that, or is the issuer. */
+	private fun answersByItself(signer: CertificateToken, certificate: CertificateToken): Boolean =
+		signer.isIn(listed + trustedByUserForSigners.filter { it.isMarkedForOcsp() }) || signer.issued(certificate)
+
+	/** The authorities that [signer] is, or is a responder of, whose responders may answer for [certificate]. */
+	private fun authoritiesBehind(
+		signer: CertificateToken,
+		certificate: CertificateToken,
+		made: Date,
+	): List<CertificateToken> {
 		val issuers = authoritiesNamed(certificate.issuerX500Principal, certificate).filter { it.issued(certificate) }
 		val trusted = trustedAbove(certificate)
 		val forSigners = trusted.filter { it.isIn(trustedForSigners) }
 		val appointing = issuers + forSigners.ifEmpty { trusted }
 		val renewed = appointing.flatMap { authoritiesNamed(it.subject.principal, certificate) }.filter { other ->
 			other.isIn(trustedForSigners) || forSigners.isEmpty() && other.isIn(trustedByUser) ||
-				appointing.any { it.issued(other) }
+				other.notAfter >= made && appointing.any { it.issued(other) }
 		}
 		val hasIssuersName = signer.subject.principal == certificate.issuerX500Principal
-		return (appointing + renewed).any {
+		return (appointing + renewed).filter {
 			signer.isMarkedForOcsp() && it.issued(signer) || hasIssuersName && it.isSameAs(signer)
 		}
 	}

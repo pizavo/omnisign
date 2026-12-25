@@ -5,6 +5,7 @@ import eu.europa.esig.dss.diagnostic.CertificateWrapper
 import eu.europa.esig.dss.diagnostic.DiagnosticData
 import eu.europa.esig.dss.diagnostic.TokenProxy
 import eu.europa.esig.dss.enumerations.RevocationType
+import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.spi.DSSUtils
 import eu.europa.esig.dss.spi.x509.ListCertificateSource
 
@@ -19,16 +20,13 @@ internal fun DiagnosticData.refusedOcspAnswers(
 	rule: OcspResponderRule,
 	trusted: ListCertificateSource,
 ): Map<String, Set<String>> {
-	val tokens by lazy {
-		usedCertificates.filter { it.binaries != null }.associate { it.id to DSSUtils.loadCertificate(it.binaries) }
-	}
-
+	val tokens by lazy { usedTokens() }
 	val known by lazy { knownCertificates(tokens.values, trusted) }
 
 	/** Whether the signer of [answer] may answer for [certificate]. */
 	fun counts(answer: CertificateRevocationWrapper, certificate: CertificateWrapper): Boolean {
 		val signer = answer.signingCertificate?.let { tokens[it.id] } ?: return false
-		return rule.mayAnswer(signer, tokens.getValue(certificate.id), known)
+		return rule.mayAnswer(signer, tokens.getValue(certificate.id), answer.productionDate, known)
 	}
 
 	return usedCertificates.associate { certificate ->
@@ -37,6 +35,34 @@ internal fun DiagnosticData.refusedOcspAnswers(
 			.map { it.id }.toSet()
 	}.filterValues { it.isNotEmpty() }
 }
+
+/**
+ * Finds the certificates of a renewed key by which alone the signer of an OCSP answer may answer for a certificate
+ * in this data (see [OcspResponderRule.renewedKeysBehind]), once for each answer that it does not refuse.
+ *
+ * @param trusted The certificates of the trusted lists and of the user's trust settings.
+ */
+internal fun DiagnosticData.renewedKeysBehindAnswers(
+	rule: OcspResponderRule,
+	trusted: ListCertificateSource,
+): (CertificateRevocationWrapper, CertificateWrapper) -> List<CertificateWrapper> {
+	val tokens by lazy { usedTokens() }
+	val known by lazy { knownCertificates(tokens.values, trusted) }
+	val found = mutableMapOf<Pair<String, String>, List<CertificateWrapper>>()
+	return { answer, certificate ->
+		found.getOrPut(answer.id to certificate.id) {
+			val signer = answer.signingCertificate?.let { tokens[it.id] }
+			val keys = signer?.let {
+				rule.renewedKeysBehind(it, tokens.getValue(certificate.id), answer.productionDate, known)
+			}.orEmpty().map { it.dssIdAsString }.toSet()
+			if (keys.isEmpty()) emptyList() else usedCertificates.filter { it.id in keys }
+		}
+	}
+}
+
+/** The certificates of this data, by their identifiers. */
+private fun DiagnosticData.usedTokens(): Map<String, CertificateToken> =
+	usedCertificates.filter { it.binaries != null }.associate { it.id to DSSUtils.loadCertificate(it.binaries) }
 
 /**
  * The identifiers of the signatures and timestamps that rest on one of the [certificates]: one that signed

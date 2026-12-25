@@ -375,13 +375,14 @@ on through the trusted certificate alone, never through another with the same na
 trusted for timestamps only counts when no other trusted one is reached. A renewed key of the issuer or
 of one of these counts when its certificate is trusted, or when one of them issued it.
 
-The rule does not ask when an answer was made, because only its signer says so. It would otherwise look
-at a trusted list as it was on a day the signer chose. DSS still checks whether the signer's own chain
-was trusted then. The rule also checks about one signature for each certificate, however many a
-document holds: it goes up by the names alone, and then down from the trusted authorities it met, so
-that a certificate is checked only against an authority that a trusted one vouches for. It remembers
-every result for the next answer. `OcspResponderRuleCostTest` counts the checks, and compares the rule
-with one that checks every certificate against every authority of its issuer's name.
+The rule does not ask what was trusted when an answer was made, because only its signer says when that
+was. It would otherwise look at a trusted list as it was on a day the signer chose. DSS still checks
+whether the signer's own chain was trusted then. The rule also checks about one signature for each
+certificate, however many a document holds: it goes up by the names alone, and then down from the
+trusted authorities it met, so that a certificate is checked only against an authority that a trusted
+one vouches for. It remembers every result for the next answer. `OcspResponderRuleCostTest` counts the
+checks, and compares the rule with one that checks every certificate against every authority of its
+issuer's name.
 
 DSS wants revocation data about the signer of an answer, but its verdict does not ask what that data
 says. An answer signed with the stolen key of a responder would count for as long as the document lives,
@@ -392,6 +393,18 @@ from none upwards, or a stolen responder key and a stolen key of a timestamp aut
 each other. A refused answer does not end the suspension of another signer either, so the search repeats
 with what it refused until it finds nothing more. A signer that is trusted itself, or whose certificate
 carries `id-pkix-ocsp-nocheck`, is not asked about.
+
+The same goes for a renewed key of the issuer. Of the authorities by which a signer may answer, the
+issuer is judged with the certificate itself and a trusted one needs no data, but nobody would notice
+that the certificate of a renewed key was revoked: DSS gathers data on it and does not ask what that
+says. So `renewedKeysBehind` names the certificates of the key by which alone a signer may answer, and
+the answer counts for nothing once all of them were revoked, unless a timestamp proves it older.
+`id-pkix-ocsp-nocheck` spares the signer, not the key behind it. A certificate that had expired by the
+time the answer names vouches for nothing at all, as DSS has it for the signer's own. The signer writes
+that time, so this rule stops an old key that is still in use, not a thief. When there is no data on
+the key, the answer counts: DSS accepts no answer of a signer without data, but only warns when it is
+an authority above the signer that has none. `RevokedResponderAuthorityTest` checks all this on
+documents.
 
 A timestamp still counts when newer data says that its authority is good. DSS judges a certificate by
 the newest acceptable data on it, which `newestAcceptableData` asks DSS for, so a timestamp falls away
@@ -421,16 +434,17 @@ counts the requests: honest documents cause the same ones as with DSS's own chec
 DSS is content with old data on the signer too: a revocation list in the document is new enough for it
 when the list is newer than the first proof that the signer's certificate exists, and could hide that
 the signer was revoked since. So `OcspResponderVerifier` asks for newer data on the signer itself, with
-`onlineRevocationData`, when the lists in the document are older than the answer. The answer is as old
-as the earliest valid timestamp that covers it proves, or as the validation without one. An OCSP answer
-about the signer is never new enough, as its own signer writes its time. Nothing newer than the answer
-is demanded, since there is none for a fresh answer until the next list is out: when nothing newer can
-be had, or the signer's certificate carries `id-pkix-ocsp-nocheck`, the answer counts as before. The
-question is asked once for each signer in a validation, and not at all when DSS downloaded the data
-itself. DSS asks the verifier only about the answers it needs, but its verdict chooses among all, so
-`DssValidationRepository` has `checkAllResponders` look at the others before DSS's alerts. An offline
-copy of a verifier never asks. DSS causes the same requests by itself for a document that does not prove
-the signer's certificate to be older than the answer.
+`onlineRevocationData`, when the lists in the document are older than the answer, and in the same way on
+the renewed key behind the signer. The answer is as old as the earliest valid timestamp that covers it
+proves, or as the validation without one. An OCSP answer about the signer is never new enough, as its
+own signer writes its time. Nothing newer than the answer is demanded, since there is none for a fresh
+answer until the next list is out: when nothing newer can be had, or the signer's certificate carries
+`id-pkix-ocsp-nocheck`, the answer counts as before. The question is asked once for each certificate in
+a validation, and not at all when DSS downloaded the data itself. DSS asks the verifier only about the
+answers it needs, but its verdict chooses among all, so `DssValidationRepository` has
+`checkAllResponders` look at the others before DSS's alerts. An offline copy of a verifier never asks.
+DSS causes the same requests by itself for a document that does not prove the signer's certificate to be
+older than the answer.
 
 Only a timestamp that the verdict accepts proves how old an answer is, or anybody could date one back
 with a certificate of their own. There is no verdict yet while DSS gathers revocation data, and at

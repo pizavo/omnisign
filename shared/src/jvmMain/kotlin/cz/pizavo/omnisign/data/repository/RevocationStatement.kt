@@ -18,3 +18,9 @@ internal class RevocationStatement(val made: Date, val revoked: Date?, val isOnH
 internal fun List<RevocationStatement>.revokedSince(): Date? = filterNot { statement ->
 	statement.isOnHold && any { it.revoked == null && it.made.after(statement.made) }
 }.mapNotNull { it.revoked }.minOrNull()
+
+/**
+ * Since when all the certificates of one key are revoked, given since when each of them is, or `null` when one of
+ * them is good, or when there is none.
+ */
+internal fun List<Date?>.allRevokedSince(): Date? = if (null in this) null else filterNotNull().maxOrNull()

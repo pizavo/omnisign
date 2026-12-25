@@ -100,8 +100,10 @@ class AnswersOfRevokedRespondersTest : FunSpec({
 	fun DiagnosticData.counting(
 		refused: Map<String, Set<String>> = emptyMap(),
 		newest: (CertificateWrapper) -> CertificateRevocationWrapper? = ::newestOn,
+		behind: (CertificateRevocationWrapper, CertificateWrapper) -> List<CertificateWrapper> =
+			{ _, _ -> emptyList() },
 		valid: (TimestampWrapper) -> Boolean = { true },
-	): CountingEvidence = withAnswersOfRevokedResponders(refused, newest, valid)
+	): CountingEvidence = withAnswersOfRevokedResponders(refused, behind, newest, valid)
 
 	/** What does not count of the one answer that a responder about which there are [statements] gave. */
 	fun refusedOf(
@@ -195,6 +197,58 @@ class AnswersOfRevokedRespondersTest : FunSpec({
 			dataOf(listOf(first, second)).counting().refused shouldBe
 				mapOf("C-first" to setOf("R-first"), "C-second" to setOf("R-second"))
 		}
+
+	/**
+	 * What does not count when a responder that is not to be checked gave the answer about the signer by a renewed key
+	 * for which there are the certificates [keys], and on the day [stamped] a timestamp covered the answer.
+	 */
+	fun refusedBy(
+		vararg keys: CertificateWrapper,
+		responder: CertificateWrapper = certificate("C-responder", noCheck = true),
+		stamped: Int? = null,
+		refused: Map<String, Set<String>> = emptyMap(),
+	): Map<String, Set<String>> {
+		val signer = certificate("C-signer", statement("R-answer", responder))
+		val timestamps = listOfNotNull(stamped?.let { timestamp("T-1", certificate("C-authority"), it, "R-answer") })
+		return dataOf(listOf(signer, responder) + keys, *timestamps.toTypedArray()).counting(
+			refused,
+			behind = { answer, certificate ->
+				if (answer.id to certificate.id == "R-answer" to "C-signer") keys.toList() else emptyList()
+			},
+		).refused
+	}
+
+	/** A certificate of the renewed key that was revoked on the day [day], if on any, and that is not to be checked. */
+	fun key(day: Int?) = certificate("C-key-$day", statement("R-key-$day", revoked = day), noCheck = true)
+
+	test("an answer by a renewed key counts while one of the certificates of that key is good") {
+		refusedBy(key(5)) shouldBe answerRefused
+		refusedBy(key(null)) shouldBe emptyMap()
+		refusedBy(certificate("C-unknown")) shouldBe emptyMap()
+		refusedBy(key(5), key(7)) shouldBe answerRefused
+		refusedBy(key(5), key(null)) shouldBe emptyMap()
+		refusedBy(key(null), key(5)) shouldBe emptyMap()
+		refusedBy(key(5), certificate("C-unknown")) shouldBe emptyMap()
+	}
+
+	test("what is refused about a renewed key does not revoke it") {
+		val before = mapOf("C-key-5" to setOf("R-key-5"))
+
+		refusedBy(key(5), refused = before) shouldBe before
+	}
+
+	test("a timestamp proves an answer older when neither the signer nor the key behind it was revoked by then") {
+		refusedBy(key(5), stamped = 4) shouldBe emptyMap()
+		refusedBy(key(5), stamped = 5) shouldBe answerRefused
+		refusedBy(key(5), key(7), stamped = 6) shouldBe emptyMap()
+		refusedBy(key(7), key(5), stamped = 7) shouldBe answerRefused
+		listOf(5 to 7, 7 to 5).forEach { (ofSigner, ofKey) ->
+			val responder = certificate("C-responder", statement("R-list", revoked = ofSigner))
+
+			refusedBy(key(ofKey), responder = responder, stamped = 4) shouldBe emptyMap()
+			refusedBy(key(ofKey), responder = responder, stamped = 6) shouldBe answerRefused
+		}
+	}
 
 	test("a revocation list is no answer, and a refused answer is not refused twice") {
 		val responder = certificate("C-responder", statement("R-list", revoked = 5))
