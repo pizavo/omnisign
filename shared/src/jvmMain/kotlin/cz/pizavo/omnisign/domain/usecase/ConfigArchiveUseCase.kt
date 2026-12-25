@@ -100,18 +100,19 @@ class ConfigArchiveUseCase(
 	}
 
 	/**
-	 * Export a single named profile and its own trust scope as an archive.
+	 * Export a single named profile and the trust material of its scopes as an archive.
 	 *
-	 * The manifest lists the scope's certificates under the name the exported profile carries, which
-	 * [importProfile] finds them by, even when the configuration keeps the profile under another key.
+	 * A profile the configuration keeps under another key than its name has two scopes, as [exportApp]
+	 * describes, and both are exported. The manifest lists their certificates under the name the exported
+	 * profile carries, which [importProfile] finds them by. A certificate both scopes hold gets the role
+	 * that the scope of the name gives it, as that is the scope signing reads.
 	 */
 	suspend fun exportProfile(profileName: String, format: ConfigFormat): OperationResult<ByteArray> {
 		val configText = exportImport.exportProfile(profileName, format).getOrElse { return it.left() }
 		val config = configRepository.loadConfig().getOrElse { return it.left() }
 		val ownName = config.profiles[profileName]?.name ?: profileName
-		return buildArchive(format, configText, listOf(TrustScope.Profile(profileName))) {
-			TrustScope.Profile(ownName)
-		}
+		val scopes = listOf(ownName, profileName).distinct().map { TrustScope.Profile(it) }
+		return buildArchive(format, configText, scopes) { TrustScope.Profile(ownName) }
 	}
 
 	/**
@@ -201,7 +202,8 @@ class ConfigArchiveUseCase(
 	 * [TrustStoreError.certificatesUnreadable], which names them as every other operation does, so that no
 	 * archive is written without them. One that is gone by then, as when another process has just removed it,
 	 * stops it with [ConfigurationError.missingCertificateBytes]. The manifest lists each scope's certificates
-	 * under the scope [listedAs] gives for it, the scope itself unless an export says otherwise.
+	 * under the scope [listedAs] gives for it, the scope itself unless an export says otherwise. Of two scopes
+	 * listed as one that hold the same certificate, the first in [scopes] gives its type.
 	 */
 	private suspend fun buildArchive(
 		format: ConfigFormat,
@@ -222,7 +224,8 @@ class ConfigArchiveUseCase(
 
 		val files = sortedMapOf<String, ByteArray>()
 		files["config.${format.extension}"] = configText.encodeToByteArray()
-		val sortedEntries = manifestEntries.sortedWith(compareBy({ it.scope }, { it.fingerprint }))
+		val sortedEntries = manifestEntries.distinctBy { it.scope to it.fingerprint }
+			.sortedWith(compareBy({ it.scope }, { it.fingerprint }))
 		files[MANIFEST_ENTRY] = json.encodeToString(
 			TrustArchiveManifest.serializer(),
 			TrustArchiveManifest(entries = sortedEntries),

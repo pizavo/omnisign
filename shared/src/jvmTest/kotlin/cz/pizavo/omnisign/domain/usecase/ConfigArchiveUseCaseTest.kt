@@ -807,6 +807,34 @@ class ConfigArchiveUseCaseTest : FunSpec({
 		trusted(store, TrustScope.Profile("key")) shouldBe listOf(keyed to TrustedCertificateType.TSA)
 	}
 
+	test("the export of a profile kept under another key than its name holds the certificates of both scopes") {
+		val named = TrustScope.Profile("Named")
+		val keyed = TrustScope.Profile("key")
+		val both = selfSignedDer("BothCa")
+		val sourceStore = newStore()
+		val ca = TrustedCertificateType.CA
+		val tsa = TrustedCertificateType.TSA
+		val expected = setOf(
+			sourceStore.trust(named, selfSignedDer("NamedCa"), ca) to ca,
+			sourceStore.trust(keyed, selfSignedDer("KeyedTsa"), tsa) to tsa,
+			sourceStore.trust(named, both, ca) to ca,
+		)
+		sourceStore.trust(keyed, both, tsa)
+		sourceStore.trust(p1, selfSignedDer("OtherCa"), TrustedCertificateType.CA)
+		val sourceRepo = inMemoryRepo(AppConfig(profiles = withP1.profiles + ("key" to ProfileConfig(name = "Named"))))
+		val archive = archiveUseCase(sourceRepo, sourceStore).exportProfile("key", ConfigFormat.JSON).shouldBeRight()
+
+		for (name in listOf(null, "renamed")) {
+			val destStore = newStore()
+			val savedName = archiveUseCase(inMemoryRepo(AppConfig()), destStore)
+				.importProfile(archive, overrideName = name).shouldBeRight()
+
+			savedName shouldBe (name ?: "Named")
+			trusted(destStore, TrustScope.Profile(savedName)).toSet() shouldBe expected
+			destStore.scopes().shouldBeRight() shouldBe setOf(TrustScope.Profile(savedName))
+		}
+	}
+
 	test("an archive import that fails to restore a certificate removes none of those the store held") {
 		val failure = TrustStoreError.storageFailed(details = "disk full")
 		val refused = selfSignedDer("Refused")
