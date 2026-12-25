@@ -1008,7 +1008,11 @@ paths:
           description: PKCE-style challenge binding the hand-off code to this client.
       responses:
         '302':
-          description: Redirect to the identity provider.
+          description: >
+            Redirect to the identity provider. When the server cannot start the login, because its
+            sessions database cannot be written for example, a login with a `handoffChallenge` and a
+            `returnTo` in `auth.allowedRedirectUris` is redirected to that page instead, with
+            `error=OAUTH_FAILED` as from `/auth/callback`; any other login gets the `500`.
         '400':
           description: >
             The `returnTo` is not in `auth.allowedRedirectUris` (`REDIRECT_URI_NOT_ALLOWED`), or the URL
@@ -1072,9 +1076,10 @@ paths:
             The `state` was not issued by this server within the last five minutes, or the browser
             lacks the cookie `/auth/redirect` set for it (the login was completed before or started in
             another browser, or cookies are blocked); both are refused before any code exchange, with
-            `OAUTH_FAILED`. Otherwise the login was cancelled (`ACCESS_DENIED`), the identity provider
-            reported an error or did not redeem the code (`OAUTH_FAILED`; the message says so when it
-            refused the code), a request of the server to the identity provider did not get through its
+            `OAUTH_FAILED`. So is a request without a `state`, or with neither a `code` nor an `error`,
+            which starts no login. Otherwise the login was cancelled (`ACCESS_DENIED`), the identity
+            provider reported an error or did not redeem the code (`OAUTH_FAILED`; the message says so
+            when it refused the code), a request of the server to the identity provider did not get through its
             outbound proxy (`PROXY_FAILED`), id_token verification / UserInfo resolution failed, or the
             user's ID has more than 256 characters or the address more than 320 (`USERINFO_FAILED`).
           content:

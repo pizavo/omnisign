@@ -79,7 +79,7 @@ class FailedLoginReturnTest : FunSpec({
 			}
 			routing {
 				route("/callback") {
-					install(failedLoginReturn("idp", allowedRedirectUris) { store })
+					install(failedLoginReturn("idp", allowedRedirectUris) { takeLoginRequest(store) })
 					get { call.handler() }
 				}
 			}

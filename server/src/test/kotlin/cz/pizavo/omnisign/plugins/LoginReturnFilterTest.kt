@@ -162,12 +162,20 @@ class LoginReturnFilterTest : FunSpec({
 		}
 	}
 
-	test("the callback, which starts a login when it is given no code, starts none to such an address either") {
+	test("the callback starts no login, to such an address or to one the list has") {
 		withServer { database ->
 			ExposedLoginRequestStore(database).initSchema()
 			ExposedPkceVerifierStore(database).initSchema()
 
-			shouldBeRefused(startLogin("https://attacker.example/", path = "/auth/callback/github"))
+			listOf("https://attacker.example/", app).forEach { returnTo ->
+				withClue(returnTo) {
+					val response = startLogin(returnTo, path = "/auth/callback/github")
+
+					response.status shouldBe HttpStatusCode.Unauthorized
+					response.headers[HttpHeaders.Location].shouldBeNull()
+					response.headers.getAll(HttpHeaders.SetCookie).orEmpty().shouldBeEmpty()
+				}
+			}
 
 			database.rowCount("login_requests") shouldBe 0
 			database.rowCount("pkce_verifiers") shouldBe 0

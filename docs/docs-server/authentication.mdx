@@ -200,7 +200,9 @@ completes the login as for any other provider. A user who hides their address si
    IdP: then the `state`, the cookie, the PKCE verifier and any hand-off request expire together,
    and the callback answers `401`. The JSON of these answers says that the sign-in is over or was
    started in another browser, which is also what a user reads who opens the callback again from the
-   browser's history.
+   browser's history. A callback without a `state`, or with neither a `code` nor an `error`, gets the
+   same answer. The log says why each of them was refused, naming the provider and nothing of what the
+   request said.
 3. On the callback, OmniSign verifies the **id_token** signature against the IdP's JWKS plus its
    `iss`, `aud`, `azp`, `exp` and `iat` (through Microsoft's multi-tenant endpoints, `common` and
    `organizations`, the issuer must name the user's own tenant, the token's `tid`), and rejects
@@ -259,7 +261,8 @@ completes the login as for any other provider. A user who hides their address si
    it speaks of an answer that holds no token when a web page came instead.
    A login that began without `returnTo` gets the status and the JSON as before,
    and so does one whose `returnTo` the list lacks. An unexpected error of the server's own, such as a
-   sessions database it cannot write, sends the browser back with `OAUTH_FAILED` too, with the
+   sessions database it cannot write, sends the browser back with `OAUTH_FAILED` too, at
+   `/auth/redirect/{provider}` before the user has seen the IdP as well as on the callback, with the
    exception in the log; without a `returnTo`, the answer is `500 INTERNAL_ERROR`.
    A callback whose `state` or cookie the server refuses (step 2) is never sent anywhere, since nobody
    knows whose login it is.

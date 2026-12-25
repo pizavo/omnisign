@@ -15,8 +15,10 @@ import cz.pizavo.omnisign.config.SsoProviderPreset
 import cz.pizavo.omnisign.data.repository.OutboundProxyException
 import cz.pizavo.omnisign.plugins.NoStore
 import cz.pizavo.omnisign.plugins.failedLoginReturn
+import cz.pizavo.omnisign.plugins.loginCallbackFilter
 import cz.pizavo.omnisign.plugins.loginReturnFilter
 import cz.pizavo.omnisign.plugins.refuseReturnTo
+import cz.pizavo.omnisign.plugins.requestedLoginHandoff
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.http.*
 import io.ktor.server.application.install
@@ -51,15 +53,18 @@ private val logger = KotlinLogging.logger {}
  *   hand-off described below; [cz.pizavo.omnisign.plugins.configureAuthentication] parks them
  *   against this flow's `state`. A `returnTo` that `auth.allowedRedirectUris` does not list is
  *   refused here already, with the callback's `400 REDIRECT_URI_NOT_ALLOWED` (see
- *   [loginReturnFilter]).
+ *   [loginReturnFilter]). When the login cannot be started, because the database cannot be written
+ *   for example, the browser of such an app goes back to it with [LoginRefusal.OAUTH_FAILED], as
+ *   from the callback (see [failedLoginReturn]).
  *
  * - `GET /auth/callback/{provider}` — OAuth2 authorization-code callback for OIDC providers.
  *   The answer is `401 OAUTH_FAILED` before this handler runs, without exchanging the code, when
  *   the `state` is not one this server issued within the login flow's lifetime or the browser
  *   lacks the cookie the redirect set for it, so a login completes only in the browser that
- *   started it. A code the identity provider refuses ends the login too, rather than sending the
- *   browser there for another (see [cz.pizavo.omnisign.plugins.configureAuthentication]). The
- *   handler resolves the user
+ *   started it. So it is when the request brings no `state` at all, or neither a `code` nor an
+ *   `error`, for which Ktor would start a new login (see [loginCallbackFilter]). A code the identity
+ *   provider refuses ends the login too, rather than sending the browser there for another (see
+ *   [cz.pizavo.omnisign.plugins.configureAuthentication]). The handler resolves the user
  *   identity, preferring the address the verified id_token names (see [withIdToken]), or for
  *   GitHub under a concrete list one from the account's email list (see [chooseLoginEmail]),
  *   and checks it against the provider's policy: `403 DOMAIN_NOT_ALLOWED`
@@ -191,12 +196,17 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
 
             route("/redirect/${provider.name}") {
                 install(loginReturnFilter(config.allowedRedirectUris))
+                install(failedLoginReturn(provider.name, config.allowedRedirectUris) { requestedLoginHandoff() })
                 authenticate(oidcAuthName) { get { } }
             }
 
             route("/callback/${provider.name}") {
-                install(loginReturnFilter(config.allowedRedirectUris))
-                install(failedLoginReturn(provider.name, config.allowedRedirectUris) { loginRequestStore })
+                install(loginCallbackFilter(provider.name))
+                install(
+                    failedLoginReturn(provider.name, config.allowedRedirectUris) {
+                        takeLoginRequest(loginRequestStore)
+                    },
+                )
                 authenticate(oidcAuthName) {
                     get {
                         val loginRequest = call.takeLoginRequest(loginRequestStore)

@@ -43,6 +43,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url
 import io.ktor.http.contentType
+import io.ktor.http.encodeURLParameter
 import io.ktor.http.formUrlEncode
 import io.ktor.http.headersOf
 import io.ktor.http.setCookie
@@ -653,6 +654,124 @@ class RefusedLoginTest : FunSpec({
 
 			parkedLogins() shouldContainExactlyInAnyOrder listOf(state, expired, forged)
 			callBack(owner, state).headers[HttpHeaders.Location] shouldBe "$app?error=DOMAIN_NOT_ALLOWED"
+		}
+	}
+
+	test("starts no login at the callback when it brings no state, or neither a code nor an error") {
+		serve(refusedLogins.first { it.refusal == LoginRefusal.DOMAIN_NOT_ALLOWED }) {
+			val browser = browser()
+			val state = start(browser, returnTo = app)
+
+			val callbacks = mapOf(
+				"nothing" to browser.get("/auth/callback/idp"),
+				"a code alone" to browser.get("/auth/callback/idp?code=authorization-code"),
+				"an error alone" to browser.get("/auth/callback/idp?error=access_denied"),
+				"a state alone" to browser.get("/auth/callback/idp?state=$state"),
+				"a page to return to" to
+					browser.get("/auth/callback/idp?returnTo=${app.encodeURLParameter()}&handoffChallenge=c"),
+				"a form it lacks" to browser.get("/auth/callback/idp?code=authorization-code&state=$state") {
+					header(HttpHeaders.ContentType, ContentType.Application.FormUrlEncoded.toString())
+				},
+			)
+
+			callbacks.forEach { (case, response) ->
+				withClue(case) {
+					shouldSayTheLoginIsOver(response)
+					response.setCookie() shouldBe emptyList()
+				}
+			}
+			parkedLogins() shouldBe listOf(state)
+			callBack(browser, state).headers[HttpHeaders.Location] shouldBe "$app?error=DOMAIN_NOT_ALLOWED"
+		}
+	}
+
+	test("logs why it refused a state, and nothing the request said") {
+		val expired = agedOAuthState(stateSecret, LOGIN_FLOW_TTL + 1.seconds)
+		val forged = agedOAuthState("another-secret".repeat(5).sensitive(), 1.seconds)
+		val notIssued = "its state is older than 5m or was not issued with this server's auth.oauthStateSecret"
+		val appender = ListAppender<ILoggingEvent>().apply { start() }
+		val omnisign = LoggerFactory.getLogger("cz.pizavo.omnisign") as Logger
+		serve(refusedLogins.first()) {
+			listOf(
+				"code=made-up&state=$expired" to notIssued,
+				"error=access_denied&error_description=made-up&state=$forged" to notIssued,
+				"code=made-up&state=made-up" to notIssued,
+				"code=made-up&state=" to notIssued,
+				"code=made-up" to "it brings no state",
+			).forEach { (query, reason) ->
+				withClue(query) {
+					appender.list.clear()
+					omnisign.addAppender(appender)
+					val response = try {
+						browser().get("/auth/callback/idp?$query")
+					} finally {
+						omnisign.detachAppender(appender)
+					}
+
+					shouldSayTheLoginIsOver(response)
+					appender.list.single { "Refused a login callback" in it.formattedMessage }.run {
+						level shouldBe Level.INFO
+						formattedMessage shouldBe "Refused a login callback for provider 'idp': $reason"
+					}
+					appender.list.forEach { event ->
+						listOf("made-up", expired, forged).forEach { event.formattedMessage shouldNotContain it }
+					}
+				}
+			}
+		}
+	}
+
+	test("returns the browser to the app when the login cannot be started, and leaves it no cookie") {
+		val fault = IllegalStateException("the disk is full")
+		val verifiers = mockk<PkceVerifierStore> { coEvery { put(any(), any(), any()) } throws fault }
+		val requests = mockk<LoginRequestStore> { coEvery { put(any(), any(), any()) } throws fault }
+		val failures = mapOf(
+			"storing the PKCE verifier" to module { single<PkceVerifierStore> { verifiers } },
+			"storing the login request" to module { single<LoginRequestStore> { requests } },
+		)
+		failures.forEach { (failure, overrides) ->
+			withClue(failure) {
+				val appender = ListAppender<ILoggingEvent>().apply { start() }
+				val omnisign = LoggerFactory.getLogger("cz.pizavo.omnisign") as Logger
+				omnisign.addAppender(appender)
+				try {
+					serve(refusedLogins.first(), overrides) {
+						val redirect = browser().get("/auth/redirect/idp") {
+							url.parameters.append("returnTo", app)
+							url.parameters.append("handoffChallenge", "challenge-value")
+						}
+
+						redirect.status shouldBe HttpStatusCode.Found
+						redirect.headers[HttpHeaders.Location] shouldBe "$app?error=OAUTH_FAILED"
+						redirect.headers[HttpHeaders.CacheControl] shouldBe "no-store"
+						redirect.setCookie() shouldBe emptyList()
+					}
+				} finally {
+					omnisign.detachAppender(appender)
+				}
+				appender.list.mapNotNull { it.throwableProxy?.message } shouldBe listOf("the disk is full")
+			}
+		}
+	}
+
+	test("answers a login itself that cannot be started and asks for no hand-off, or for one it cannot give") {
+		val verifiers = mockk<PkceVerifierStore> {
+			coEvery { put(any(), any(), any()) } throws IllegalStateException("the disk is full")
+		}
+		serve(refusedLogins.first(), module { single<PkceVerifierStore> { verifiers } }) {
+			mapOf(
+				"" to HttpStatusCode.InternalServerError,
+				"?returnTo=${app.encodeURLParameter()}" to HttpStatusCode.InternalServerError,
+				"?returnTo=https%3A%2F%2Fattacker.example%2F&handoffChallenge=c" to HttpStatusCode.BadRequest,
+			).forEach { (query, status) ->
+				withClue(query) {
+					val redirect = browser().get("/auth/redirect/idp$query")
+
+					redirect.status shouldBe status
+					redirect.headers[HttpHeaders.Location].shouldBeNull()
+					redirect.setCookie() shouldBe emptyList()
+				}
+			}
 		}
 	}
 
