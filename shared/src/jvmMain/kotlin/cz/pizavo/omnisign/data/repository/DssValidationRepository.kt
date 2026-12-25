@@ -299,22 +299,30 @@ class DssValidationRepository(
 			val responderRule = cv.ocspResponderRule(storedCertificates)
 			val responderCheck = cv.revocationDataVerifier as? OcspResponderVerifier
 
-			val (reports, dssVerdicts) = generateSequence { judge() }.first { (reports, verdicts) ->
-				val accepted = verdicts.passedTimestamps() - unvouchedIn(reports.diagnosticData)
-				responderCheck?.agreesOnProofs(accepted) != false
+			/** What counts of the OCSP answers and the timestamps in [data] when DSS accepts the timestamps [valid]. */
+			fun countingIn(data: DiagnosticData, valid: Set<String>): CountingEvidence =
+				data.withAnswersOfRevokedResponders(
+					data.refusedOcspAnswers(responderRule, cv.trustedCertSources),
+					data.newestAcceptableData(policy),
+				) { it.id in valid }
+
+			/**
+			 * What [judge] gives and the answers that do not count in it, or `null` when DSS relied on a timestamp that
+			 * does not count while it gathered its data.
+			 */
+			fun judgeSoundly(): Triple<Reports, ValidationReport, Map<String, Set<String>>>? {
+				val (reports, verdicts) = judge()
+				val valid = verdicts.passedTimestamps() - unvouchedIn(reports.diagnosticData)
+				val counting = countingIn(reports.diagnosticData, valid)
+				return Triple(reports, verdicts, counting.refused)
+					.takeIf { responderCheck?.agreesOnProofs(counting.timestamps) != false }
 			}
+
+			val (reports, dssVerdicts, refused) = generateSequence { Unit }.firstNotNullOf { judgeSoundly() }
 			val unvouched = unvouchedIn(reports.diagnosticData)
 			val rejected = dssVerdicts.rejectedTimestamps() - unvouched
 			val valid = dssVerdicts.passedTimestamps() - unvouched
-
-			/** The OCSP answers in [data] that do not count, by the certificate they report on. */
-			fun refusedIn(data: DiagnosticData): Map<String, Set<String>> =
-				data.withAnswersOfRevokedResponders(
-					data.refusedOcspAnswers(responderRule, cv.trustedCertSources),
-				) { it.id in valid }
-
 			val distrusted = rejected + unvouched
-			val refused = refusedIn(reports.diagnosticData)
 			val report = if (distrusted.isEmpty() && refused.isEmpty()) {
 				dssVerdicts
 			} else {
@@ -326,7 +334,7 @@ class DssValidationRepository(
 							unvouchedIn(data) +
 								data.timestampsDowngradedByPolicy(anchorTypes) { trustedByList(data, it) }
 						},
-						refusedIn = ::refusedIn,
+						refusedIn = { countingIn(it, valid).refused },
 					),
 				)
 				validator.setEnableEtsiValidationReport(false)

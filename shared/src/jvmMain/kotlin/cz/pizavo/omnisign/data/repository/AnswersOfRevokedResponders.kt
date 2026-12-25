@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.repository
 
+import eu.europa.esig.dss.diagnostic.CertificateRevocationWrapper
 import eu.europa.esig.dss.diagnostic.CertificateWrapper
 import eu.europa.esig.dss.diagnostic.DiagnosticData
 import eu.europa.esig.dss.diagnostic.TimestampWrapper
@@ -9,16 +10,19 @@ import eu.europa.esig.dss.spi.DSSUtils
 import java.util.Date
 
 /**
- * The [refused] OCSP answers, and with them those whose signer's certificate was revoked: their identifiers by
- * the identifier of the certificate they report on. DSS asks for revocation data about the signer of an answer,
- * but not what that data says, so whoever stole the key of a responder could still vouch for any certificate.
+ * The [refused] OCSP answers, and with them those whose signer's certificate was revoked, and the timestamps that
+ * count without them. DSS asks for revocation data about the signer of an answer, but not what that data says, so
+ * whoever stole the key of a responder could still vouch for any certificate.
  *
  * An answer from before the revocation counts, but only when a [valid] timestamp covers it and was made before the
  * revocation. The time in the answer proves nothing, because its signer wrote it.
  *
- * A timestamp is no proof while its own authority's certificates are known to be good from a refused answer
- * alone. So the proofs are gathered from none upwards: otherwise a stolen responder key could vouch for a stolen
- * key of a timestamp authority, whose timestamp then proves that the responder's answers are old.
+ * A timestamp is no proof while DSS's verdict on it rests on a refused answer, because that is the [newest] data
+ * about its authority or a certificate above it. Older data does not make up for that: whoever has the key of a
+ * responder and of a timestamp authority could put a list into the document that is from before the authority was
+ * revoked. Newer data does, as a list that DSS downloaded since. So the proofs are gathered from none upwards:
+ * otherwise a stolen responder key could vouch for a stolen key of a timestamp authority, whose timestamp then
+ * proves that the responder's answers are old.
  *
  * An answer that counts for nothing does not end the suspension of another signer either. So the search goes on
  * with what it found among the [refused] until there is nothing more to find. It ends because nothing it refused
@@ -28,27 +32,46 @@ import java.util.Date
  * section 4.2.2.2.1), nor is one that is trusted itself.
  *
  * @param refused The answers whose signer may not answer for the certificate (see [refusedOcspAnswers]).
+ * @param newest What DSS's verdict goes by for a certificate (see [newestAcceptableData]).
  * @param valid Whether a timestamp is valid, apart from what the answers say.
  */
 internal fun DiagnosticData.withAnswersOfRevokedResponders(
 	refused: Map<String, Set<String>>,
+	newest: (CertificateWrapper) -> CertificateRevocationWrapper?,
 	valid: (TimestampWrapper) -> Boolean,
-): Map<String, Set<String>> {
+): CountingEvidence {
 	val doubtful = answersOfRevokedResponders(refused)
-	if (doubtful.isEmpty()) return refused
 	val candidates = timestampList.filter(valid)
 	var proofs = emptyList<TimestampWrapper>()
 	while (true) {
+		DocumentWork.current()?.check()
 		val unproven = doubtful.filterNot { answer -> proofs.any { it.provesAgeOf(answer) } }
 		val all = (refused.keys + unproven.map { it.certificateId }).associateWith { id ->
 			refused[id].orEmpty() + unproven.filter { it.certificateId == id }.map { it.answerId }
 		}
-		val resting = restingOn(all.keys)
-		val next = candidates.filter { it.id !in resting }
-		if (next.size == proofs.size) return if (all == refused) all else withAnswersOfRevokedResponders(all, valid)
+		val next = candidates.filterNot { it.restsOn(all, newest) }
+		if (next.size == proofs.size) {
+			if (all != refused) return withAnswersOfRevokedResponders(all, newest, valid)
+			return CountingEvidence(refused, proofs.map { it.id }.toSet())
+		}
 		proofs = next
 	}
 }
+
+/**
+ * Whether the verdict on this timestamp rests on one of the [refused] answers: one that reports on its authority, or
+ * on a certificate between it and the trusted one, where the [newest] data is refused, or says that it was revoked.
+ */
+private fun TimestampWrapper.restsOn(
+	refused: Map<String, Set<String>>,
+	newest: (CertificateWrapper) -> CertificateRevocationWrapper?,
+): Boolean = (listOfNotNull(signingCertificate) + certificateChain)
+	.takeWhile { !it.isTrusted }
+	.filter { it.id in refused }
+	.any { certificate ->
+		val data = newest(certificate)
+		data == null || data.isRevoked || data.id in refused.getValue(certificate.id)
+	}
 
 /**
  * Whether this timestamp is intact and its authority trusted for timestamps, as [authorities] decides, and neither

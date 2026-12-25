@@ -129,6 +129,10 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 	var comparedAnswers = 0
 		private set
 
+	/** How often DSS validated the document of the last [validate]. */
+	var rounds = 0
+		private set
+
 	/** Builds the certificate verifiers of every validation in the lab. */
 	val factory =
 		DssServiceFactory(mockk(relaxed = true), aiaFetchPolicy = AiaFetchPolicy(allowPrivateAddresses = true))
@@ -503,7 +507,8 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 	}
 
 	/**
-	 * The report on [pdf] when the trust store holds [trusted], each as the given type.
+	 * The report on [pdf] when the trust store holds [trusted], each as the given type. It downloads revocation data
+	 * only when it is [online].
 	 *
 	 * It fails where an OCSP answer counted while DSS looked for revocation data and not in the verdict, or
 	 * the other way round (see [ResponderDecisions]).
@@ -513,8 +518,10 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 		vararg trusted: Pair<TestPki.Leaf, TrustedCertificateType>,
 		services: DssServiceFactory = factory,
 		policy: String? = null,
+		online: Boolean = true,
 	): ValidationReport {
-		val config = ResolvedConfig.resolve(GlobalConfig(validation = ValidationConfig(useEuLotl = false)), null, null)
+		val wanted = ValidationConfig(useEuLotl = false, checkRevocation = online)
+		val config = ResolvedConfig.resolve(GlobalConfig(validation = wanted), null, null)
 		val decisions = ResponderDecisions(trusted.map { (leaf, type) -> CertificateToken(leaf.certificate) to type })
 		val listening = spyk(factory) {
 			every { buildValidationCertificateVerifier(any(), any(), any()) } answers {
@@ -531,6 +538,9 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 			resolvedConfig = config.shouldBeRight(),
 		)
 		return decisions.compareDuring { repository.validateDocument(parameters) }.shouldBeRight()
-			.also { comparedAnswers += decisions.compared }
+			.also {
+				comparedAnswers += decisions.compared
+				rounds = decisions.rounds
+			}
 	}
 }

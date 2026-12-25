@@ -264,14 +264,15 @@ class OcspResponderVerifierTest : FunSpec({
 			every { publicKeyOfTheSigner } returns null
 		}
 
-		/** A timestamp of [authority] from the day [made] that covers the answer [covered]. */
+		/** The timestamp [identifier] of [authority] from the day [made] that covers the answer [covered]. */
 		fun timestamp(
 			made: Int = -6,
 			valid: Boolean = true,
 			authority: TestPki.Leaf? = stamper,
 			covered: String = token.dssIdAsString,
+			identifier: String = "T-1",
 		): TimestampToken = mockk {
-			every { dssIdAsString } returns "T-1"
+			every { dssIdAsString } returns identifier
 			every { generationTime } returns lab.day(made)
 			every { isValid } returns valid
 			every { creationDate } returns lab.day(made)
@@ -287,17 +288,18 @@ class OcspResponderVerifierTest : FunSpec({
 
 		/**
 		 * A validation that knows these [statements] and [timestamps], and that the certificate of [revokedStamper]
-		 * was revoked.
+		 * was revoked, or what [ofStamper] says of it.
 		 */
 		fun knowing(
 			statements: List<RevocationToken<*>>,
 			vararg timestamps: TimestampToken,
 			revokedStamper: TestPki.Leaf? = null,
+			ofStamper: List<RevocationToken<*>> = listOf(statement(revoked = -1)),
 		): ValidationContext = validation(issuing, stranger, stamper, tsa, tsaRoot).also { validation ->
 			every { validation.getRevocationData(token(asking)) } returns statements
 			every { validation.processedTimestamps } returns timestamps.toSet()
 			revokedStamper?.let { owner ->
-				every { validation.getRevocationData(token(owner)) } returns listOf(statement(revoked = -1))
+				every { validation.getRevocationData(token(owner)) } returns ofStamper
 			}
 		}
 
@@ -362,6 +364,50 @@ class OcspResponderVerifierTest : FunSpec({
 			taken(revoked, timestamp(), type = TrustedCertificateType.CA) shouldBe false
 			listOf(stamper, tsa).forEach { taken(revoked, timestamp(), revokedStamper = it) shouldBe false }
 			taken(revoked, timestamp(), revokedStamper = tsaRoot) shouldBe true
+		}
+
+		test("a timestamp proves nothing while only a revoked responder vouches for its authority") {
+			val good = responder
+			val vouched = statement(made = -3, answerer = asking)
+			listOf(
+				listOf(vouched) to false,
+				listOf(vouched, statement(made = -2)) to true,
+				listOf(statement(made = -2), vouched) to true,
+				listOf(vouched, statement(made = -4)) to false,
+				listOf(vouched, statement(made = -2, valid = false)) to false,
+				listOf(vouched, statement(made = -2, answerer = good)) to true,
+				listOf(statement(made = -3, answerer = good)) to true,
+			).forEachIndexed { number, (ofStamper, proves) ->
+				listOf(stamper, tsa).forEach { owner ->
+					val validation =
+						knowing(revoked, timestamp(), revokedStamper = owner, ofStamper = ofStamper)
+					withClue(number) {
+						verifierWith(rule(asking, good), validation, tsaRoot).takeTheAnswer() shouldBe proves
+					}
+				}
+			}
+			val trusted = knowing(revoked, timestamp(), revokedStamper = tsaRoot, ofStamper = listOf(vouched))
+			verifierWith(rule(asking, good), trusted, tsaRoot).takeTheAnswer() shouldBe true
+		}
+
+		test("a responder that needs no revocation data vouches for the authority of a timestamp whatever is said") {
+			val vouched = statement(made = -3, answerer = responder)
+			val validation = knowing(revoked, timestamp(), revokedStamper = stamper, ofStamper = listOf(vouched))
+			every { validation.getRevocationData(token(responder)) } returns revoked
+
+			verifierWith(rule(asking, responder), validation, tsaRoot).takeTheAnswer() shouldBe true
+		}
+
+		test("after two verdicts that disagree no timestamp proves anything") {
+			val timestamps = List(4) { timestamp(identifier = "T-${it + 1}") }.toTypedArray()
+			val verifier = verifierWith(rule(asking, responder), knowing(revoked, *timestamps), tsaRoot)
+
+			verifier.takeTheAnswer() shouldBe true
+			verifier.agreesOnProofs(setOf("T-2", "T-3", "T-4")) shouldBe false
+			verifier.takeTheAnswer() shouldBe true
+			verifier.agreesOnProofs(setOf("T-3", "T-4")) shouldBe false
+			verifier.takeTheAnswer() shouldBe false
+			verifier.agreesOnProofs(emptySet()) shouldBe true
 		}
 
 		test("a timestamp that a verdict did not accept proves nothing from then on") {
@@ -445,9 +491,14 @@ class OcspResponderVerifierTest : FunSpec({
 
 			/**
 			 * Whether the answer counts, asked twice, in a validation that holds [statements] and [timestamps]. It
-			 * tells of the signer once it was given it, as DSS leaves out what it was not given.
+			 * tells of the signer once it was given it, as DSS leaves out what it was not given. Of the timestamp
+			 * authority it holds [ofStamper].
 			 */
-			fun counts(statements: List<RevocationToken<*>>, vararg timestamps: TimestampToken): Boolean {
+			fun counts(
+				statements: List<RevocationToken<*>>,
+				vararg timestamps: TimestampToken,
+				ofStamper: List<RevocationToken<*>> = emptyList(),
+			): Boolean {
 				val held = statements.toMutableList()
 				var given = false
 				val validation = validation(issuing, stamper, revokedStamper, tsaRoot)
@@ -457,6 +508,7 @@ class OcspResponderVerifierTest : FunSpec({
 				every { validation.getRevocationData(token(about)) } answers {
 					if (given) held.toList() else emptyList()
 				}
+				every { validation.getRevocationData(token(stamper)) } returns ofStamper
 				every { validation.getRevocationData(token(revokedStamper)) } returns
 					listOf(list(0, revokedStamper to lab.day(-1), about = revokedStamper, issuer = tsaRoot))
 				every { validation.addRevocationTokenForVerification(any()) } answers {
@@ -513,6 +565,25 @@ class OcspResponderVerifierTest : FunSpec({
 					operation.counts(statements, *timestamps.toTypedArray()) shouldBe true
 					operation.asked.shouldBeEmpty()
 				}
+			}
+		}
+
+		test("it also tells whether a timestamp still proves the age of the answer") {
+			val vouched = mockk<OCSPToken> {
+				every { status } returns CertificateStatus.GOOD
+				every { reason } returns null
+				every { isValid } returns true
+				every { productionDate } returns lab.day(-3)
+				every { revocationType } returns RevocationType.OCSP
+				every { relatedCertificate } returns token(stamper)
+				every { issuerCertificateToken } returns token(asking)
+			}
+			listOf(emptyList<RevocationToken<*>>() to true, listOf(vouched) to false).forEach { (ofStamper, proves) ->
+				val operation = Operation { list(0, asking to lab.day(-1)) }
+
+				val timestamp = operation.timestamp(lab.day(-2))
+				operation.counts(listOf(list(-4)), timestamp, ofStamper = ofStamper) shouldBe proves
+				operation.asked shouldBe listOf("OCSP", "CRL")
 			}
 		}
 

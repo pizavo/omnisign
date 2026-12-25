@@ -28,6 +28,10 @@ internal class ResponderDecisions(private val stored: List<Pair<CertificateToken
 	var compared = 0
 		private set
 
+	/** How often DSS validated the document. */
+	var rounds = 0
+		private set
+
 	/** Note what the check of [verifier] says from now on, unless it has DSS's own check. */
 	fun listenTo(verifier: CommonCertificateVerifier) {
 		if (verifier.revocationDataVerifier !is OcspResponderVerifier) return
@@ -61,6 +65,7 @@ internal class ResponderDecisions(private val stored: List<Pair<CertificateToken
 
 	/** Compare what the check said since the last time with the answers [refused] for the verdict on [data]. */
 	private fun compare(data: DiagnosticData, refused: Map<String, Set<String>>) {
+		rounds++
 		data.usedCertificates.forEach { certificate ->
 			val answers = certificate.certificateRevocationData.filter { it.revocationType == RevocationType.OCSP }
 			answers.forEach { answer ->

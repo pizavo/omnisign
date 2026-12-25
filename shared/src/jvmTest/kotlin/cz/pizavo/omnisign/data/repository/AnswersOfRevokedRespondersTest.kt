@@ -8,6 +8,7 @@ import eu.europa.esig.dss.diagnostic.TimestampWrapper
 import eu.europa.esig.dss.enumerations.RevocationReason
 import eu.europa.esig.dss.enumerations.RevocationType
 import eu.europa.esig.dss.spi.DSSUtils
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
@@ -15,6 +16,7 @@ import io.kotest.matchers.types.shouldBeSameInstanceAs
 import io.mockk.every
 import io.mockk.mockk
 import java.util.Date
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 
 /**
@@ -63,16 +65,20 @@ class AnswersOfRevokedRespondersTest : FunSpec({
 		every { certificateRevocationData } returns statements.toList()
 	}
 
-	/** The timestamp [identifier] of [authority], made on the day [made], that covers the answers [covered]. */
+	/**
+	 * The timestamp [identifier] of [authority], which has [issuers], made on the day [made], that covers the answers
+	 * [covered].
+	 */
 	fun timestamp(
 		identifier: String,
 		authority: CertificateWrapper,
 		made: Int,
 		vararg covered: String,
+		issuers: List<CertificateWrapper> = emptyList(),
 	): TimestampWrapper = mockk {
 		every { id } returns identifier
 		every { signingCertificate } returns authority
-		every { certificateChain } returns emptyList()
+		every { certificateChain } returns issuers
 		every { productionTime } returns day(made)
 		every { timestampedRevocations } returns covered.map { answer ->
 			mockk<RevocationWrapper> { every { id } returns answer }
@@ -86,6 +92,17 @@ class AnswersOfRevokedRespondersTest : FunSpec({
 		every { signatures } returns emptyList()
 	}
 
+	/** The newest of all data on [certificate]. */
+	fun newestOn(certificate: CertificateWrapper): CertificateRevocationWrapper? =
+		certificate.certificateRevocationData.maxByOrNull { it.productionDate }
+
+	/** What counts of this data beside what was [refused] before, where DSS goes by what is [newest]. */
+	fun DiagnosticData.counting(
+		refused: Map<String, Set<String>> = emptyMap(),
+		newest: (CertificateWrapper) -> CertificateRevocationWrapper? = ::newestOn,
+		valid: (TimestampWrapper) -> Boolean = { true },
+	): CountingEvidence = withAnswersOfRevokedResponders(refused, newest, valid)
+
 	/** What does not count of the one answer that a responder about which there are [statements] gave. */
 	fun refusedOf(
 		vararg statements: CertificateRevocationWrapper,
@@ -95,7 +112,7 @@ class AnswersOfRevokedRespondersTest : FunSpec({
 	): Map<String, Set<String>> {
 		val responder = certificate("C-responder", *statements, trusted = trusted, noCheck = noCheck)
 		val signer = certificate("C-signer", statement("R-answer", responder))
-		return dataOf(listOf(signer, responder)).withAnswersOfRevokedResponders(refused) { true }
+		return dataOf(listOf(signer, responder)).counting(refused).refused
 	}
 
 	val answerRefused = mapOf("C-signer" to setOf("R-answer"))
@@ -155,7 +172,7 @@ class AnswersOfRevokedRespondersTest : FunSpec({
 		/** What does not count when the answer about the signer rests on [chain], the last of which is asked first. */
 		fun refusedBehind(vararg chain: CertificateWrapper): Map<String, Set<String>> {
 			val signer = certificate("C-signer", statement("R-answer", chain.last()))
-			return dataOf(listOf(signer) + chain.reversed()).withAnswersOfRevokedResponders(emptyMap()) { true }
+			return dataOf(listOf(signer) + chain.reversed()).counting().refused
 		}
 
 		val first = suspended("first", revoked)
@@ -175,7 +192,7 @@ class AnswersOfRevokedRespondersTest : FunSpec({
 			val second = certificate("C-second", statement("R-second", first, revoked = 5))
 			ofFirst += statement("R-first", second, revoked = 5)
 
-			dataOf(listOf(first, second)).withAnswersOfRevokedResponders(emptyMap()) { true } shouldBe
+			dataOf(listOf(first, second)).counting().refused shouldBe
 				mapOf("C-first" to setOf("R-first"), "C-second" to setOf("R-second"))
 		}
 
@@ -185,8 +202,7 @@ class AnswersOfRevokedRespondersTest : FunSpec({
 		val signer = certificate("C-signer", list, statement("R-answer", responder))
 		val refused = mapOf("C-signer" to setOf("R-answer"))
 
-		dataOf(listOf(signer, responder))
-			.withAnswersOfRevokedResponders(refused) { true } shouldBeSameInstanceAs refused
+		dataOf(listOf(signer, responder)).counting(refused).refused shouldBeSameInstanceAs refused
 	}
 
 	/**
@@ -197,8 +213,7 @@ class AnswersOfRevokedRespondersTest : FunSpec({
 		val responder =
 			certificate("C-responder", statement("R-7", revoked = 7), statement("R-5", revoked = 5))
 		val signer = certificate("C-signer", statement("R-answer", responder))
-		return dataOf(listOf(signer, responder), *timestamps)
-			.withAnswersOfRevokedResponders(emptyMap()) { it.id in valid }
+		return dataOf(listOf(signer, responder), *timestamps).counting { it.id in valid }.refused
 	}
 
 	test("a valid timestamp from before the first revocation that covers the answer proves its age") {
@@ -221,7 +236,7 @@ class AnswersOfRevokedRespondersTest : FunSpec({
 
 		/** What does not count when the timestamps are these. */
 		fun refused(vararg timestamps: TimestampWrapper): Map<String, Set<String>> =
-			dataOf(certificates, *timestamps).withAnswersOfRevokedResponders(emptyMap()) { true }
+			dataOf(certificates, *timestamps).counting().refused
 
 		val everyAnswer = mapOf(
 			"C-signer" to setOf("R-answer"),
@@ -237,6 +252,65 @@ class AnswersOfRevokedRespondersTest : FunSpec({
 			timestamp("T-2", second, 3, "R-first"),
 			timestamp("T-3", certificate("C-authority"), 4, "R-second"),
 		) shouldBe emptyMap()
+	}
+
+	/** The timestamps that count when a responder revoked on the fifth day had answered about the signer too. */
+	fun counting(
+		authority: CertificateWrapper,
+		vararg issuers: CertificateWrapper,
+		newest: (CertificateWrapper) -> CertificateRevocationWrapper? = ::newestOn,
+	): Set<String> {
+		val responder = certificate("C-responder", statement("R-list", revoked = 5))
+		val signer = certificate("C-signer", statement("R-answer", responder))
+		val evidence = dataOf(
+			listOf(signer, responder, authority) + issuers,
+			timestamp("T-1", authority, 4, "R-answer", issuers = issuers.toList()),
+		).counting(newest = newest)
+		(evidence.refused["C-signer"] == null) shouldBe ("T-1" in evidence.timestamps)
+		return evidence.timestamps
+	}
+
+	val revokedResponder = certificate("C-responder", statement("R-list", revoked = 5))
+	val doubtful = statement("R-doubtful", revokedResponder, made = 3)
+
+	test("a timestamp counts while newer data than a refused answer says that its authority is good") {
+		counting(certificate("C-authority", doubtful)) shouldBe emptySet()
+		counting(certificate("C-authority", doubtful, statement("R-newer", made = 4))) shouldBe setOf("T-1")
+		counting(certificate("C-authority", statement("R-newer", made = 4), doubtful)) shouldBe setOf("T-1")
+		counting(certificate("C-authority", doubtful, statement("R-older", made = 2))) shouldBe emptySet()
+		counting(certificate("C-authority", doubtful, statement("R-newer", made = 4, revoked = 4))) shouldBe emptySet()
+		counting(certificate("C-authority", doubtful, statement("R-newer", made = 4))) { null } shouldBe emptySet()
+	}
+
+	test("a refused answer about a certificate above the authority matters up to the trusted one") {
+		val good = certificate("C-authority", statement("R-good"))
+		val root = certificate("C-root", doubtful, trusted = true)
+		val above = certificate("C-above", doubtful)
+
+		counting(good, above, root) shouldBe emptySet()
+		counting(good, certificate("C-above", doubtful, statement("R-newer", made = 4)), root) shouldBe setOf("T-1")
+		counting(good, root) shouldBe setOf("T-1")
+		counting(good, root, above) shouldBe setOf("T-1")
+		counting(certificate("C-authority", doubtful, trusted = true), above) shouldBe setOf("T-1")
+	}
+
+	test("the timestamps that count are told also when no responder was revoked") {
+		val authority = certificate("C-authority", statement("R-stranger", certificate("C-stranger")))
+		val timestamps = arrayOf(
+			timestamp("T-1", authority, 4),
+			timestamp("T-2", certificate("C-other"), 4),
+			timestamp("T-3", certificate("C-other"), 4),
+		)
+		val data = dataOf(listOf(authority), *timestamps)
+
+		data.counting { it.id != "T-3" }.timestamps shouldBe setOf("T-1", "T-2")
+		data.counting(mapOf("C-authority" to setOf("R-stranger"))).timestamps shouldBe setOf("T-2", "T-3")
+	}
+
+	test("the search ends once the time for the document is up") {
+		val work = DocumentWork(DocumentWorkLimits(10.minutes), WorkClock(each = 1.hours))
+
+		shouldThrow<DocumentTooCostlyError> { work.run { dataOf(emptyList()).counting() } }
 	}
 
 	test("a timestamp is intact and trusted when its value, its signature and its authority are") {

@@ -42,6 +42,7 @@ import eu.europa.esig.dss.model.policy.CryptographicSuite
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
 import eu.europa.esig.dss.pades.signature.PAdESService
 import eu.europa.esig.dss.pades.validation.PDFDocumentValidator
+import eu.europa.esig.dss.policy.EtsiValidationPolicyFactory
 import eu.europa.esig.dss.spi.DSSUtils
 import eu.europa.esig.dss.spi.validation.CertificateVerifier
 import eu.europa.esig.dss.spi.validation.CertificateVerifierBuilder
@@ -1009,9 +1010,13 @@ class DssArchivingRepository(
 	): Map<String, Set<String>> {
 		val stored = anchors.map { DSSUtils.loadCertificate(it.der) to it.type }
 		val authorities = verifier.timestampAuthorityRule(stored)
+		val newest by lazy {
+			data.newestAcceptableData(EtsiValidationPolicyFactory().loadDefaultValidationPolicy())
+		}
 		return data.withAnswersOfRevokedResponders(
 			data.refusedOcspAnswers(verifier.ocspResponderRule(stored), verifier.trustedCertSources),
-		) { it.isIntactAndTrusted(authorities) }
+			{ newest(it) },
+		) { it.isIntactAndTrusted(authorities) }.refused
 	}
 
 	/** The revocation data embedded for [certificate], without what is [refused]. */

@@ -65,7 +65,7 @@ internal class OcspResponderVerifier(
 	/** The timestamps that were taken for proof since the last verdict. */
 	private val takenForProof = mutableSetOf<String>()
 
-	/** The timestamps that every verdict so far accepted, or `null` before the first one. */
+	/** The timestamps that may still prove something, or `null` before the first verdict, when any may. */
 	private var accepted: Set<String>? = null
 
 	public override fun setValidationContext(validationContext: ValidationContext?) {
@@ -88,14 +88,20 @@ internal class OcspResponderVerifier(
 	}
 
 	/**
-	 * Whether every timestamp that was taken for proof since the last verdict is among those that the verdict now
-	 * [accepted]. No other proves anything from here on, so once this said no, a new validation asks for what the
-	 * timestamps had spared. Each time it says no, one more timestamp proves nothing, so that has an end.
+	 * Whether every timestamp that was taken for proof since the last verdict is among those that count in it, the
+	 * [accepted] ones. No other proves anything from here on, so once this said no, a new validation asks for what the
+	 * timestamps had spared. When that one's verdict disagrees as well, no timestamp proves anything any more, so that
+	 * a document is validated three times at most, however many timestamps depend on each other.
 	 */
 	fun agreesOnProofs(accepted: Set<String>): Boolean {
+		val before = this.accepted
 		val agrees = accepted.containsAll(takenForProof)
 		takenForProof.clear()
-		this.accepted = this.accepted?.intersect(accepted) ?: accepted
+		this.accepted = when {
+			before == null -> accepted
+			agrees -> before.intersect(accepted)
+			else -> emptySet()
+		}
 		return agrees
 	}
 
@@ -150,16 +156,19 @@ internal class OcspResponderVerifier(
 		val context = validation ?: return false
 		if (answer.revocationType != RevocationType.OCSP || isRevocationDataSkip(signer)) return false
 		context.addCertificateTokenForVerification(signer)
-		val proofs by lazy {
-			context.processedTimestamps
-				.filter { timestamp -> timestamp.timestampedReferences.any { it.objectId == answer.dssIdAsString } }
-				.filter { proves(it, context) }
-				.onEach { takenForProof += it.dssIdAsString }
+		askForNewerData(signer, context) {
+			proofsOf(answer, context).minOfOrNull { it.generationTime } ?: context.currentTime
 		}
-		askForNewerData(signer, context) { proofs.minOfOrNull { it.generationTime } ?: context.currentTime }
 		val revoked = revokedSince(signer, context) ?: return false
-		return proofs.none { it.generationTime.before(revoked) }
+		return proofsOf(answer, context).none { it.generationTime.before(revoked) }
 	}
+
+	/** The timestamps that prove how old [answer] is, as far as [context] tells by now. */
+	private fun proofsOf(answer: RevocationToken<*>, context: ValidationContext): List<TimestampToken> =
+		context.processedTimestamps
+			.filter { timestamp -> timestamp.timestampedReferences.any { it.objectId == answer.dssIdAsString } }
+			.filter { proves(it, context) }
+			.onEach { takenForProof += it.dssIdAsString }
 
 	/**
 	 * Have newer data on the certificate of [signer] downloaded, unless [context] holds some that is as new as its
@@ -192,22 +201,38 @@ internal class OcspResponderVerifier(
 
 	/** Since when [certificate] is revoked by the data in [context], or `null` when nothing says that it is. */
 	private fun revokedSince(certificate: CertificateToken, context: ValidationContext): Date? =
-		context.getRevocationData(certificate)
-			.filter { it.status?.isKnown == true && it.isValid && isAuthorised(it, signerOf(it)) }
+		dataOn(certificate, context)
 			.map {
 				val since = if (it.status.isRevoked) it.revocationDate else null
 				RevocationStatement(it.productionDate, since, it.reason == RevocationReason.CERTIFICATE_HOLD)
 			}.revokedSince()
 
+	/** The data in [context] that says something of [certificate] and whose signer may. */
+	private fun dataOn(certificate: CertificateToken, context: ValidationContext): List<RevocationToken<*>> =
+		context.getRevocationData(certificate)
+			.filter { it.status?.isKnown == true && it.isValid && isAuthorised(it, signerOf(it)) }
+
+	/**
+	 * Whether the newest data in [context] on [certificate] is an answer of a responder that was revoked at some time.
+	 */
+	private fun restsOnRevokedResponder(certificate: CertificateToken, context: ValidationContext): Boolean {
+		val newest = dataOn(certificate, context).maxByOrNull { it.productionDate } ?: return false
+		val signer = signerOf(newest).takeIf { newest.revocationType == RevocationType.OCSP } ?: return false
+		return !isRevocationDataSkip(signer) && revokedSince(signer, context) != null
+	}
+
 	/**
 	 * Whether [timestamp] proves its time as far as [context] and the verdicts so far tell. The one of an authority
-	 * that was revoked at any time does not, as whoever has its key can date a timestamp back.
+	 * that was revoked at any time does not, as whoever has its key can date a timestamp back. Nor does one of an
+	 * authority for which only a revoked responder vouches, not even when a later timestamp proves that answer old:
+	 * the verdict finds that out (see [withAnswersOfRevokedResponders]), and asking for newer data does no harm.
 	 */
 	private fun proves(timestamp: TimestampToken, context: ValidationContext): Boolean {
 		if (accepted?.contains(timestamp.dssIdAsString) == false || !timestamp.isValid) return false
 		val signer = TokenIssuerSelector(timestamp, processed()).issuer ?: return false
 		val chain = trustedChainOf(signer) ?: return false
-		return authorities.mayStateTime(chain) && chain.dropLast(1).all { revokedSince(it, context) == null }
+		return authorities.mayStateTime(chain) &&
+			chain.dropLast(1).all { revokedSince(it, context) == null && !restsOnRevokedResponder(it, context) }
 	}
 
 	/** [certificate] and those above it up to the first trusted one, or `null` when there is none. */
