@@ -481,6 +481,19 @@ kind, whatever DSS returned. No picture is unpacked within a budget: DSS asks fo
 whether it is empty, when it was changed after signing, and gets a single byte. Any other stream packed
 as a picture (`DCTDecode`, `CCITTFaxDecode`, `JPXDecode`, `JBIG2Decode`) is refused.
 
+PDFBox also keeps every object it reads, and has no hook for that either. A document can make that
+thousands of times larger than the file: with table entries that take no bytes, with objects whose text
+overlaps, or with one array or text that many others name. So `WorkCheckingPdfSignatureService` has the
+`UnpackingBudget` count the objects before DSS opens a document, once for each state of it. A
+`CountingParser`, which is PDFBox's own parser with a hook for each object, reads the document as PDFBox
+would and keeps nothing, and an `ObjectMeter` ends the count as soon as there is too much. `KeptByDss`
+adds the texts DSS copies for each signature, field and annotation and the pages the document says it
+has, and `MeasuredPdfDict` the certificates and revocation data DSS reads and keeps for each signature.
+The weights in these classes are about what the objects take in a heap, as measured with PDFBox 3.0;
+check them when you upgrade it. The refusal is no `IOException`, which PDFBox would swallow for a single
+object. At the end of an operation the budget also empties PDFBox's table of names, which would
+otherwise keep those of every document for good.
+
 The factory also turns off DSS's visual comparison. That is the only check that tells of a changed look
 of a form field or an annotation, but DSS draws both states of every page for it, and PDFBox reserves
 whatever memory a page asks for, which a few kilobytes can bring to gigabytes. Nothing except a

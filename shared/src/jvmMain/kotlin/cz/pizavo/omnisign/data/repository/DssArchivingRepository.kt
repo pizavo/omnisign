@@ -126,15 +126,17 @@ class DssArchivingRepository(
 		withinLimits(parameters.inputBytes.size.toLong()) { extend(parameters) }
 
 	/**
-	 * Run [operation] on a document of [size] bytes within the limits on the computing time it takes and on what it
-	 * unpacks to.
+	 * Run [operation] on a document of [size] bytes within the limits on the computing time and on the memory it takes.
+	 *
+	 * @param openedDirectly The document, if [operation] opens it with PDFBox before DSS does.
 	 */
 	private suspend fun <T> withinLimits(
 		size: Long,
+		openedDirectly: ByteArray? = null,
 		operation: suspend () -> OperationResult<T>,
 	): OperationResult<T> =
 		withinWorkLimits(workLimits, { ArchivingError.documentTooCostly(details = it.message, cause = it) }) {
-			withinUnpackingLimits(size, ArchivingError.unpacksTooLarge(), operation)
+			withinUnpackingLimits(size, ArchivingError.unpacksTooLarge(), openedDirectly, operation)
 		}
 
 	/**
@@ -974,7 +976,7 @@ class DssArchivingRepository(
 		inputBytes: ByteArray,
 		resolvedConfig: ResolvedConfig?,
 	): OperationResult<DocumentTimestampInfo> =
-		withinLimits(inputBytes.size.toLong()) { inspect(inputBytes, resolvedConfig) }
+		withinLimits(inputBytes.size.toLong(), openedDirectly = inputBytes) { inspect(inputBytes, resolvedConfig) }
 
 	/**
 	 * Do what [getDocumentTimestampInfo] describes, except for the limits on what the document takes.

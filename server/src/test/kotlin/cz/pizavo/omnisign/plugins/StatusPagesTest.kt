@@ -106,7 +106,7 @@ class StatusPagesTest : FunSpec({
 		}
 	}
 
-	test("a document that unpacks to too much is refused with 422 OVERSIZED_DOCUMENT, whatever the operation") {
+	test("a document that takes up too much memory is refused with 422 OVERSIZED_DOCUMENT, whatever the operation") {
 		listOf(SigningError.unpacksTooLarge(), ValidationError.unpacksTooLarge(), ArchivingError.unpacksTooLarge())
 			.forEach { error ->
 				testApplication {
@@ -115,8 +115,7 @@ class StatusPagesTest : FunSpec({
 					response.status shouldBe HttpStatusCode.UnprocessableEntity
 					val body = Json.decodeFromString<ApiError>(response.bodyAsText())
 					body.error shouldBe "OVERSIZED_DOCUMENT"
-					body.message shouldBe "The document holds compressed data that would take up too much memory " +
-							"once unpacked, so it was not processed"
+					body.message shouldBe "The document would take up too much memory, so it was not processed"
 				}
 			}
 	}

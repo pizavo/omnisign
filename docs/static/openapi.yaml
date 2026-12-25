@@ -310,8 +310,8 @@ paths:
             Invalid resolved configuration (including a requested hashAlgorithm that is disabled),
             an encrypted document, a document that does not accept further signatures because it
             was certified with no changes allowed or an earlier signature locked it
-            (`LOCKED_DOCUMENT`), a document whose compressed data unpacks to more than the server
-            reads from one document (`OVERSIZED_DOCUMENT`), a level above `PADES_BASELINE_B`, which
+            (`LOCKED_DOCUMENT`), a document that would take up more of the server's memory than one
+            document may (`OVERSIZED_DOCUMENT`), a level above `PADES_BASELINE_B`, which
             carries a timestamp, while TIMESTAMP is disabled, the hash
             algorithm is past its expiration date under a FAIL level, the signing key is of a type
             and size past theirs under such a level (`EXPIRED_KEY`), the revocation data shows
@@ -450,9 +450,9 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           description: >
-            Invalid resolved configuration, a document whose compressed data unpacks to more than
-            the server reads from one document (`OVERSIZED_DOCUMENT`), or one that takes more than the
-            minute of computing time that one document may (`DOCUMENT_TOO_COSTLY`).
+            Invalid resolved configuration, a document that would take up more of the server's memory
+            than one document may (`OVERSIZED_DOCUMENT`), or one that takes more than the minute of
+            computing time that one document may (`DOCUMENT_TOO_COSTLY`).
           content:
             application/json:
               schema:
@@ -461,7 +461,7 @@ paths:
                 invalidConfiguration:
                   value: { error: INVALID_CONFIGURATION, message: "..." }
                 oversized:
-                  value: { error: OVERSIZED_DOCUMENT, message: "The document holds compressed data that would take up too much memory once unpacked, so it was not processed" }
+                  value: { error: OVERSIZED_DOCUMENT, message: "The document would take up too much memory, so it was not processed" }
                 documentTooCostly:
                   value: { error: DOCUMENT_TOO_COSTLY, message: "The document takes too much computing time to check", details: "It takes more than 1m of computing time to check this document." }
         '429':
@@ -568,9 +568,9 @@ paths:
         '422':
           description: >
             Invalid resolved configuration, an encrypted document, a `targetLevel` that would add
-            nothing to the document (`TARGET_LEVEL_NOT_HIGHER`), a document whose compressed data
-            unpacks to more than the server reads from one document (`OVERSIZED_DOCUMENT`), or one that
-            takes more than the minute of computing time that one document may (`DOCUMENT_TOO_COSTLY`).
+            nothing to the document (`TARGET_LEVEL_NOT_HIGHER`), a document that would take up more
+            of the server's memory than one document may (`OVERSIZED_DOCUMENT`), or one that takes more
+            than the minute of computing time that one document may (`DOCUMENT_TOO_COSTLY`).
           content:
             application/json:
               schema:
@@ -672,9 +672,9 @@ paths:
         '422':
           description: >
             The PDF needs a password to open (`ENCRYPTED_DOCUMENT`), the requested profile's
-            configuration does not resolve (`INVALID_CONFIGURATION`), the compressed data in the
-            document unpacks to more than the server reads from one document (`OVERSIZED_DOCUMENT`), or
-            the document takes more than the minute of computing time that one document may
+            configuration does not resolve (`INVALID_CONFIGURATION`), the document would take up more
+            of the server's memory than one document may (`OVERSIZED_DOCUMENT`), or the document takes
+            more than the minute of computing time that one document may
             (`DOCUMENT_TOO_COSTLY`). An encrypted PDF that opens without a password is inspected.
           content:
             application/json:

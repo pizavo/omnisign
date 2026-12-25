@@ -79,7 +79,7 @@
 	<string name="err_validation_validation_failed">Validation failed</string>
 	<string name="err_validation_remote_validation_failed">Remote validation failed</string>
 	<string name="err_validation_invalid_document">The file could not be read: it is not a valid PDF, it is damaged, or it needs a password to open</string>
-	<string name="err_document_unpacks_too_large">The document holds compressed data that would take up too much memory once unpacked, so it was not processed</string>
+	<string name="err_document_unpacks_too_large">The document would take up too much memory, so it was not processed</string>
 	<string name="err_validation_policy_file_not_set">A custom validation policy is selected, but no policy file is set</string>
 	<string name="err_validation_policy_file_unreadable">The policy file '%1$s' does not exist or cannot be read</string>
 	<string name="err_validation_policy_file_invalid">The policy file '%1$s' could not be loaded as a validation policy</string>

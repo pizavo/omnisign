@@ -79,7 +79,7 @@
 	<string name="err_validation_validation_failed">Ověření selhalo</string>
 	<string name="err_validation_remote_validation_failed">Vzdálené ověření selhalo</string>
 	<string name="err_validation_invalid_document">Soubor se nepodařilo přečíst: není to platné PDF, je poškozený, nebo je k jeho otevření potřeba heslo</string>
-	<string name="err_document_unpacks_too_large">Dokument obsahuje komprimovaná data, která by po rozbalení zabrala příliš mnoho paměti, proto nebyl zpracován</string>
+	<string name="err_document_unpacks_too_large">Dokument by zabral příliš mnoho paměti, proto nebyl zpracován</string>
 	<string name="err_validation_policy_file_not_set">Je vybrána vlastní zásada ověřování platnosti, ale není nastaven soubor zásad</string>
 	<string name="err_validation_policy_file_unreadable">Soubor zásad '%1$s' neexistuje nebo jej nelze přečíst</string>
 	<string name="err_validation_policy_file_invalid">Soubor zásad '%1$s' se nepodařilo načíst jako zásadu ověřování platnosti</string>

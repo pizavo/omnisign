@@ -79,7 +79,7 @@
 	<string name="err_validation_validation_failed">Validácia zlyhala</string>
 	<string name="err_validation_remote_validation_failed">Vzdialená validácia zlyhala</string>
 	<string name="err_validation_invalid_document">Súbor sa nepodarilo prečítať: nie je to platný dokument PDF, je poškodený alebo je na jeho otvorenie potrebné heslo</string>
-	<string name="err_document_unpacks_too_large">Dokument obsahuje komprimované dáta, ktoré by po rozbalení zabrali príliš veľa pamäte, preto nebol spracovaný</string>
+	<string name="err_document_unpacks_too_large">Dokument by zabral príliš veľa pamäte, preto nebol spracovaný</string>
 	<string name="err_validation_policy_file_not_set">Je vybraná vlastná politika validácie, ale súbor politiky nie je nastavený</string>
 	<string name="err_validation_policy_file_unreadable">Súbor politiky '%1$s' neexistuje alebo ho nemožno prečítať</string>
 	<string name="err_validation_policy_file_invalid">Súbor politiky '%1$s' sa nepodarilo načítať ako politiku validácie</string>

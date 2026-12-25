@@ -1,5 +1,7 @@
 package cz.pizavo.omnisign.data.repository
 
+import cz.pizavo.omnisign.data.pdf.MeasuredPdfDict
+import cz.pizavo.omnisign.data.pdf.UnpackingBudget
 import eu.europa.esig.dss.pades.validation.PdfSignatureDictionary
 import eu.europa.esig.dss.pades.validation.PdfSignatureField
 import eu.europa.esig.dss.pdf.PdfAnnotation
@@ -32,7 +34,11 @@ class WorkCheckingPdfReader(
 
 	override fun getCatalogDictionary(): PdfDict = WorkCheckingPdfDict(reader.catalogDictionary, work)
 
-	override fun getDSSDictionary(): PdfDssDict? = SingleDssDict.extract(catalogDictionary)
+	/** The certificates and the revocation data in the document, which the [UnpackingBudget] in force counts. */
+	override fun getDSSDictionary(): PdfDssDict? {
+		val budget = UnpackingBudget.current ?: return SingleDssDict.extract(catalogDictionary)
+		return budget.countCopies { SingleDssDict.extract(MeasuredPdfDict(catalogDictionary, it)) }
+	}
 
 	override fun extractSigDictionaries(): List<PdfSignatureDictionary> = signatures
 

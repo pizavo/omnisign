@@ -256,12 +256,27 @@ server therefore limits what it unpacks from one document to 1 MiB plus 16 times
 document. That holds for all pieces of data together, up to 256 MiB, and for a single one, such as a
 certificate revocation list, up to 128 MiB.
 
-What signatures need, certificates and revocation data above all, hardly compresses, so real documents
-stay far below. A document that goes over is answered with `422` and `OVERSIZED_DOCUMENT`, and nothing
-of it is judged, signed or timestamped.
+The parts a PDF consists of, such as pages, form fields and the lists that hold them together, take far
+more memory than their text in the file, and one part can be named thousands of times. So the server
+counts them before it opens a document, in the state it is in now and in each state it was signed in.
+One state may take up to 64 MiB plus 128 times the size of the document, but no more than 512 MiB or a
+quarter of the heap, whichever is less. The certificates and revocation data that the server keeps for
+all signatures of a document may take as much again.
+
+Real documents stay below all of this: what signatures need, certificates and revocation data above
+all, hardly compresses, and 512 MiB is enough for a form with a hundred thousand fields or for more
+than a thousand pages tagged for screen readers. A document that goes over is answered with `422` and
+`OVERSIZED_DOCUMENT`, and nothing of it is judged, signed or timestamped.
 
 Pages and pictures don't count, because the server never unpacks or draws them. To tell whether a page
 is as it was when the document was signed, a validation compares the compressed data it is made of.
+
+These limits are for one document, and the server works on as many at once as it has processors. While
+it checks a signature, it holds two or three states of the document. So plan the heap for them: some
+100 MB for each ordinary document, and 2 GiB for each that goes to the limits. Java takes a quarter of
+the machine's memory unless `-Xmx` in [`JAVA_OPTS`](deployment#bare-metal-service) says otherwise.
+A heap that is too small makes the server refuse large documents earlier, because of the quarter. When
+several come at once, it can still run full, and requests that run at that moment may fail.
 
 ## Computing time {/* #computing-time */}
 

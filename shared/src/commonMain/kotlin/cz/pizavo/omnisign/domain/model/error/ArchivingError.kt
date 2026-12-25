@@ -101,8 +101,8 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 	) : ArchivingError
 
 	/**
-	 * The compressed data in the document unpacks to more than is read from one document, so it was
-	 * neither extended nor inspected.
+	 * The document would take up more memory than one document may, for what it unpacks to or for the
+	 * number of its objects, so it was neither extended nor inspected.
 	 */
 	data class OversizedDocument(
 		override val text: LocalizableText,
@@ -143,7 +143,7 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 		fun pdfEncrypted(details: String? = null, cause: Throwable? = null): EncryptedDocument =
 			EncryptedDocument(LocalizableText.of(MessageKey.ARCHIVING_PDF_ENCRYPTED), details, cause)
 
-		/** The compressed data in the document unpacks to more than is read from one document. */
+		/** The document would take up more memory than one document may. */
 		fun unpacksTooLarge(): OversizedDocument =
 			OversizedDocument(LocalizableText.of(MessageKey.DOCUMENT_UNPACKS_TOO_LARGE))
 

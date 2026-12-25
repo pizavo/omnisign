@@ -40,7 +40,7 @@ suspend fun Throwable.serverErrorCode(): String? {
  * on, a [profileName] the server has no profile for, an upload larger than the server accepts (as a
  * file, `FILE_TOO_LARGE`, or as a whole request, `PAYLOAD_TOO_LARGE`, which a browser's upload meets
  * first, as it declares its length), which names the [maxFileSize] the server accepts when it is
- * known, a document whose compressed data unpacks to more than the server reads from one, a
+ * known, a document that would take up more of the server's memory than one may, a
  * document that takes the server too much computing time to check, and the server's rate limit —
  * and for trusted certificates the server cannot read, which only its administrator can put right.
  * Returns `null` for every other code (operation-specific

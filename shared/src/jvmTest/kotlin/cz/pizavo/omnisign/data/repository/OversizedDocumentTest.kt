@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.repository
 
+import cz.pizavo.omnisign.data.pdf.HandwrittenPdf
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
@@ -44,10 +45,11 @@ import java.util.zip.DeflaterOutputStream
 import javax.imageio.ImageIO
 
 /**
- * Verifies that a small document whose compressed data unpacks to more than OmniSign reads from one is refused by
- * every operation, with an error that says so, wherever the data is: among the certificates in the document, in a
- * stream that holds the objects of the document, or in its cross-reference table. The same document with less data
- * there is accepted, and so is one whose pictures would unpack to that much, as no operation needs them.
+ * Verifies that a small document that would take up more memory than one may is refused by every operation, with an
+ * error that says so, wherever the reason is: in compressed data among the certificates, in a stream that holds the
+ * objects of the document or in its cross-reference table, in the number of its objects or of the entries of the table,
+ * or only in the state it was signed in. The same document with less of it is accepted, and so is one whose pictures
+ * would unpack to that much, as no operation needs them.
  */
 class OversizedDocumentTest : FunSpec({
 
@@ -123,6 +125,25 @@ class OversizedDocumentTest : FunSpec({
 		return out.toByteArray()
 	}
 
+	/** The objects that hold each other in the file to make [size] / 3 arrays of a few thousand. */
+	fun holders(size: Int): IntRange = 101..100 + maxOf(1, size / 3 / ARRAYS)
+
+	/** The text of the [holders] and of what is in them. */
+	fun arrays(size: Int): String = HandwrittenPdf.nested(holders(size).count() + 1, "[]".repeat(minOf(size, ARRAYS)))
+
+	/** A PDF with [size] / 3 arrays, from the text of a few of them. */
+	fun withArrays(size: Int): ByteArray = HandwrittenPdf(5 to arrays(size)).plain()
+
+	/** A PDF with [size] / 3 arrays in objects that are missing in its cross-reference table. */
+	fun withUnlistedArrays(size: Int): ByteArray {
+		val references = holders(size).joinToString(" ") { "$it 0 R" }
+		val page = "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/X[$references]>>"
+		return HandwrittenPdf(3 to page, 5 to arrays(size)).plain(unlisted = holders(size).toSet())
+	}
+
+	/** A PDF whose cross-reference table has [size] / 3 entries for objects that are not there. */
+	fun withEntries(size: Int): ByteArray = HandwrittenPdf().withEntries(size / 3)
+
 	/** A picture whose [packed] data [filter] unpacks, [side] pixels a side in shades of gray. */
 	fun PDDocument.picture(filter: COSName, packed: ByteArray, side: Int = 20) = PDImageXObject(
 		PDStream(document.createCOSStream().apply {
@@ -182,7 +203,9 @@ class OversizedDocumentTest : FunSpec({
 		}
 	}
 
-	val kinds = listOf(::withCertificate, ::withObjects, ::withReferences)
+	val kinds = listOf(
+		::withCertificate, ::withObjects, ::withReferences, ::withArrays, ::withUnlistedArrays, ::withEntries,
+	)
 
 	test("the documents are small and valid: with less data in them, all are accepted") {
 		kinds.forEach { document ->
@@ -217,15 +240,33 @@ class OversizedDocumentTest : FunSpec({
 	}
 
 	test("an extension, the inspection before it and a renewal check refuse a document that unpacks to too much") {
-		kinds.forEach { document ->
+		(kinds - ::withUnlistedArrays).forEach { document ->
 			val signed = pki.signedPdf(signer, document = document(TOO_MUCH))
 			withClue(document.name) {
-				signed.size shouldBeLessThan 60_000
+				signed.size shouldBeLessThan 80_000
 				operations.extend(signed).shouldBeLeft() shouldBe ArchivingError.unpacksTooLarge()
 				operations.inspect(signed).shouldBeLeft() shouldBe ArchivingError.unpacksTooLarge()
 				operations.assessRenewal(signed).shouldBeLeft() shouldBe ArchivingError.unpacksTooLarge()
 			}
 		}
+	}
+
+	test("the inspection refuses a document before it opens it, also one that cannot be opened") {
+		val unreadable = withEntries(TOO_MUCH).toString(Charsets.ISO_8859_1).replace("/Root", "/Boot")
+			.toByteArray(Charsets.ISO_8859_1)
+
+		operations.inspect(unreadable).shouldBeLeft() shouldBe ArchivingError.unpacksTooLarge()
+	}
+
+	test("a validation refuses a document that takes too much in the state it was signed in only") {
+		/** The last state of a document that was signed with [size] / 3 arrays, which the table does not name now. */
+		fun signedWith(size: Int): ByteArray {
+			val signed = pki.signedPdf(signer, document = withArrays(size))
+			return HandwrittenPdf.rewritten(signed, forgotten = setOf(5) + holders(size))
+		}
+
+		operations.validate(signedWith(1_000)).shouldBeRight().signatures shouldHaveSize 1
+		operations.validate(signedWith(TOO_MUCH)).shouldBeLeft() shouldBe ValidationError.unpacksTooLarge()
 	}
 
 	test("a document with pictures on its page, in its field and in its signatures passes every operation") {
@@ -271,7 +312,10 @@ class OversizedDocumentTest : FunSpec({
 	}
 }) {
 	private companion object {
-		/** More than the streams of a document of a few kilobytes may unpack to. */
+		/** More bytes than the streams of a document of a few kilobytes may unpack to, and three for each array. */
 		const val TOO_MUCH = 3 * 1024 * 1024
+
+		/** How many arrays there are in the innermost of the objects that hold each other. */
+		const val ARRAYS = 6_000
 	}
 }

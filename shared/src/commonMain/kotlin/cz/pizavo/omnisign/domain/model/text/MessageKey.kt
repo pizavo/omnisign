@@ -295,7 +295,7 @@ enum class MessageKey {
 	/** The document to validate is not a PDF, is damaged, or needs a password to open. */
 	VALIDATION_INVALID_DOCUMENT,
 
-	/** The compressed data in the document unpacks to more than is read from one document. */
+	/** The document would take up more memory than one document may, unpacked or as objects. */
 	DOCUMENT_UNPACKS_TOO_LARGE,
 
 	/** The custom validation policy is selected, but no policy file is set. */

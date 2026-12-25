@@ -28,7 +28,8 @@ import kotlin.concurrent.thread
 class LimitedFilterTest : FunSpec({
 
 	/** A budget of [stream] bytes for one stream and [together] for all. */
-	fun budget(stream: Long, together: Long = 100 * stream) = UnpackingBudget(UnpackingLimits(stream, together))
+	fun budget(stream: Long, together: Long = 100 * stream) =
+		UnpackingBudget(UnpackingLimits(stream, together, objects = 0))
 
 	/** Parameters of a filter with these [entries]. */
 	fun parameters(vararg entries: Pair<COSName, Long>) = COSDictionary().apply {

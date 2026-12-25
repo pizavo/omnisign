@@ -28,8 +28,8 @@ sealed interface ValidationError : OperationError, LocalizableError {
 	) : ValidationError
 
 	/**
-	 * The compressed data in the document unpacks to more than is read from one document, so it was
-	 * not validated.
+	 * The document would take up more memory than one document may, for what it unpacks to or for the
+	 * number of its objects, so it was not validated.
 	 */
 	data class OversizedDocument(
 		override val text: LocalizableText,
@@ -90,7 +90,7 @@ sealed interface ValidationError : OperationError, LocalizableError {
 		fun invalidDocument(details: String? = null, cause: Throwable? = null): InvalidDocument =
 			InvalidDocument(LocalizableText.of(MessageKey.VALIDATION_INVALID_DOCUMENT), details, cause)
 
-		/** The compressed data in the document unpacks to more than is read from one document. */
+		/** The document would take up more memory than one document may. */
 		fun unpacksTooLarge(): OversizedDocument =
 			OversizedDocument(LocalizableText.of(MessageKey.DOCUMENT_UNPACKS_TOO_LARGE))
 

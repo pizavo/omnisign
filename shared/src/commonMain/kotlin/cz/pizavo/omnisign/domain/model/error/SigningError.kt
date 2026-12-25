@@ -99,8 +99,8 @@ sealed interface SigningError : OperationError, LocalizableError {
 	) : SigningError
 
 	/**
-	 * The compressed data in the document unpacks to more than is read from one document, so it was
-	 * not signed.
+	 * The document would take up more memory than one document may, for what it unpacks to or for the
+	 * number of its objects, so it was not signed.
 	 */
 	data class OversizedDocument(
 		override val text: LocalizableText,
@@ -273,7 +273,7 @@ sealed interface SigningError : OperationError, LocalizableError {
 		fun signingFailed(details: String? = null, cause: Throwable? = null): SigningFailed =
 			SigningFailed(LocalizableText.of(MessageKey.SIGNING_SIGNING_FAILED), details, cause)
 
-		/** The compressed data in the document unpacks to more than is read from one document. */
+		/** The document would take up more memory than one document may. */
 		fun unpacksTooLarge(): OversizedDocument =
 			OversizedDocument(LocalizableText.of(MessageKey.DOCUMENT_UNPACKS_TOO_LARGE))
 
