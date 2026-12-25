@@ -121,11 +121,11 @@ private val logger = KotlinLogging.logger {}
  * A renewed document replaces the original through [replaceFileContentsIfUnchanged], which writes as
  * [replaceFileContents], the writer the CLI and the desktop app save documents with, does. Where a new
  * file can take the original's place with its owner, group and permissions, or on Windows its access
- * control list and its hidden and system flags, the renewed bytes go into one and it is moved over the
- * original in one step; where none can, as for a file with other names (hard links) or one whose owner
- * the renewing account cannot give a new file, the original is written in place. A new file of the
- * renewal's own would take the renewing account as its owner and be readable by it alone, locking out
- * everyone else who reads the archive.
+ * control list, its hidden and system flags and the mark that it came from the internet, the renewed
+ * bytes go into one and it is moved over the original in one step; where none can, as for a file with
+ * other names (hard links) or one whose owner the renewing account cannot give a new file, the original
+ * is written in place. A new file of the renewal's own would take the renewing account as its owner and
+ * be readable by it alone, locking out everyone else who reads the archive.
  *
  * A document that may not be written to is reported before the timestamp server is called
  * ([documentWriteRefusal]), as the writer would refuse it after the timestamp had been paid for. Before
