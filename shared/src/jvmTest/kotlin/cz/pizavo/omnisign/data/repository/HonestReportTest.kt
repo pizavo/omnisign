@@ -139,6 +139,7 @@ class HonestReportTest : FunSpec({
 				"a name with accents" to costly.holderNamed("Nguye\u0302\u0303n Thi\u0323 Minh Khai"),
 				"unknown extensions" to costly.extensions(40),
 				"policies" to costly.policies(3, 2),
+				"a policy named twice by mistake" to costly.policies(4, 2, "1.2.3"),
 				"names and excluded names" to costly.nameConstraints(20),
 			)
 		)

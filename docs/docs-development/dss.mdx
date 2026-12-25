@@ -444,8 +444,9 @@ lists in decimal, so one above 2048 bytes is refused at once.
 `DocumentWork.checkBeforeReading` therefore looks at each object as the document or a download brings
 it, before DSS does, and an `Asn1WorkEstimate` says how long those steps would take. In the last stage,
 which writes the reports, two checks can take as long: the tree of the policies that a chain of
-certificates allows, and the comparison of its names with the names that authorities above allow or
-exclude. `WorkCheckingProcessExecutor` estimates both before the stage begins.
+certificates allows, down which DSS goes by every way there is, and the comparison of its names with the
+names that authorities above allow or exclude. `WorkCheckingProcessExecutor` estimates both before the
+stage begins.
 
 Reading one public key and verifying one signature with it cannot be interrupted at all, and a
 certificate can hold a key made to be slow. A `DocumentWork` therefore has BouncyCastle read the keys

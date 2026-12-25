@@ -16,6 +16,7 @@ import io.mockk.mockk
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -56,18 +57,61 @@ class WorkCheckingProcessExecutorTest : FunSpec({
 		time(certificate(), certificate(), certificate()) shouldBe Duration.ZERO
 	}
 
-	test("a tree of policies has one node for each that a certificate names") {
-		time(certificate(policies = listOf("1.2", "1.3"))) shouldBe (2 * 25 + 2 * 1_500).nanoseconds
-		time(certificate(policies = listOf("1.2")), certificate(policies = listOf("1.2", "1.3"))) shouldBe
-			(2 * 25 + 2 * 1_500 + 2 * 25 + 1_500).nanoseconds
+	/** What a level of the tree takes with [nodes] of [policies] policies below [above] nodes, and [ways] so far. */
+	fun level(policies: Int, above: Int, nodes: Int, ways: Int): Int =
+		25 * policies * above + 1_500 * nodes + 10 * ways
+
+	test("a tree of policies has one node for each that a certificate names and the one above it allows") {
+		val lowest = certificate(policies = listOf("1.2", "1.4"))
+		val above = certificate(policies = listOf("1.2", "1.3"))
+		val first = level(policies = 2, above = 1, nodes = 2, ways = 2)
+
+		time(above) shouldBe first.nanoseconds
+		time(lowest, above) shouldBe (first + level(policies = 2, above = 2, nodes = 1, ways = 3)).nanoseconds
+	}
+
+	test("a certificate without policies ends the tree") {
+		val named = certificate(policies = listOf("1.2"))
+		time(named, certificate(), named) shouldBe
+			(level(policies = 1, above = 1, nodes = 1, ways = 1) + 10 + level(1, above = 0, nodes = 0, ways = 1))
+				.nanoseconds
 	}
 
 	test("a certificate that allows any policy once keeps the tree as large as it is") {
-		time(*allowingAny(100, 1)) shouldBe (100 * (25 + 1_500)).nanoseconds
+		time(*allowingAny(100, 1)) shouldBe (1..100).sumOf { level(1, above = 1, nodes = 1, ways = it) }.nanoseconds
 	}
 
 	test("a certificate that allows any policy twice doubles the tree") {
-		time(*allowingAny(3, 2)) shouldBe (2 * 25 * (1 + 2 + 4) + 1_500 * (2 + 4 + 8)).nanoseconds
+		time(*allowingAny(3, 2)) shouldBe
+			(level(2, above = 1, nodes = 2, ways = 2) + level(2, above = 2, nodes = 4, ways = 2 + 4) +
+				level(2, above = 4, nodes = 8, ways = 2 + 4 + 8)).nanoseconds
+	}
+
+	test("a certificate that names another policy twice doubles the ways down the tree, and not its nodes") {
+		val twice = certificate(policies = listOf("1.2", "1.2"))
+		time(twice, twice, twice) shouldBe
+			(level(2, above = 1, nodes = 2, ways = 2) + level(2, above = 2, nodes = 2, ways = 2 + 4) +
+				level(2, above = 2, nodes = 2, ways = 2 + 4 + 8)).nanoseconds
+	}
+
+	test("a policy that a certificate names stands below the same one and below any") {
+		val both = certificate(policies = listOf(anyPolicy, "1.2"))
+		val first = level(2, above = 1, nodes = 2, ways = 2)
+
+		time(certificate(policies = listOf("1.2")), both) shouldBe
+			(first + level(1, above = 2, nodes = 1, ways = 2 + 2)).nanoseconds
+		time(both, both) shouldBe (first + level(2, above = 2, nodes = 3, ways = 2 + 4)).nanoseconds
+	}
+
+	test("a policy that a chain repeats takes long, unless a certificate names it twice by mistake") {
+		/** A chain of [count] certificates that each name the same policy [times] times. */
+		fun repeating(count: Int, times: Int) = Array(count) { certificate(policies = List(times) { "1.2" }) }
+
+		(time(*repeating(5, times = 30)) < 1.seconds) shouldBe true
+		(time(*repeating(6, times = 30)) > 5.seconds) shouldBe true
+		(time(*repeating(7, times = 30)) > 2.minutes) shouldBe true
+		time(*repeating(10, times = 30)) shouldBe Duration.INFINITE
+		(time(*repeating(10, times = 2)) < 1.milliseconds) shouldBe true
 	}
 
 	test("a tree that would fill the memory takes for ever") {

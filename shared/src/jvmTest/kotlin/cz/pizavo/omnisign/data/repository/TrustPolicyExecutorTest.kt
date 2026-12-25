@@ -3,6 +3,8 @@ package cz.pizavo.omnisign.data.repository
 import cz.pizavo.omnisign.ades.policy.AdESPolicy
 import eu.europa.esig.dss.diagnostic.DiagnosticData
 import eu.europa.esig.dss.diagnostic.jaxb.XmlCertificate
+import eu.europa.esig.dss.diagnostic.jaxb.XmlCertificatePolicies
+import eu.europa.esig.dss.diagnostic.jaxb.XmlCertificatePolicy
 import eu.europa.esig.dss.diagnostic.jaxb.XmlCertificateRevocation
 import eu.europa.esig.dss.diagnostic.jaxb.XmlChainItem
 import eu.europa.esig.dss.diagnostic.jaxb.XmlDiagnosticData
@@ -15,8 +17,13 @@ import eu.europa.esig.dss.diagnostic.jaxb.XmlTimestampedObject
 import eu.europa.esig.dss.diagnostic.jaxb.XmlTrusted
 import eu.europa.esig.dss.enumerations.Level
 import eu.europa.esig.dss.policy.EtsiValidationPolicy
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Verifies what [TrustPolicyExecutor] changes in DSS's diagnostic data before DSS judges it: only the
@@ -71,6 +78,9 @@ class TrustPolicyExecutorTest : FunSpec({
 			.mapValues { (_, same) -> same.map { it.trusted.isValue }.distinct().single() }
 	}
 
+	/** Whether each certificate DSS can reach from this signature is trusted, by its id. */
+	fun XmlSignature.trust(): Map<String, Boolean> = trust(signingCertificate, certificateChain)
+
 	/** Whether each certificate DSS can reach from this timestamp is trusted, by its id. */
 	fun XmlTimestamp.trust(): Map<String, Boolean> = trust(signingCertificate, certificateChain)
 
@@ -111,6 +121,41 @@ class TrustPolicyExecutorTest : FunSpec({
 			signature.foundTimestamps.map { it.timestamp.id } shouldBe
 				if (kept) listOf("rejected", "accepted") else listOf("accepted")
 		}
+	}
+
+	test("a costly chain ends the second judgement as it ends the first, and the time of both adds up") {
+		/** A trusted certificate called [id] that names one policy 30 times, whose own chain is [issuers]. */
+		fun repeating(id: String, vararg issuers: XmlCertificate) = certificate(id, *issuers).apply {
+			val named = List(30) { XmlCertificatePolicy().apply { value = "1.2" } }
+			certificateExtensions = listOf(
+				XmlCertificatePolicies().apply { oid = "2.5.29.32"; certificatePolicy.addAll(named) }
+			)
+		}
+
+		val signer = repeating("signer", *Array(4) { repeating("authority-$it") })
+		val signature = XmlSignature().apply {
+			setId("rejected")
+			signingCertificate = XmlSigningCertificate().apply { certificate = signer }
+			certificateChain = listOf(XmlChainItem().apply { certificate = signer })
+		}
+		val data = XmlDiagnosticData().apply { signatures = listOf(signature) }
+		val chain = DiagnosticData(data).signatures.single().certificateChain.single()
+			.let { listOf(it) + it.certificateChain }
+		val ahead = WorkCheckingProcessExecutor().timeFor(chain)
+
+		/** Judge the chain a second time when the first judgement left [time] of the time for both. */
+		fun judgeAgainWith(time: Duration) {
+			val clock = WorkClock()
+			DocumentWork(DocumentWorkLimits(10.seconds), clock).run {
+				clock.time += 10.seconds - time
+				change(data, setOf("rejected"))
+			}
+		}
+
+		(ahead > 100.milliseconds) shouldBe true
+		judgeAgainWith(ahead + 1.nanoseconds)
+		shouldThrow<DocumentTooCostlyError> { judgeAgainWith(ahead) }
+		signature.trust().values.toSet() shouldBe setOf(false)
 	}
 
 	test("a rejected signature and rejected revocation data lose the trust in their certificates, and no other does") {

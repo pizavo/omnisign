@@ -99,7 +99,7 @@ class CostlyDocuments {
 
 	private val authority = certificate(
 		X500Name("CN=authority"), authorityKey.info(), X500Name("CN=authority"), authorityKey, authority = true,
-		extensions = listOf(anyPolicy(times = 1)),
+		extensions = listOf(allowing(ANY_POLICY, times = 1)),
 	)
 	private val signer = certificate("CN=signer", signerKey, "CN=authority", authorityKey)
 	private val timestamps = certificate(
@@ -248,10 +248,10 @@ class CostlyDocuments {
 
 	/**
 	 * A document whose signer stands at the end of a chain of [count] authorities under the first one, each of whose
-	 * certificates allows any policy, and says so [times] times.
+	 * certificates allows [policy], which is any policy unless given, and says so [times] times.
 	 */
-	fun policies(count: Int, times: Int): ByteArray {
-		val policies = anyPolicy(times)
+	fun policies(count: Int, times: Int, policy: String = ANY_POLICY): ByteArray {
+		val policies = allowing(policy, times)
 		val links = List(count) {
 			val issuer = if (it == 0) "CN=authority" else "CN=link ${it - 1}"
 			certificate(
@@ -318,10 +318,10 @@ class CostlyDocuments {
 	): X509CertificateHolder =
 		certificate(X500Name(subject), key.info(), X500Name(issuer), issuerKey, authority, purpose)
 
-	/** The extension of a certificate that allows any policy, and says so [times] times. */
-	private fun anyPolicy(times: Int) = Extension(
+	/** The extension of a certificate that allows [policy], and says so [times] times. */
+	private fun allowing(policy: String, times: Int) = Extension(
 		Extension.certificatePolicies, false,
-		DERSequence(Array<ASN1Encodable>(times) { PolicyInformation(ANY_POLICY) }).encoded,
+		DERSequence(Array<ASN1Encodable>(times) { PolicyInformation(ASN1ObjectIdentifier(policy)) }).encoded,
 	)
 
 	/** The public key as a certificate holds it. */
@@ -496,6 +496,6 @@ class CostlyDocuments {
 
 		private const val SIGNATURE_BYTES = 2_600
 		private val NAME = COSName.getPDFName("X")
-		private val ANY_POLICY = ASN1ObjectIdentifier("2.5.29.32.0")
+		private const val ANY_POLICY = "2.5.29.32.0"
 	}
 }

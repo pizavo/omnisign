@@ -133,6 +133,7 @@ class CostlyDocumentsTest : FunSpec({
 		Triple("a serial number longer than any key", costly.serialNumber(2_049), operations.keys),
 		Triple("a signature with many references", costly.certificateReferences(500, 1), operations.keys),
 		Triple("a chain that allows any policy twice each time", costly.policies(17, 2), operations.keys - "extension"),
+		Triple("a chain that repeats one policy", costly.policies(5, 30, "1.2.3"), operations.keys - "extension"),
 		Triple("as many names as excluded names", costly.nameConstraints(500), operations.keys - "extension"),
 	)
 	for ((name, document, names) in refusedBeforehand) {
