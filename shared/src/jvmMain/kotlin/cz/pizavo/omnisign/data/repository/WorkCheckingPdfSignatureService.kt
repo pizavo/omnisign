@@ -7,6 +7,7 @@ import cz.pizavo.omnisign.data.pdf.UnpackingBudget
 import cz.pizavo.omnisign.data.pdf.changesOfPages
 import cz.pizavo.omnisign.data.pdf.goesOnAfter
 import cz.pizavo.omnisign.data.pdf.keptSize
+import cz.pizavo.omnisign.data.pdf.placeFieldOf
 import eu.europa.esig.dss.model.DSSDocument
 import eu.europa.esig.dss.model.DSSMessageDigest
 import eu.europa.esig.dss.pades.PAdESCommonParameters
@@ -22,6 +23,8 @@ import eu.europa.esig.dss.pdf.pdfbox.visible.PdfBoxSignatureDrawerFactory
 import eu.europa.esig.dss.spi.signature.AdvancedSignature
 import eu.europa.esig.dss.spi.x509.tsp.TimestampToken
 import io.github.oshai.kotlinlogging.KotlinLogging
+import org.apache.pdfbox.pdmodel.PDDocument
+import org.apache.pdfbox.pdmodel.interactive.digitalsignature.PDSignature
 import java.util.IdentityHashMap
 
 private val logger = KotlinLogging.logger {}
@@ -42,6 +45,9 @@ private val logger = KotlinLogging.logger {}
  * fails and the document goes on after what was signed, all pages count as changed, so that the validation policy
  * decides as it does about changed pages. [PageComparison.uncompared] tells that nothing is known of a change, and
  * [PageComparison.carriedChanges] what is known of the attachments and scripts, which DSS has no place for.
+ *
+ * A document timestamp gets its field on the page of the earliest signature where the first page has no annotations
+ * (see [placeFieldOf]), and on the first page otherwise, as DSS and PDFBox place it.
  */
 class WorkCheckingPdfSignatureService(
 	mode: PDFServiceMode,
@@ -55,6 +61,13 @@ class WorkCheckingPdfSignatureService(
 		UnpackingBudget.current?.countObjects(toSignDocument)
 		return super.computeDigest(toSignDocument, parameters)
 	}
+
+	/** The signature dictionary DSS makes for [pdDocument], whose field has its place already if it is a timestamp. */
+	override fun createSignatureDictionary(
+		pdDocument: PDDocument,
+		parameters: PAdESCommonParameters,
+	): PDSignature = super.createSignatureDictionary(pdDocument, parameters)
+		.also { if (isDocumentTimestampLayer) pdDocument.placeFieldOf(it) }
 
 	override fun loadPdfDocumentReader(dssDocument: DSSDocument, passwordProtection: CharArray?): PdfDocumentReader {
 		UnpackingBudget.current?.countObjects(dssDocument)

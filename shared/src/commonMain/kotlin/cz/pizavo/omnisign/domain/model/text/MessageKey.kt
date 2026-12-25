@@ -805,6 +805,12 @@ enum class MessageKey {
 	/** Signing: the level the signature reached could not be read back from the document (arg: level asked for). */
 	WARNING_LEVEL_UNCONFIRMED,
 
+	/**
+	 * Extending: a signature locks the fields that the document does not have yet, so a program may take the
+	 * field of the timestamp for a change that the signature forbids.
+	 */
+	WARNING_TIMESTAMP_FIELD_LOCKED,
+
 	/** Trusted-list loading: one or more trusted lists could not be refreshed (arg: count phrase; arg: failed hosts). */
 	WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE,
 

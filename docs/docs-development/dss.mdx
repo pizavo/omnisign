@@ -695,6 +695,15 @@ DSS leaves out every changed `/F` besides, because that is where an annotation h
 its name and its data there, such as the program that a bookmark starts. `ObjectChangesFilter`, which
 the factory sets, therefore leaves out changes of a number only.
 
+By ISO 32000-2 a document timestamp is no change of the document, but DSS compares the field it comes
+with like any other. For a document that was certified with no changes allowed, only the first
+annotation of a page counts then. PDFBox puts the field on the first page, so where that has no
+annotations `placeFieldOf` puts it on the page of the earliest signature. A signature can also lock the
+fields that a document does not have yet, and DSS finds the timestamp's by its name alone. An extension
+warns of that (`fieldLockWarning`), and validation reports it. Do not leave such a field out in
+`ObjectChangesFilter`: DSS tells changes apart by their path, so of two new fields in one place it may
+keep one only, and a field that merely looks like a timestamp's could take the place of the real one.
+
 Nothing tells of a change in the XFA part of a form (`/AcroForm /XFA`). It belongs to no page, a program
 may write it anew when it signs the form, and DSS takes every stream that was replaced for a part of
 filling in the form, which its default policy accepts.

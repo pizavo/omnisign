@@ -245,7 +245,7 @@ class DssArchivingRepository(
 					parameters.inputBytes, outputBytes, parameters.targetLevel, verifier, anchors,
 					warnings,
 					brokenSignatureWarnings(signatures.brokenSigners()) + hashWarnings + tlWarnings +
-						revocationDownloads.warnings(),
+						revocationDownloads.warnings() + listOfNotNull(fieldLockWarning(InMemoryDocument(outputBytes))),
 					broken,
 				)
 				val sanitized = extension.sanitized

@@ -614,6 +614,10 @@ internal object EnglishMessages {
 		MessageKey.WARNING_LEVEL_UNCONFIRMED ->
 			"The level the signature reached could not be read back from the document, so it may be below the " +
 				"%1\$s asked for."
+		MessageKey.WARNING_TIMESTAMP_FIELD_LOCKED ->
+			"A signature in this document locks its form fields, and the timestamp comes with a field of its own. " +
+				"The PDF standard does not count that as a change, but a program that checks the document, OmniSign " +
+				"included, may report a change that the signature does not allow."
 		MessageKey.WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE ->
 			"Could not refresh %1\$s (%2\$s). Qualification assessment for certificates from these " +
 				"sources may be incomplete."

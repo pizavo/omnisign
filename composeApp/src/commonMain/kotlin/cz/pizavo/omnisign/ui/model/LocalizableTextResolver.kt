@@ -255,6 +255,7 @@ internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.WARNING_LEVEL_CHAIN_UNTRUSTED to Res.string.warning_level_chain_untrusted,
 	MessageKey.WARNING_LEVEL_TIMESTAMP_MISSING to Res.string.warning_level_timestamp_missing,
 	MessageKey.WARNING_LEVEL_UNCONFIRMED to Res.string.warning_level_unconfirmed,
+	MessageKey.WARNING_TIMESTAMP_FIELD_LOCKED to Res.string.warning_timestamp_field_locked,
 	MessageKey.WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE to Res.string.warning_tl_refresh_incomplete,
 	MessageKey.WARNING_TRUSTED_LIST_SIGNING_CERTIFICATE_UNREADABLE to Res.string.warning_tl_signing_certificate_unreadable,
 	MessageKey.WARNING_TRUSTED_LIST_SIGNATURE_UNVERIFIED to Res.string.warning_tl_signature_unverified,
