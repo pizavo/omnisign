@@ -341,6 +341,11 @@ server shares the turns among its clients is described under [Other hardening](#
   its name, so the form fields and the headers of all parts may take at most 1 MiB together; more
   is answered with `413` and `FORM_FIELDS_TOO_LARGE`. A body that is not well-formed multipart, or
   that has a part header line longer than 8 KiB, is answered with `400` and `MALFORMED_MULTIPART`.
+- The server keeps no more of a request body in memory than it is about to read: about 1 MiB ahead,
+  over HTTP/1.1 and HTTP/2 alike. Once a request is answered, with a result or a refusal, whatever is
+  left of its body is thrown away as it arrives, so a client that sends its whole document before it
+  looks at the answer still gets it. A client that still sends ten minutes after the answer is cut
+  off: its HTTP/2 stream, or its HTTP/1.1 connection, is closed.
 - A request with a malformed `%` in its URL or in its refresh cookie is answered with `400` and
   `BAD_REQUEST`. Neither the answer nor the log line about it repeats the URL or the cookie, since
   they can hold an authorization code or a refresh token.

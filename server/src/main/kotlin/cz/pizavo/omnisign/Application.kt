@@ -285,6 +285,7 @@ fun Application.moduleWith(serverConfig: ServerConfig, secrets: ServerSecrets, h
 		logger.info { "Signing key source: file keystore at $path" }
 	}
 	val signingConfig = SigningConfigLoader().load(serverConfig.signingConfigFile)
+	configureUnreadBodies()
 	configureKoin(serverConfig, secrets, signingConfig, httpClientEngine)
 	configureDefaultHeaders(
 		hstsConfig = serverConfig.tls?.hsts,

@@ -20,8 +20,6 @@ import io.ktor.server.plugins.*
 import io.ktor.server.plugins.statuspages.*
 import io.ktor.server.request.*
 import io.ktor.server.response.*
-import io.ktor.utils.io.discard
-import kotlinx.io.IOException
 
 private val logger = KotlinLogging.logger {}
 
@@ -162,14 +160,14 @@ fun Application.configureStatusPages(development: Boolean = false) {
 		}
 		exception<TooManyDocumentRequestsException> { call, cause ->
 			call.response.header(HttpHeaders.RetryAfter, DOCUMENT_RETRY_AFTER_SECONDS)
-			call.refuseUpload(HttpStatusCode.TooManyRequests, "TOO_MANY_DOCUMENT_REQUESTS", cause)
+			call.respondRequestError(HttpStatusCode.TooManyRequests, "TOO_MANY_DOCUMENT_REQUESTS", cause)
 		}
 		exception<ServerBusyException> { call, cause ->
 			call.response.header(HttpHeaders.RetryAfter, DOCUMENT_RETRY_AFTER_SECONDS)
-			call.refuseUpload(HttpStatusCode.ServiceUnavailable, "SERVER_BUSY", cause)
+			call.respondRequestError(HttpStatusCode.ServiceUnavailable, "SERVER_BUSY", cause)
 		}
 		exception<UploadTooSlowException> { call, cause ->
-			call.refuseUpload(HttpStatusCode.RequestTimeout, "UPLOAD_TOO_SLOW", cause)
+			call.respondRequestError(HttpStatusCode.RequestTimeout, "UPLOAD_TOO_SLOW", cause)
 		}
 		exception<BadRequestException> { call, cause ->
 			call.respondRequestError(HttpStatusCode.BadRequest, "BAD_REQUEST", cause)
@@ -201,26 +199,8 @@ fun Application.configureStatusPages(development: Boolean = false) {
 }
 
 /**
- * Answer a request whose upload the server does not take, or gave up, with [status] and an [ApiError]
- * carrying [errorCode] and the message of [cause], then discard whatever else arrives of its body.
- *
- * Ktor's engine discards it only over HTTP/1.1, whose connection serves no other request before the body
- * has arrived in full. Over HTTP/2 it holds each part of a body nobody reads in memory for as long as the
- * connection lasts, and a client may send its whole document before it looks at the answer.
- */
-private suspend fun ApplicationCall.refuseUpload(status: HttpStatusCode, errorCode: String, cause: RuntimeException) {
-	val message = cause.message ?: status.description
-	logger.warn { "$errorCode: $message" }
-	respond(status, ApiError(error = errorCode, message = message))
-	try {
-		request.receiveChannel().discard()
-	} catch (_: IOException) {
-	}
-}
-
-/**
- * Answer a request that Ktor rejected with [cause] with [status] and an [ApiError] carrying
- * [errorCode] and the cause's message, which Ktor itself would send as the response body, or
+ * Answer a request that Ktor or the server itself rejected with [cause] with [status] and an [ApiError]
+ * carrying [errorCode] and the cause's message, which Ktor itself would send as the response body, or
  * [MALFORMED_URL] when [status] is `400` and the request's URL cannot be decoded. That is read off the
  * URL, since Ktor's exceptions about it have no type in common. The log gets one line with the same words.
  */

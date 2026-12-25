@@ -2,34 +2,62 @@ package cz.pizavo.omnisign.api.routes
 
 import arrow.core.right
 import cz.pizavo.omnisign.api.DocumentRequestPlaces
+import cz.pizavo.omnisign.api.Http2TestClient
 import cz.pizavo.omnisign.api.addressKeyOf
+import cz.pizavo.omnisign.api.exception.UploadTooSlowException
 import cz.pizavo.omnisign.api.storedUploads
+import cz.pizavo.omnisign.api.withTlsTestServer
+import cz.pizavo.omnisign.auth.SESSIONS_DB_FILE_PROPERTY
 import cz.pizavo.omnisign.config.AllowedOperation
+import cz.pizavo.omnisign.config.AuthConfig
 import cz.pizavo.omnisign.config.CorsConfig
 import cz.pizavo.omnisign.config.DocumentRequestsConfig
 import cz.pizavo.omnisign.config.ListenConfig
+import cz.pizavo.omnisign.config.OidcProviderConfig
 import cz.pizavo.omnisign.config.OperationsConfig
+import cz.pizavo.omnisign.config.RateLimitConfig
 import cz.pizavo.omnisign.config.ServerConfig
+import cz.pizavo.omnisign.config.ServerSecrets
+import cz.pizavo.omnisign.config.SsoProviderPreset
+import cz.pizavo.omnisign.config.TlsConfig
 import cz.pizavo.omnisign.domain.model.parameters.ValidationParameters
+import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.validation.ValidationReport
 import cz.pizavo.omnisign.domain.model.validation.ValidationResult
+import cz.pizavo.omnisign.domain.model.value.sensitive
+import cz.pizavo.omnisign.domain.repository.ArchivingRepository
+import cz.pizavo.omnisign.domain.repository.SigningRepository
 import cz.pizavo.omnisign.domain.repository.ValidationRepository
 import cz.pizavo.omnisign.domain.usecase.ValidateDocumentUseCase
 import cz.pizavo.omnisign.module
 import io.kotest.assertions.nondeterministic.eventually
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.ints.shouldBeLessThan
+import io.kotest.matchers.longs.shouldBeLessThan
 import io.kotest.matchers.maps.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldStartWith
+import io.ktor.client.engine.HttpClientEngine
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
 import io.ktor.http.*
 import io.ktor.server.application.*
 import io.ktor.server.engine.*
 import io.ktor.server.netty.*
+import io.ktor.server.routing.post
+import io.ktor.server.routing.routing
 import io.ktor.utils.io.*
+import io.mockk.mockk
+import io.netty.buffer.UnpooledByteBufAllocator
+import io.netty.channel.ChannelOption
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -38,7 +66,7 @@ import org.koin.ktor.ext.getKoin
 import java.io.InputStream
 import java.net.Socket
 import java.net.URI
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.LinkedBlockingDeque
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.time.toJavaDuration
@@ -52,15 +80,74 @@ import java.net.http.HttpResponse as JdkHttpResponse
  * while the document is still being sent, nothing of it is stored, and the connection serves the next request once the
  * rest has arrived; over HTTP/2 the rest of the document is not kept either, and the connection goes on serving. The
  * place of a client that hangs up in the middle of its upload comes back.
+ *
+ * The same holds for every other answer that leaves some of the body unread: behind the server's own TLS connector, a
+ * client may send the whole body before it looks at the answer, and the server keeps none of it. Nor does the server
+ * take in more than it reads while it works on a document.
+ *
+ * The validation runs over a repository of the test's. Those of the signatures and the timestamps are mocks without an
+ * answer, so that no request reaches the machine's own keys.
  */
 class RefusedUploadConnectionTest : FunSpec({
 
 	val timeout = 30.seconds
 
+	val sessionsDb = tempdir().resolve("sessions.db")
+
+	val secrets = ServerSecrets(
+		jwtSecret = "test-jwt-secret-padded-to-at-least-64-bytes-for-hs512-compatibility!!".sensitive(),
+		tlsKeystorePassword = "test1234".sensitive(),
+		tlsPrivateKeyPassword = null,
+		signingKeystorePassword = null,
+		oidcClientSecrets = mapOf("apple" to "client-secret".sensitive()),
+	)
+
 	/** What the server was sent as the bodies of its `POST` requests, in the order they came. */
-	val bodies = LinkedBlockingQueue<ByteReadChannel>()
+	val bodies = LinkedBlockingDeque<ByteReadChannel>()
+
+	beforeSpec { System.setProperty(SESSIONS_DB_FILE_PROPERTY, sessionsDb.absolutePath) }
+
+	afterSpec { System.clearProperty(SESSIONS_DB_FILE_PROPERTY) }
 
 	beforeTest { bodies.clear() }
+
+	/**
+	 * Install the server with [config], the [places] and nothing that works on documents but [validate], and beside it
+	 * a route `/too-slow` that gives its upload up.
+	 */
+	fun Application.documentServer(
+		config: ServerConfig,
+		places: DocumentRequestPlaces,
+		httpClientEngine: HttpClientEngine? = null,
+		validate: suspend () -> Unit = {},
+	) {
+		intercept(ApplicationCallPipeline.Setup) {
+			if (call.request.local.method == HttpMethod.Post) bodies += call.request.receiveChannel()
+		}
+		module(config, secrets, httpClientEngine)
+		val validation = object : ValidationRepository {
+			override suspend fun validateDocument(parameters: ValidationParameters): OperationResult<ValidationReport> {
+				validate()
+				return ValidationReport(
+					documentName = parameters.inputName,
+					validationTime = Instant.parse("2026-01-01T00:00:00Z"),
+					overallResult = ValidationResult.NO_SIGNATURES,
+					signatures = emptyList(),
+				).right()
+			}
+		}
+		getKoin().loadModules(
+			listOf(
+				module {
+					single { places }
+					single<SigningRepository> { mockk() }
+					single<ArchivingRepository> { mockk() }
+					single { ValidateDocumentUseCase(validation) }
+				},
+			),
+		)
+		routing { post("/too-slow") { throw UploadTooSlowException() } }
+	}
 
 	/** Run the server on Netty, with one place for documents and HTTP/2 without TLS, and run [block] with its port. */
 	suspend fun withServer(block: suspend (port: Int, places: DocumentRequestPlaces) -> Unit) {
@@ -72,35 +159,13 @@ class RefusedUploadConnectionTest : FunSpec({
 			}
 			enableH2c = true
 		}) {
-			intercept(ApplicationCallPipeline.Setup) {
-				if (call.request.local.method == HttpMethod.Post) bodies += call.request.receiveChannel()
-			}
-			module(
+			documentServer(
 				ServerConfig(
 					listen = ListenConfig(host = "127.0.0.1"),
 					operations = OperationsConfig(allowed = setOf(AllowedOperation.VALIDATE)),
 					cors = CorsConfig(allowedOrigins = listOf("*")),
 				),
-			)
-			getKoin().loadModules(
-				listOf(
-					module {
-						single { places }
-						single {
-							ValidateDocumentUseCase(
-								object : ValidationRepository {
-									override suspend fun validateDocument(parameters: ValidationParameters) =
-										ValidationReport(
-											documentName = parameters.inputName,
-											validationTime = Instant.parse("2026-01-01T00:00:00Z"),
-											overallResult = ValidationResult.NO_SIGNATURES,
-											signatures = emptyList(),
-										).right()
-								},
-							)
-						}
-					},
-				),
+				places,
 			)
 		}.start(wait = false)
 		try {
@@ -110,12 +175,58 @@ class RefusedUploadConnectionTest : FunSpec({
 		}
 	}
 
-	/** Run [block] while somebody else holds the one place of [places]. */
-	suspend fun whileFull(places: DocumentRequestPlaces, block: suspend () -> Unit) = coroutineScope {
-		val held = launch { places.hold(addressKeyOf("192.0.2.1")) { awaitCancellation() } }
+	/** Run [block] while [holder], somebody else unless it says otherwise, holds the one place of [places]. */
+	suspend fun whileFull(
+		places: DocumentRequestPlaces,
+		holder: String = "192.0.2.1",
+		block: suspend () -> Unit,
+	) = coroutineScope {
+		val held = launch { places.hold(addressKeyOf(holder)) { awaitCancellation() } }
 		eventually(timeout) { places.placesByClient() shouldHaveSize 1 }
 		block()
 		held.cancel()
+	}
+
+	/** The configuration of the server behind TLS, which some tests change further. */
+	val tlsConfig = ServerConfig(
+		listen = ListenConfig(host = "127.0.0.1"),
+		tls = TlsConfig(keystorePath = "signer.test.p12"),
+		operations = OperationsConfig(allowed = setOf(AllowedOperation.VALIDATE)),
+		cors = CorsConfig(allowedOrigins = listOf("https://app.example")),
+		documentRequests = DocumentRequestsConfig(total = 1),
+		maxFileSize = MAX_FILE_BYTES,
+	)
+
+	/**
+	 * Post [REST_BYTES] that begin with [start] to [path] over an HTTP/2 connection to [port], without ending the
+	 * body, and look at the answer only once the server has taken all of them. Check that the server then keeps next to
+	 * nothing of them in [memory], and that the answer has [status] and names [code].
+	 */
+	suspend fun postAndLeaveUnread(
+		port: Int,
+		memory: UnpooledByteBufAllocator,
+		path: String,
+		status: HttpStatusCode,
+		code: String = "",
+		headers: Map<String, String> = MULTIPART,
+		start: ByteArray = ByteArray(0),
+	) = withClue("$path: $status $code") {
+		Http2TestClient(port).use { client ->
+			val stream = client.post(path, headers, takesAnswer = false)
+			stream.send(start.copyOf(REST_BYTES))
+
+			eventually(timeout) {
+				stream.sent shouldBe REST_BYTES
+				memory.usedBytes() shouldBeLessThan KEPT_BYTES
+			}
+			stream.takeAnswer()
+			stream.status.await() shouldBe status
+			stream.body.await().decodeToString() shouldContain code
+
+			val body = bodies.last()
+			stream.end()
+			eventually(timeout) { body.isClosedForRead shouldBe true }
+		}
 	}
 
 	test("over HTTP/1.1 a refusal comes before the document, stores nothing and leaves the connection usable") {
@@ -172,6 +283,121 @@ class RefusedUploadConnectionTest : FunSpec({
 		}
 	}
 
+	test("behind TLS and over HTTP/2 the server keeps nothing of a body that is left once it has answered") {
+		val places = DocumentRequestPlaces(tlsConfig.documentRequests)
+		val memory = UnpooledByteBufAllocator(true)
+		withTlsTestServer(
+			application = { documentServer(tlsConfig, places) },
+			configure = { configureBootstrap = { childOption(ChannelOption.ALLOCATOR, memory) } },
+		) { port ->
+			val validate = "/api/v1/validate"
+			val upload = document(DOCUMENT_BYTES).copyOf(1_000)
+			postAndLeaveUnread(port, memory, "/api/v1/sign", HttpStatusCode.Forbidden, "OPERATION_DISABLED")
+			postAndLeaveUnread(port, memory, "$validate?profile=seal", HttpStatusCode.BadRequest, "PROFILE_IN_QUERY")
+			postAndLeaveUnread(
+				port, memory, validate, HttpStatusCode.UnsupportedMediaType, "UNSUPPORTED_MEDIA_TYPE",
+				headers = mapOf("content-type" to "application/pdf"),
+			)
+			postAndLeaveUnread(port, memory, "/api/v1/no-such-route", HttpStatusCode.NotFound)
+			postAndLeaveUnread(
+				port, memory, validate, HttpStatusCode.PayloadTooLarge, "FILE_TOO_LARGE", start = upload,
+			)
+			postAndLeaveUnread(
+				port, memory, validate, HttpStatusCode.PayloadTooLarge, "PAYLOAD_TOO_LARGE",
+				headers = MULTIPART + ("content-length" to REST_BYTES.toString()),
+			)
+			postAndLeaveUnread(
+				port, memory, validate, HttpStatusCode.Forbidden,
+				headers = MULTIPART + ("origin" to "https://elsewhere.example"),
+			)
+			postAndLeaveUnread(port, memory, "/too-slow", HttpStatusCode.RequestTimeout, "UPLOAD_TOO_SLOW")
+			whileFull(places) {
+				postAndLeaveUnread(port, memory, validate, HttpStatusCode.ServiceUnavailable, "SERVER_BUSY")
+			}
+			whileFull(places, holder = "127.0.0.1") {
+				postAndLeaveUnread(
+					port, memory, validate, HttpStatusCode.TooManyRequests, "TOO_MANY_DOCUMENT_REQUESTS",
+				)
+			}
+			postAndLeaveUnread(port, memory, validate, HttpStatusCode.OK, "NO_SIGNATURES", start = document(1_000))
+			places.placesByClient() shouldBe emptyMap()
+			storedUploads(DOCUMENT_START) shouldHaveSize 0
+		}
+	}
+
+	test("nor of one that a missing sign-in, the rate limit or the callback of a provider refuses") {
+		val memory = UnpooledByteBufAllocator(true)
+		val apple = OidcProviderConfig(
+			name = "apple",
+			preset = SsoProviderPreset.APPLE,
+			clientId = "com.example.omnisign",
+			allowedEmailDomains = listOf("contoso.com"),
+			scopes = listOf("openid", "email"),
+		)
+		val discovery = MockEngine {
+			respond(
+				"""{"issuer":"https://appleid.apple.com","authorization_endpoint":"https://idp.example/authorize",""" +
+					""""token_endpoint":"https://idp.example/token","jwks_uri":"https://idp.example/keys"}""",
+				headers = headersOf(HttpHeaders.ContentType, "application/json"),
+			)
+		}
+		val config = tlsConfig.copy(
+			auth = AuthConfig(
+				enabled = true,
+				providers = listOf(apple),
+				oauthStateSecret = "oauth-state-secret-padded-to-at-least-64-bytes-for-hmac-nonce-key!".sensitive(),
+			),
+			rateLimiting = RateLimitConfig(api = RateLimitConfig.Zone(limit = 1, refillPeriodSeconds = 3_600)),
+		)
+		withTlsTestServer(
+			application = { documentServer(config, DocumentRequestPlaces(config.documentRequests), discovery) },
+			configure = { configureBootstrap = { childOption(ChannelOption.ALLOCATOR, memory) } },
+		) { port ->
+			postAndLeaveUnread(port, memory, "/api/v1/validate", HttpStatusCode.Unauthorized)
+			postAndLeaveUnread(
+				port, memory, "/api/v1/validate", HttpStatusCode.TooManyRequests, "RATE_LIMIT_EXCEEDED",
+			)
+			postAndLeaveUnread(
+				port, memory, "/auth/callback/apple", HttpStatusCode.PayloadTooLarge, "PAYLOAD_TOO_LARGE",
+				headers = mapOf("content-type" to "application/x-www-form-urlencoded"),
+			)
+		}
+	}
+
+	test("behind TLS and over HTTP/2 the server takes in no more than it reads while it works on a document") {
+		val memory = UnpooledByteBufAllocator(true)
+		val validating = CompletableDeferred<Unit>()
+		val mayAnswer = CompletableDeferred<Unit>()
+		withTlsTestServer(
+			application = {
+				documentServer(tlsConfig, DocumentRequestPlaces(tlsConfig.documentRequests)) {
+					validating.complete(Unit)
+					mayAnswer.await()
+				}
+			},
+			configure = { configureBootstrap = { childOption(ChannelOption.ALLOCATOR, memory) } },
+		) { port ->
+			Http2TestClient(port).use { client ->
+				val document = document(1_000)
+				val stream = client.post("/api/v1/validate", MULTIPART)
+				stream.send(document)
+				validating.await()
+				stream.send(ByteArray(REST_BYTES))
+
+				delay(1.seconds)
+				stream.sent shouldBeLessThan READ_AHEAD_BYTES
+				memory.usedBytes() shouldBeLessThan KEPT_BYTES
+				mayAnswer.complete(Unit)
+
+				stream.body.await().decodeToString() shouldContain "NO_SIGNATURES"
+				eventually(timeout) {
+					stream.sent shouldBe document.size + REST_BYTES
+					memory.usedBytes() shouldBeLessThan KEPT_BYTES
+				}
+			}
+		}
+	}
+
 	test("a client that hangs up in the middle of its upload gives its place back, and its file is deleted") {
 		withServer { port, places ->
 			Socket("127.0.0.1", port).use { socket ->
@@ -196,11 +422,29 @@ class RefusedUploadConnectionTest : FunSpec({
 		/** Boundary of the multipart validation requests. */
 		private const val BOUNDARY = "omnisign-refusal-test"
 
+		/** The header of a multipart request over HTTP/2. */
+		private val MULTIPART = mapOf("content-type" to "multipart/form-data; boundary=$BOUNDARY")
+
 		/** Size of the document the tests send: more than the mebibyte a ktor-io channel buffers for its reader. */
 		private const val DOCUMENT_BYTES = 3 * 1024 * 1024
 
+		/** How large a file the server behind TLS takes. */
+		private const val MAX_FILE_BYTES = 1024L * 1024
+
+		/** Size of the bodies of which the server behind TLS reads the start at most. */
+		private const val REST_BYTES = 16 * 1024 * 1024
+
+		/** What the server may keep of such a body in Netty's buffers: a few windows of 64 KiB. */
+		private const val KEPT_BYTES = 512L * 1024
+
+		/** More than the mebibyte that a ktor-io channel buffers and the windows of 64 KiB beside it. */
+		private const val READ_AHEAD_BYTES = 3 * 1024 * 1024 / 2
+
 		/** How the documents of this spec begin, by which it tells its own uploads from others. */
 		private val DOCUMENT_START = "%PDF-${Uuid.random()}"
+
+		/** How many bytes of buffers this allocator has handed out and not got back. */
+		fun UnpooledByteBufAllocator.usedBytes(): Long = metric().run { usedDirectMemory() + usedHeapMemory() }
 
 		/** A multipart body whose file part has [size] bytes. */
 		fun document(size: Int): ByteArray =

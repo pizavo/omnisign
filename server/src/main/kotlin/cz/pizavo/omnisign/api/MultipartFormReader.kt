@@ -36,10 +36,11 @@ import kotlin.time.TimeSource
  * header takes several times the memory of its text, so the reader also refuses a header line
  * longer than 8192 bytes, much as Ktor refuses one of 8192 bytes or more. It discards the preamble
  * and the spaces after a boundary as it reads them, streams the one file part to a temporary file
- * bounded by [maxFileSize], and stops reading at the closing boundary; the engine discards whatever
- * it has not read of the epilogue. Documents uploaded for signing or validation are often
- * confidential, so the temporary file is by default one that only the server's own account may read
- * or write, wherever the file system has POSIX permissions.
+ * bounded by [maxFileSize], and stops reading at the closing boundary. The epilogue after it is
+ * discarded once the request has been answered (see
+ * [configureUnreadBodies][cz.pizavo.omnisign.plugins.configureUnreadBodies]). Documents uploaded for
+ * signing or validation are often confidential, so the temporary file is by default one that only the
+ * server's own account may read or write, wherever the file system has POSIX permissions.
  *
  * It reads bodies as browsers, curl and Ktor's client write them, following RFC 2046 and RFC 7578:
  * - A part ends at the next CRLF followed by `--` and the boundary. A client picks a boundary that
