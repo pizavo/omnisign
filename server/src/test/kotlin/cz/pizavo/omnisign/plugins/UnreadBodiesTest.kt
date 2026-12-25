@@ -19,14 +19,18 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldStartWith
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
+import io.ktor.server.application.call
+import io.ktor.server.netty.NettyApplicationCall
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
+import io.ktor.util.pipeline.PipelinePhase
 import io.ktor.utils.io.cancel
 import io.ktor.utils.io.readAvailable
 import io.netty.buffer.UnpooledByteBufAllocator
+import io.netty.channel.ChannelHandlerContext
 import io.netty.channel.ChannelOption
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -36,6 +40,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import org.slf4j.LoggerFactory
@@ -61,6 +66,12 @@ class UnreadBodiesTest : FunSpec({
 	/** The jobs of the calls of the routes, in the order they came. */
 	val calls = mutableListOf<Job>()
 
+	/** Ktor's place in the pipeline of the stream or connection that brought the last request. */
+	var lastContext: ChannelHandlerContext? = null
+
+	/** Lets a request through to the plugin. It is open unless a test closes it. */
+	var mayStart = CompletableDeferred(Unit)
+
 	/** Opened by the test to let the route `/reads` begin to read. */
 	var mayRead = CompletableDeferred<Unit>()
 
@@ -69,6 +80,8 @@ class UnreadBodiesTest : FunSpec({
 
 	beforeTest {
 		calls.clear()
+		lastContext = null
+		mayStart = CompletableDeferred(Unit)
 		mayRead = CompletableDeferred()
 		bytesRead = CompletableDeferred()
 	}
@@ -76,10 +89,17 @@ class UnreadBodiesTest : FunSpec({
 	/** The plugin beside a limit for bodies, and routes that differ in what they do with theirs. */
 	fun Application.unreadBodiesApp(bodyLimit: Duration = limit) {
 		configureUnreadBodies(bodyLimit)
+		val arrival = PipelinePhase("Arrival")
+		insertPhaseBefore(items.first(), arrival)
+		intercept(arrival) {
+			lastContext = (call as NettyApplicationCall).context
+			mayStart.await()
+		}
 		configureRequestBodyLimit(BODY_LIMIT, maxSmallBytes = BODY_LIMIT)
 		routing {
 			post("/reads") {
 				calls += call.coroutineContext.job
+				val counted = bytesRead
 				val body = call.receiveChannel()
 				mayRead.await()
 				val checksum = CRC32()
@@ -91,7 +111,7 @@ class UnreadBodiesTest : FunSpec({
 					checksum.update(buffer, 0, read)
 					size += read
 				}
-				bytesRead.complete(size)
+				counted.complete(size)
 				call.respondText(checksum.value.toString())
 			}
 			post("/refuses") {
@@ -103,6 +123,12 @@ class UnreadBodiesTest : FunSpec({
 				call.respondText("cancelled")
 			}
 			post("/fails") { error("broken") }
+			post("/loses") {
+				calls += call.coroutineContext.job
+				val context = (call.pipelineCall.engineCall as NettyApplicationCall).context
+				context.executor().submit { context.pipeline().remove(Http2BodyGate::class.java) }.sync()
+				call.respondText("lost")
+			}
 		}
 	}
 
@@ -269,6 +295,63 @@ class UnreadBodiesTest : FunSpec({
 			}
 
 			withTimeout(timeout) { bytesRead.await() } shouldBe 1_000
+		}
+	}
+
+	test("over HTTP/2 trailers end a body, whether they come before the server gets to the request or after") {
+		withTlsTestServer({ unreadBodiesApp(timeout * 10) }) { port ->
+			mayRead.complete(Unit)
+			val body = Random(1).nextBytes(10_000)
+			val checksum = CRC32().apply { update(body) }.value.toString()
+			loggedDuring {
+				Http2TestClient(port).use { client ->
+					val late = client.post("/reads")
+					eventually(timeout) { calls.size shouldBe 1 }
+					late.sendWithTrailers(body)
+					withTimeout(timeout) { late.body.await() }.decodeToString() shouldBe checksum
+
+					mayStart = CompletableDeferred()
+					val early = client.post("/reads")
+					early.sendWithTrailers(body)
+					withTimeout(timeout) { client.ping().await() }
+					mayStart.complete(Unit)
+					withTimeout(timeout) { early.body.await() }.decodeToString() shouldBe checksum
+				}
+			}.map { it.formattedMessage }.shouldBeEmpty()
+			withTimeout(timeout) { calls.joinAll() }
+			calls.size shouldBe 2
+		}
+	}
+
+	test("over HTTP/2 the reader of a body hears that its connection went before the server got to the request") {
+		withTlsTestServer({ unreadBodiesApp() }) { port ->
+			mayStart = CompletableDeferred()
+			mayRead.complete(Unit)
+			Http2TestClient(port).use { client ->
+				client.post("/reads").send(ByteArray(1_000))
+				withTimeout(timeout) { client.ping().await() }
+			}
+			eventually(timeout) { lastContext?.isRemoved shouldBe true }
+
+			mayStart.complete(Unit)
+
+			withTimeout(timeout) { bytesRead.await() } shouldBe 1_000
+			withTimeout(timeout) { calls.single().join() }
+		}
+	}
+
+	test("a request is over after the time limit even if nothing ends its body") {
+		withTlsTestServer({ unreadBodiesApp() }) { port ->
+			Http2TestClient(port).use { client ->
+				val stream = client.post("/loses")
+				stream.body.await().decodeToString() shouldBe "lost"
+				val answered = TimeSource.Monotonic.markNow()
+
+				stream.sendWithTrailers(ByteArray(1_000))
+
+				withTimeout(timeout) { calls.single().join() }
+				answered.elapsedNow() shouldBeGreaterThan limit / 2
+			}
 		}
 	}
 }) {

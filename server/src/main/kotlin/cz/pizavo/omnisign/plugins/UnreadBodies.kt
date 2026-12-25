@@ -15,8 +15,8 @@ import io.netty.handler.codec.http2.DefaultHttp2ResetFrame
 import io.netty.handler.codec.http2.Http2Error
 import io.netty.handler.codec.http2.Http2StreamChannel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
@@ -69,25 +69,25 @@ fun Application.configureUnreadBodies(limit: Duration = UNREAD_BODY_LIMIT) {
 
 /**
  * Read [body] to its end and keep nothing of it. If it has not ended [limit] from now, end the request as soon as its
- * [answer] has gone out, which ends the body too.
+ * [answer] has gone out, and wait for the body no longer: Ktor may have lost sight of it, and then nothing ends it.
  *
  * A body that fails, for instance because the client is gone, has ended just as well: the request has its answer.
  */
 private suspend fun NettyApplicationCall.discardRest(body: ByteReadChannel, answer: AnswerDelivery, limit: Duration) {
 	if (body.isClosedForRead) return
 	coroutineScope {
-		val deadline = launch {
-			delay(limit)
+		val discarding = launch {
+			try {
+				body.discard()
+			} catch (e: Exception) {
+				logger.debug { "The rest of a request's body did not arrive: $e" }
+			}
+		}
+		if (withTimeoutOrNull(limit) { discarding.join() } == null) {
 			answer.ended.join()
 			logger.debug { "Ending a request whose body goes on $limit after the answer" }
 			end()
-		}
-		try {
-			body.discard()
-		} catch (e: Exception) {
-			logger.debug { "The rest of a request's body did not arrive: $e" }
-		} finally {
-			deadline.cancel()
+			discarding.cancel()
 		}
 	}
 }

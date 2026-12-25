@@ -3,14 +3,17 @@ package cz.pizavo.omnisign.plugins
 import io.ktor.server.netty.NettyApplicationCall
 import io.netty.buffer.Unpooled
 import io.netty.channel.ChannelHandlerContext
+import io.netty.channel.ChannelInboundHandler
 import io.netty.channel.ChannelInboundHandlerAdapter
 import io.netty.handler.codec.http2.DefaultHttp2DataFrame
 import io.netty.handler.codec.http2.DefaultHttp2ResetFrame
 import io.netty.handler.codec.http2.DefaultHttp2WindowUpdateFrame
 import io.netty.handler.codec.http2.Http2DataFrame
 import io.netty.handler.codec.http2.Http2Error
+import io.netty.handler.codec.http2.Http2HeadersFrame
 import io.netty.handler.codec.http2.Http2StreamChannel
 import io.netty.handler.codec.http2.Http2StreamChannelOption
+import io.netty.util.AttributeKey
 
 /**
  * Lets the body of an HTTP/2 request in only as fast as it is read, and keeps nothing else that comes with it.
@@ -29,8 +32,9 @@ import io.netty.handler.codec.http2.Http2StreamChannelOption
  * kept in one buffer, since a client may also send it in frames of a single byte, each of which would take some hundred
  * bytes and hold on to the network buffer it came in.
  *
- * It also tells Ktor when the stream closes, which Ktor passes on to a reader only when the client resets the stream
- * itself: a reader would otherwise go on waiting for the rest of a body whose connection is gone.
+ * It also sees to it that every body ends. Ktor tells a reader when the client resets the stream, but not when the
+ * connection goes, and it takes the trailers that a client may send behind a body for the head of another request.
+ * Either way the reader would go on waiting for the rest.
  */
 internal class Http2BodyGate : ChannelInboundHandlerAdapter() {
 
@@ -50,19 +54,25 @@ internal class Http2BodyGate : ChannelInboundHandlerAdapter() {
 		ctx.channel().config().setOption(Http2StreamChannelOption.AUTO_STREAM_FLOW_CONTROL, false)
 	}
 
-	/** Keep the bytes of a piece of the body, which cost the client some of its window, and hand on everything else. */
+	/** Keep what comes of the body, whose end trailers are too, and hand on everything else. */
 	override fun channelRead(ctx: ChannelHandlerContext, msg: Any) {
-		if (msg !is Http2DataFrame) {
-			ctx.fireChannelRead(msg)
-			return
+		when (msg) {
+			is Http2DataFrame -> {
+				val padding = msg.initialFlowControlledBytes() - msg.content().readableBytes()
+				waiting.writeBytes(msg.content())
+				ended = msg.isEndStream
+				msg.release()
+				openWindow(ctx, padding)
+				handOn(ctx)
+			}
+
+			is Http2HeadersFrame -> {
+				ended = true
+				handOn(ctx)
+			}
+
+			else -> ctx.fireChannelRead(msg)
 		}
-		val size = msg.content().readableBytes()
-		val padding = msg.initialFlowControlledBytes() - size
-		waiting.writeBytes(msg.content())
-		ended = msg.isEndStream
-		msg.release()
-		openWindow(ctx, padding)
-		handOn(ctx)
 	}
 
 	/** Hand on what still waits, which nothing can follow, and then that the stream has closed. */
@@ -120,13 +130,30 @@ internal class Http2BodyGate : ChannelInboundHandlerAdapter() {
 
 	companion object {
 
+		/** Where Ktor keeps the call of a stream, to which it gives whatever comes on that stream. */
+		private val CURRENT_CALL = AttributeKey.valueOf<NettyApplicationCall>("ktor.ApplicationCall")
+
 		/** Let in the body of [call] only as fast as it is read, if [call] came over HTTP/2. */
 		fun guard(call: NettyApplicationCall) {
 			val context = call.context
 			if (context.channel() !is Http2StreamChannel) return
 			context.executor().execute {
 				if (!context.isRemoved) context.pipeline().addBefore(context.name(), null, Http2BodyGate())
+				call.endBodyIfForgotten()
 			}
+		}
+
+		/**
+		 * End the body of this call behind what has arrived of it, if its trailers came or its connection went before
+		 * the gate stood. Ktor then has the trailers for the call of the stream, or has let go of this one.
+		 */
+		private fun NettyApplicationCall.endBodyIfForgotten() {
+			val current = context.channel().attr(CURRENT_CALL)
+			val forgotten = current.get()?.let { it !== this } ?: context.isRemoved
+			if (!forgotten) return
+			current.set(this)
+			(context.handler() as ChannelInboundHandler)
+				.channelRead(context, DefaultHttp2ResetFrame(Http2Error.NO_ERROR))
 		}
 	}
 }

@@ -208,6 +208,12 @@ internal class Http2TestClient(port: Int) : AutoCloseable {
 			}
 		}
 
+		/** Send [bytes], which have to fit into one frame, and trailers behind them. */
+		fun sendWithTrailers(bytes: ByteArray) {
+			channel.write(DefaultHttp2DataFrame(Unpooled.wrappedBuffer(bytes)))
+			channel.writeAndFlush(DefaultHttp2HeadersFrame(DefaultHttp2Headers().add("x-checksum", "none"), true))
+		}
+
 		/** End the body. */
 		fun end() {
 			channel.writeAndFlush(DefaultHttp2DataFrame(true))

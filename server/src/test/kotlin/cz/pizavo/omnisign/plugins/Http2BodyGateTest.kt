@@ -13,6 +13,8 @@ import io.netty.channel.ChannelInboundHandlerAdapter
 import io.netty.channel.ChannelOutboundHandlerAdapter
 import io.netty.channel.embedded.EmbeddedChannel
 import io.netty.handler.codec.http2.DefaultHttp2DataFrame
+import io.netty.handler.codec.http2.DefaultHttp2Headers
+import io.netty.handler.codec.http2.DefaultHttp2HeadersFrame
 import io.netty.handler.codec.http2.DefaultHttp2PriorityFrame
 import io.netty.handler.codec.http2.DefaultHttp2UnknownFrame
 import io.netty.handler.codec.http2.Http2DataFrame
@@ -160,6 +162,23 @@ class Http2BodyGateTest : FunSpec({
 		passedOn.single().shouldBeInstanceOf<Http2DataFrame>().isEndStream shouldBe true
 		other.takePiece() shouldBe emptyList()
 		passedOn.shouldBeEmpty()
+	}
+
+	test("trailers are the end of the body, and go no further") {
+		val channel = channel()
+		channel.receive(1)
+
+		channel.pipeline().fireChannelRead(DefaultHttp2HeadersFrame(DefaultHttp2Headers().add("name", "value"), true))
+
+		passedOn.single().shouldBeInstanceOf<Http2DataFrame>().isEndStream shouldBe false
+		channel.takePiece() shouldBe listOf<Byte>(1)
+		passedOn.single().shouldBeInstanceOf<Http2DataFrame>().isEndStream shouldBe true
+		channel.takePiece() shouldBe emptyList()
+		passedOn.shouldBeEmpty()
+
+		val other = channel()
+		other.pipeline().fireChannelRead(DefaultHttp2HeadersFrame(DefaultHttp2Headers(), true))
+		passedOn.single().shouldBeInstanceOf<Http2DataFrame>().isEndStream shouldBe true
 	}
 
 	test("anything that is no piece of the body passes as it is, also while a piece waits to be taken") {
