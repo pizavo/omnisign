@@ -198,6 +198,12 @@ without one. With the default settings a 2048-bit RSA key signs with a warning f
 This check goes by the dates of the default policy with your overrides, and does not read a custom
 policy file.
 
+The default policy lists neither Ed25519 nor Ed448 keys, and validators that go by the ETSI rules do
+not accept a signature with one. The server signs with such a key, and the `X-OmniSign-Result` header
+then carries a warning, unless your `customPolicyPath` file lists EdDSA or sets a level weaker than
+`WARN` for its list of algorithms. Give the server an RSA or an EC key for signatures that have to be
+accepted.
+
 A `defaultEncryptionAlgorithm`, or a profile's `encryptionAlgorithm`, has to suit the signing key:
 `RSA_SSA_PSS` can take the place of `RSA` on an RSA key, and `PLAIN_ECDSA` that of `ECDSA` on an EC
 key, but a sign request with one of another family is refused, and so is one with `RSA_SSA_PSS` or

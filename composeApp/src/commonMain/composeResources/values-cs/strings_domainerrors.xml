@@ -68,6 +68,7 @@
 	<string name="err_signing_level_needs_timestamp">Podpis na úrovni %1$s obsahuje časové razítko podle RFC 3161, takže bez razítka jej nelze vytvořit. Chcete-li časové razítko vynechat, podepište na úrovni PADES_BASELINE_B.</string>
 	<string name="err_signing_algorithm_expired">Platnost algoritmu %1$s vypršela dne %2$s podle ETSI TS 119 312. Podpisy vytvořené tímto algoritmem nemusí projít ověřením.</string>
 	<string name="err_signing_key_expired">Platnost podpisového klíče typu %1$s o délce %2$s bitů vypršela dne %3$s podle ETSI TS 119 312. Podpisy vytvořené klíčem tohoto typu a délky nemusí projít ověřením.</string>
+	<string name="err_signing_key_type_not_listed">Podpisový klíč podepisuje algoritmem %1$s, který zásady ověřování neuvádějí. Ověření podle pravidel ETSI, kterými se ve výchozím nastavení řídí i OmniSign, podpis vytvořený takovým klíčem neuzná.</string>
 	<string name="err_timestamp_algorithm_expired">Platnost hašovacího algoritmu časového razítka %1$s vypršela dne %2$s podle ETSI TS 119 312. Časová razítka vytvořená s tímto algoritmem nemusí projít ověřením.</string>
 	<string name="err_timestamp_server_unreachable">Server časových razítek (%1$s) se nepodařilo kontaktovat. Zkontrolujte připojení k síti a zda server přijímá požadavky.</string>
 	<string name="err_timestamp_proxy_unreachable">Proxy server se nepodařilo kontaktovat, takže se požadavek na server časových razítek (%1$s) neodeslal. Zkontrolujte připojení k síti a nastavení proxy serveru.</string>

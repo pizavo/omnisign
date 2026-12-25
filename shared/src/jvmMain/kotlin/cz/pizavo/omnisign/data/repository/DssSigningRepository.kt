@@ -147,7 +147,8 @@ class DssSigningRepository(
 	 * Fails with [SigningError.ExpiredKey] once the key is known, before it signs, when keys of its type
 	 * and size are past their expiration date under a FAIL level, and signs with a warning when they are
 	 * under a WARN level ([SigningKeyExpirationChecker]). A key on a token that lists its certificates
-	 * without a login is refused before the PIN is asked for ([resolveFromLockedToken]).
+	 * without a login is refused before the PIN is asked for ([resolveFromLockedToken]). A key whose
+	 * algorithm the validation policy does not list, as EdDSA, signs with a warning.
 	 *
 	 * The level, requested or configured, alone decides whether the signature carries a timestamp:
 	 * a [SignatureLevel.PADES_BASELINE_B] signature carries none, needs no timestamp server and never
@@ -289,6 +290,9 @@ class DssSigningRepository(
 					resolvedConfig,
 					expiryWarnings,
 				)?.let { return it.left() }
+				signingKeyExpirationChecker
+					.unlistedWarning(signatureAlgorithm.encryptionAlgorithm, resolvedConfig.validation)
+					?.let { expiryWarnings += it }
 				val statusAlert = CollectingStatusAlert()
 				val (service, verifier, tlWarnings, revocationDownloads) = buildSigningService(
 					resolvedConfig,

@@ -68,6 +68,7 @@
 	<string name="err_signing_level_needs_timestamp">Podpis na úrovni %1$s obsahuje časovú pečiatku podľa RFC 3161, takže bez pečiatky ho nemožno vytvoriť. Ak chcete časovú pečiatku vynechať, podpíšte na úrovni PADES_BASELINE_B.</string>
 	<string name="err_signing_algorithm_expired">Platnosť algoritmu %1$s vypršala dňa %2$s podľa ETSI TS 119 312. Podpisy vytvorené týmto algoritmom nemusia prejsť overením.</string>
 	<string name="err_signing_key_expired">Platnosť podpisového kľúča typu %1$s s dĺžkou %2$s bitov vypršala dňa %3$s podľa ETSI TS 119 312. Podpisy vytvorené kľúčom tohto typu a dĺžky nemusia prejsť overením.</string>
+	<string name="err_signing_key_type_not_listed">Podpisový kľúč podpisuje algoritmom %1$s, ktorý politika overovania neuvádza. Overenie podľa pravidiel ETSI, ktorými sa v predvolenom nastavení riadi aj OmniSign, podpis vytvorený takýmto kľúčom neuzná.</string>
 	<string name="err_timestamp_algorithm_expired">Platnosť hašovacieho algoritmu časovej pečiatky %1$s vypršala dňa %2$s podľa ETSI TS 119 312. Časové pečiatky vytvorené s týmto algoritmom nemusia prejsť overením.</string>
 	<string name="err_timestamp_server_unreachable">Server časových pečiatok (%1$s) sa nepodarilo kontaktovať. Skontrolujte pripojenie k sieti a či server prijíma požiadavky.</string>
 	<string name="err_timestamp_proxy_unreachable">Proxy server sa nepodarilo kontaktovať, takže sa požiadavka na server časových pečiatok (%1$s) neodoslala. Skontrolujte pripojenie k sieti a nastavenie proxy servera.</string>

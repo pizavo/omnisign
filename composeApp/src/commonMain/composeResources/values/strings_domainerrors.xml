@@ -68,6 +68,7 @@
 	<string name="err_signing_level_needs_timestamp">A signature at level %1$s carries an RFC 3161 timestamp, so it cannot be made without one. Sign at level PADES_BASELINE_B to leave the timestamp out.</string>
 	<string name="err_signing_algorithm_expired">Algorithm %1$s expired on %2$s per ETSI TS 119 312. Signatures created with this algorithm may fail validation.</string>
 	<string name="err_signing_key_expired">The signing key, %1$s with %2$s bits, expired on %3$s per ETSI TS 119 312. Signatures created with a key of this type and size may fail validation.</string>
+	<string name="err_signing_key_type_not_listed">The signing key signs with %1$s, which the validation policy does not list. Validators that go by the ETSI rules, as OmniSign's own does by default, do not accept a signature made with such a key.</string>
 	<string name="err_timestamp_algorithm_expired">Timestamp hash algorithm %1$s expired on %2$s per ETSI TS 119 312. Timestamps made with it may fail validation.</string>
 	<string name="err_timestamp_server_unreachable">Timestamp server (%1$s) could not be reached. Check the network connection and that the server is accepting requests.</string>
 	<string name="err_timestamp_proxy_unreachable">The proxy could not be reached, so the timestamp server (%1$s) was not asked. Check the network connection and the proxy settings.</string>

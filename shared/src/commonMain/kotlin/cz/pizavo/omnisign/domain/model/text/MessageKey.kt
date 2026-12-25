@@ -251,6 +251,12 @@ enum class MessageKey {
 	SIGNING_KEY_EXPIRED,
 
 	/**
+	 * The validation policy does not list the algorithm the signing key signs with, so validators do not
+	 * accept its signature (arg: the algorithm).
+	 */
+	SIGNING_KEY_TYPE_NOT_LISTED,
+
+	/**
 	 * The ETSI TS 119 312 expiration date of the timestamp server's hash algorithm has passed (args:
 	 * hash algorithm, expiration date).
 	 */

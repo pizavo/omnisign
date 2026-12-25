@@ -1,20 +1,26 @@
 package cz.pizavo.omnisign.ades.policy
 
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
+import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
 import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel.FAIL
 import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel.IGNORE
 import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel.INFORM
 import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel.WARN
+import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import eu.europa.esig.dss.enumerations.Context
 import eu.europa.esig.dss.enumerations.EncryptionAlgorithm
 import eu.europa.esig.dss.enumerations.SignatureAlgorithm
 import eu.europa.esig.dss.validation.policy.CryptographicSuiteUtils
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.engine.spec.tempfile
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.datetime.LocalDate
@@ -27,7 +33,8 @@ import kotlin.time.Instant
 
 /**
  * Verifies that [SigningKeyExpirationChecker] judges a signing key by the dates and levels validation
- * judges the signature by, at a time each case names itself.
+ * judges the signature by, at a time each case names itself, and that it warns of an algorithm that the
+ * validation policy does not list.
  */
 class SigningKeyExpirationCheckerTest : FunSpec({
 
@@ -158,5 +165,94 @@ class SigningKeyExpirationCheckerTest : FunSpec({
 
 		judge(EncryptionAlgorithm.EDDSA, 256, now, atLevel(FAIL)).shouldBeNull()
 		judge(EncryptionAlgorithm.EDDSA, 256, now, atLevel(FAIL, "EDDSA" to "2027-01-01")).shouldBeNull()
+	}
+
+	val eddsaNotListed = LocalizableText.of(MessageKey.SIGNING_KEY_TYPE_NOT_LISTED, "EdDSA")
+
+	/** The configuration that validates under a copy of the default policy in which [change] has changed the text. */
+	fun customPolicy(change: (String) -> String): ValidationConfig {
+		val xml = AdESPolicy::class.java.getResource("/policy/constraint.xml").shouldNotBeNull().readText()
+		val changed = change(xml)
+		changed shouldNotBe xml
+		val file = tempfile(suffix = ".xml").apply { writeText(changed) }
+		return ValidationConfig(policyType = ValidationPolicyType.CUSTOM_FILE, customPolicyPath = file.absolutePath)
+	}
+
+	/** This policy with EdDSA among the algorithms it accepts. */
+	fun String.listingEdDsa(): String = replace("<Algo>PLAIN-ECDSA</Algo>", "<Algo>PLAIN-ECDSA</Algo><Algo>EdDSA</Algo>")
+
+	/** This policy with [level] on the list of the algorithms it accepts. */
+	fun String.listAtLevel(level: String): String =
+		replace("<AcceptableEncryptionAlgo>", "<AcceptableEncryptionAlgo Level=\"$level\">")
+
+	test("a key is warned about exactly when its algorithm signs nothing that the default policy accepts") {
+		val suite = AdESPolicy().cryptographicSuite(context = Context.SIGNATURE).shouldNotBeNull()
+		val pairs = mapOf(
+			EncryptionAlgorithm.RSA to SignatureAlgorithm.RSA_SHA512,
+			EncryptionAlgorithm.RSASSA_PSS to SignatureAlgorithm.RSA_SSA_PSS_SHA512_MGF1,
+			EncryptionAlgorithm.DSA to SignatureAlgorithm.DSA_SHA512,
+			EncryptionAlgorithm.ECDSA to SignatureAlgorithm.ECDSA_SHA512,
+			EncryptionAlgorithm.PLAIN_ECDSA to SignatureAlgorithm.PLAIN_ECDSA_SHA512,
+			EncryptionAlgorithm.EDDSA to SignatureAlgorithm.ED25519,
+		)
+
+		val warned = pairs.filterKeys { SigningKeyExpirationChecker().unlistedWarning(it, ValidationConfig()) != null }
+
+		warned.values.toList() shouldBe
+			pairs.values.filterNot { CryptographicSuiteUtils.isSignatureAlgorithmReliable(suite, it) }
+		SigningKeyExpirationChecker().unlistedWarning(EncryptionAlgorithm.EDDSA, ValidationConfig()) shouldBe
+			eddsaNotListed
+	}
+
+	test("a key is not warned about when the user's own policy file lists its algorithm") {
+		val listing = customPolicy { it.listingEdDsa() }
+
+		SigningKeyExpirationChecker().unlistedWarning(EncryptionAlgorithm.EDDSA, listing).shouldBeNull()
+	}
+
+	test("a policy file that is set but not chosen leaves the warning of the default policy") {
+		val listing = customPolicy { it.listingEdDsa() }
+
+		listOf(ValidationPolicyType.DEFAULT_ETSI, null).forEach { type ->
+			val config = listing.copy(policyType = type)
+			SigningKeyExpirationChecker().unlistedWarning(EncryptionAlgorithm.EDDSA, config) shouldBe eddsaNotListed
+		}
+	}
+
+	test("a key is warned about at the levels at which validation speaks of its algorithm, and not at weaker ones") {
+		val checker = SigningKeyExpirationChecker()
+
+		listOf("FAIL", "WARN").forEach { level ->
+			withClue(level) {
+				checker.unlistedWarning(EncryptionAlgorithm.EDDSA, customPolicy { it.listAtLevel(level) }) shouldBe
+					eddsaNotListed
+			}
+		}
+		listOf("INFORM", "IGNORE").forEach { level ->
+			withClue(level) {
+				checker.unlistedWarning(EncryptionAlgorithm.EDDSA, customPolicy { it.listAtLevel(level) }).shouldBeNull()
+			}
+		}
+	}
+
+	test("a policy file that leaves out another algorithm has a key of that one warned about") {
+		val withoutEcdsa = customPolicy { it.replace("<Algo>ECDSA</Algo>", "") }
+
+		SigningKeyExpirationChecker().unlistedWarning(EncryptionAlgorithm.ECDSA, withoutEcdsa) shouldBe
+			LocalizableText.of(MessageKey.SIGNING_KEY_TYPE_NOT_LISTED, "ECDSA")
+		SigningKeyExpirationChecker().unlistedWarning(EncryptionAlgorithm.RSA, withoutEcdsa).shouldBeNull()
+	}
+
+	test("a policy file that cannot be used leaves the warning of the default policy") {
+		val broken = tempfile(suffix = ".xml").apply { writeText("no policy") }
+		val paths = listOf(broken.absolutePath, broken.absolutePath + ".missing", "", null, "\u0000")
+
+		paths.forEach { path ->
+			withClue(path) {
+				val config = ValidationConfig(policyType = ValidationPolicyType.CUSTOM_FILE, customPolicyPath = path)
+				SigningKeyExpirationChecker().unlistedWarning(EncryptionAlgorithm.EDDSA, config) shouldBe eddsaNotListed
+				SigningKeyExpirationChecker().unlistedWarning(EncryptionAlgorithm.RSA, config).shouldBeNull()
+			}
+		}
 	}
 })

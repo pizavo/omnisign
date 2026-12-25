@@ -108,6 +108,10 @@ when `SHA512` is disabled, or past its expiration date at the `FAIL` expiration 
 date on or before the policy update date, and `--algo-expiration-level-after-update` for one after
 it.
 
+The ETSI rules for signatures do not list EdDSA, so validators that go by them, OmniSign's
+[`validate`](validate) among them, do not accept a signature with such a key. `sign` warns of it. Use an
+RSA or an EC key for a signature that has to be accepted.
+
 The key has an expiration date of its own, by its type and size. Under the default validation policy it
 is 2027-01-01 for an RSA or DSA key of 1900 to 2999 bits, which covers the common 2048-bit ones: they
 sign with a warning from that date on. Shorter keys of these types, and EC keys below 256 bits, have

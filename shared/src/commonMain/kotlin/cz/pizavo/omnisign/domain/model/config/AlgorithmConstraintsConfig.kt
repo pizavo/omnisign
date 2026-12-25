@@ -30,7 +30,7 @@ import kotlinx.serialization.Serializable
  *   judges the hash algorithm by the *resolved* config in `commonMain`, before any DSS call is made.
  *   `SigningKeyExpirationChecker` in `jvmMain` judges the type and size of the signing key once the
  *   certificate is known, by the suite `AdESPolicy` builds from the default policy and this config.
- *   Neither reads a custom validation policy file.
+ *   Neither reads the dates of a custom validation policy file.
  * - **Validation (JVM)** — `AdESPolicy` patches the DSS `ValidationPolicy` JAXB
  *   object so DSS uses the same dates and levels when evaluating existing signatures.
  *

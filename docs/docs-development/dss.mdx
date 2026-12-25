@@ -36,6 +36,12 @@ latest date among a key's pairs is the key's own. Neither check reads a custom p
 `CertificateEntry` carries the algorithm and size of the key, so `DssSigningRepository` can refuse one
 on a locked token before it asks for the PIN.
 
+A policy also lists the algorithms it accepts, and DSS rejects a signature with any other. The default
+policy leaves EdDSA out, so such a key has no date and still makes a signature that DSS rejects.
+`SigningKeyExpirationChecker.unlistedWarning` therefore looks for the algorithm in the suite of the
+user's own policy file, or else of the default policy, and `DssSigningRepository` adds the warning it
+gives.
+
 ## Validating, end to end
 
 <Diagram source={validationFlow} />

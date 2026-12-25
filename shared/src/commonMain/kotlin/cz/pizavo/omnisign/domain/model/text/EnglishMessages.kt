@@ -210,6 +210,9 @@ internal object EnglishMessages {
 		MessageKey.SIGNING_KEY_EXPIRED ->
 			"The signing key, %1\$s with %2\$s bits, expired on %3\$s per ETSI TS 119 312. " +
 				"Signatures created with a key of this type and size may fail validation."
+		MessageKey.SIGNING_KEY_TYPE_NOT_LISTED ->
+			"The signing key signs with %1\$s, which the validation policy does not list. Validators that go by the " +
+				"ETSI rules, as OmniSign's own does by default, do not accept a signature made with such a key."
 		MessageKey.TIMESTAMP_ALGORITHM_EXPIRED ->
 			"Timestamp hash algorithm %1\$s expired on %2\$s per ETSI TS 119 312. " +
 				"Timestamps made with it may fail validation."
