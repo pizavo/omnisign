@@ -49,6 +49,9 @@ class FingerprintsTest : FunSpec({
 	/** The fingerprint of [items], where the layers are shown or not as [shown] says. */
 	fun fingerprint(vararg items: COSBase?, shown: Boolean = true): String = Fingerprints { shown }.of(*items)
 
+	/** A page that holds [content] and draws from [resources]. */
+	fun page(content: String, resources: COSBase) = dictionary("Contents" to name(content), "Resources" to resources)
+
 	test("objects that hold the same have the same fingerprint, whatever their order and their numbers") {
 		val one = COSInteger.get(1)
 		val pairs = listOf(
@@ -81,6 +84,33 @@ class FingerprintsTest : FunSpec({
 		fingerprint(COSNull.NULL) shouldNotBe fingerprint(name("null"))
 		fingerprint(name("A"), name("B")) shouldNotBe fingerprint(name("A/B"))
 		fingerprint(name("A"), name("B")) shouldNotBe fingerprint(name("B"), name("A"))
+	}
+
+	test("names of different bytes are told apart, even if they read the same") {
+		val (latin, unicode) = listOf(byteArrayOf(0xE9.toByte()), "\u00e9".encodeToByteArray()).map(COSName::getPDFName)
+
+		/** A dictionary with the two names as its keys, in the order in which the document has them, and [values]. */
+		fun both(vararg values: String) = COSDictionary().apply {
+			listOf(latin, unicode).zip(values).forEach { (key, value) -> setItem(key, name(value)) }
+		}
+
+		/** The same as [both] makes of the values [first] and [second], written the other way round. */
+		fun turned(first: String, second: String) = COSDictionary().apply {
+			setItem(unicode, name(second))
+			setItem(latin, name(first))
+		}
+
+		latin.name shouldBe unicode.name
+		fingerprint(latin) shouldNotBe fingerprint(unicode)
+		listOf(latin, unicode).map { key ->
+			listOf(
+				COSDictionary().apply { setItem(key, name("A")) },
+				page("A", COSDictionary().apply { setItem(key, dictionary("F" to dictionary())) }),
+				page("A", dictionary("Font" to COSDictionary().apply { setItem(key, dictionary()) })),
+			).map { fingerprint(it) }
+		}.let { (first, second) -> first.zip(second).forEach { (one, other) -> one shouldNotBe other } }
+		fingerprint(both("A", "B")) shouldNotBe fingerprint(both("B", "A"))
+		fingerprint(both("A", "B")) shouldBe fingerprint(turned("A", "B"))
 	}
 
 	test("objects that hold the same in another order of depth have different fingerprints") {
@@ -148,9 +178,6 @@ class FingerprintsTest : FunSpec({
 		fingerprint(dictionary("Type" to name("Font")), shown = true) shouldBe
 			fingerprint(dictionary("Type" to name("Font")), shown = false)
 	}
-
-	/** A page that holds [content] and draws from [resources]. */
-	fun page(content: String, resources: COSBase) = dictionary("Contents" to name(content), "Resources" to resources)
 
 	test("a page is told apart by which name stands for which resource") {
 		val fonts = listOf("X", "Y").map { dictionary("Name" to name(it)) }

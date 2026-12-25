@@ -315,6 +315,29 @@ class ChangedLookTest : FunSpec({
 		operations.validate(repointed).warnings() shouldBe listOf(warning(3))
 	}
 
+	test("a look that no longer finds its resource, as that was given another name, is a changed look") {
+		val (named, renamed) =
+			listOf(byteArrayOf(0xE9.toByte()), "\u00e9".encodeToByteArray()).map(COSName::getPDFName)
+		val signed = pki.signedPdf(signer, document = unsigned {
+			val form = PDFormXObject(this).apply {
+				bBox = PDRectangle(100f, 20f)
+				contentStream.createOutputStream().use { it.write("0.2 g 0 0 100 20 re f".encodeToByteArray()) }
+			}
+			amount().appearance = look("/#E9 Do") { resources = PDResources().apply { put(named, form) } }
+		})
+		val changed = signed.changed {
+			val look = amount().normalAppearanceStream
+			val forms = look.resources.cosObject.getCOSDictionary(COSName.XOBJECT)
+			forms.setItem(renamed, forms.getItem(named))
+			forms.removeItem(named)
+			listOf(forms, look.resources.cosObject, look.cosObject)
+		}
+
+		named.name shouldBe renamed.name
+		operations.validate(signed).warnings() shouldBe listOf(emptyList())
+		operations.validate(changed).warnings() shouldBe listOf(warning(3))
+	}
+
 	test("a field with another picture is a changed look even where PDFBox cannot decode the picture") {
 		listOf(COSName.JPX_DECODE, COSName.JBIG2_DECODE).forEach { filter ->
 			withClue(filter.name) {

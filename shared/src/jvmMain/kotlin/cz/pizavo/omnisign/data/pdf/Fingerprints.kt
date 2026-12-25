@@ -67,7 +67,7 @@ internal class Fingerprints(private val isEnabled: (PDOptionalContentGroup) -> B
 				value.forEach { add(it, seen) }
 				add("]")
 			}
-			is COSName -> add("/${value.name}")
+			is COSName -> add(value)
 			is COSString -> {
 				add("(")
 				add(value.bytes)
@@ -82,7 +82,7 @@ internal class Fingerprints(private val isEnabled: (PDOptionalContentGroup) -> B
 	private fun MessageDigest.addEntries(dictionary: COSDictionary, seen: MutableMap<COSBase, Int>, isDrawn: Boolean) {
 		add("<<")
 		dictionary.sorted().forEach { (key, value) ->
-			add("/${key.name}")
+			add(key)
 			if (isDrawn && key == COSName.RESOURCES) addResources(value) else add(value, seen)
 		}
 		if (dictionary is COSStream && dictionary.hasData()) add(contentsOf(dictionary))
@@ -96,9 +96,9 @@ internal class Fingerprints(private val isEnabled: (PDOptionalContentGroup) -> B
 	 */
 	private fun MessageDigest.addResources(dictionary: COSBase) {
 		(dictionary.resolved() as? COSDictionary)?.sorted()?.forEach { (kind, named) ->
-			add("/${kind.name}")
+			add(kind)
 			(named.resolved() as? COSDictionary)?.sorted()?.forEach { (name, resource) ->
-				add("/${name.name}")
+				add(name)
 				add(fingerprintOf(resource.resolved()))
 			}
 			add(">>")
@@ -113,7 +113,10 @@ internal class Fingerprints(private val isEnabled: (PDOptionalContentGroup) -> B
 	private fun COSBase?.resolved(): COSBase? = if (this is COSObject) getObject() else this
 
 	/** The entries of this dictionary in the order of their keys. */
-	private fun COSDictionary.sorted() = entrySet().sortedBy { it.key.name }
+	private fun COSDictionary.sorted() = entrySet().sortedBy { it.key }
+
+	/** Add [name] by its bytes, as names that differ in them can read the same and still stand for different things. */
+	private fun MessageDigest.add(name: COSName) = add("/".encodeToByteArray() + name.bytes)
 
 	/** Add [text] and its length. */
 	private fun MessageDigest.add(text: String) = add(text.encodeToByteArray())
