@@ -178,8 +178,9 @@ class RefusedAnswerExtensionTest : FunSpec({
 
 	test("an answer the extension added refreshes nothing").config(timeout = 2.minutes, blockingTest = true) {
 		val case = cases.getValue("the signer")
-		val before = lab.withRevocationData(case.document, lists(case, age = 5))
-		val document = lab.withRevocationData(case.document, lists(case, age = 5), listOf(case.answer))
+		val old = lists(case, age = 5)
+		val before = lab.withRevocationData(case.document, old)
+		val document = lab.withRevocationData(case.document, old, listOf(case.answer))
 		val list = lab.published.remove(lab.listPath(case.issuer))
 		val result = extended(document, SignatureLevel.PADES_BASELINE_LT, judgedAs = before)
 		lab.published[lab.listPath(case.issuer)] = list!!
