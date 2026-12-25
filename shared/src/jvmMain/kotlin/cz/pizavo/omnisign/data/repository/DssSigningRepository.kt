@@ -193,8 +193,9 @@ class DssSigningRepository(
 	 * remedy when the server refused the hash algorithm it is set to. Without a timestamp server in
 	 * the resolved configuration no failure is blamed on one, as none can have caused it.
 	 *
-	 * Fails with [SigningError.MalformedDocument] before any key is looked up when the document has no PDF header, or
-	 * when it opens only because PDFBox repairs it and would not survive a signature
+	 * Fails with [SigningError.MalformedDocument] before any key is looked up when the document has no PDF header,
+	 * when something else comes before that header ([DocumentInputErrorDetector.hasBytesBeforeHeader]), or when it
+	 * opens only because PDFBox repairs it and would not survive a signature
 	 * ([DocumentInputErrorDetector.losesObjectsInUpdate]). A signed document that does not open all the same is never
 	 * returned: signing fails with that error then too.
 	 *
@@ -271,6 +272,9 @@ class DssSigningRepository(
 			
 			if (!documentInputErrorDetector.looksLikePdf(parameters.inputBytes)) {
 				return SigningError.malformedDocument(details = "input has no %PDF- header").left()
+			}
+			if (documentInputErrorDetector.hasBytesBeforeHeader(parameters.inputBytes)) {
+				return SigningError.bytesBeforePdf().left()
 			}
 			val outline = documentInputErrorDetector.outline(parameters.inputBytes)
 			if (outline.losesObjectsInUpdate) {

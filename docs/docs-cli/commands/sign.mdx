@@ -137,8 +137,12 @@ open any more, or would lose pages, once a signature or a timestamp is added to 
 copy of the document
 ```
 
-[`timestamp`](timestamp) and [`renew`](renew) refuse to extend such a document for the same reason. A
-renewal leaves the file as it is and reports an error.
+A file in which something else comes before the PDF, such as text that a mail or a web server added,
+usually opens as well, but nothing can be added to it. `sign` refuses it at the same point, with an
+error that says so. Use a copy that begins with the PDF.
+
+[`timestamp`](timestamp) and [`renew`](renew) refuse to extend such documents too. A renewal leaves the
+file as it is and reports an error.
 
 ## Examples
 

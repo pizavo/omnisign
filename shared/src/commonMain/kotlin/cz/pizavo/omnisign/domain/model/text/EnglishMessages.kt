@@ -288,6 +288,10 @@ internal object EnglishMessages {
 			"The PDF is damaged, usually because its end is cut off. It opens, but it would not open any more, or " +
 				"would lose pages, once a signature or a timestamp is added to it. Use an undamaged copy of the " +
 				"document"
+		MessageKey.DOCUMENT_HAS_BYTES_BEFORE_PDF ->
+			"The file does not begin with the PDF: something else comes before it, such as text that a mail or a " +
+				"web server added. The document opens, but no signature or timestamp can be added to it. Use a copy " +
+				"without it"
 		MessageKey.VALIDATION_POLICY_FILE_NOT_SET ->
 			"A custom validation policy is selected, but no policy file is set"
 		MessageKey.VALIDATION_POLICY_FILE_UNREADABLE ->

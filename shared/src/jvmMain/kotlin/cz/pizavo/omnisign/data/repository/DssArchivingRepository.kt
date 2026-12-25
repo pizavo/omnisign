@@ -152,7 +152,8 @@ class DssArchivingRepository(
 	 * a warning, and neither its level nor what the document lacks for it alone counts. A document without any
 	 * signature that verifies is refused before the timestamp server is asked for anything, too.
 	 *
-	 * So is one that opens only because PDFBox repairs it and would not survive the extension
+	 * So is one with something else before its PDF header ([DocumentInputErrorDetector.hasBytesBeforeHeader]), and one
+	 * that opens only because PDFBox repairs it and would not survive the extension
 	 * ([DocumentInputErrorDetector.losesObjectsInUpdate]). An extended document that does not open all the same is
 	 * never returned, as renewal puts what it gets in the place of the user's file.
 	 *
@@ -187,6 +188,9 @@ class DssArchivingRepository(
 
 			if (!documentInputErrorDetector.looksLikePdf(parameters.inputBytes)) {
 				return ArchivingError.malformedPdf(details = NO_PDF_HEADER).left()
+			}
+			if (documentInputErrorDetector.hasBytesBeforeHeader(parameters.inputBytes)) {
+				return ArchivingError.bytesBeforePdf().left()
 			}
 			if (documentInputErrorDetector.losesObjectsInUpdate(parameters.inputBytes)) {
 				return ArchivingError.breaksWhenChanged().left()
@@ -1438,8 +1442,8 @@ class DssArchivingRepository(
 	 * material the document already carries. Anchors the trust store cannot read therefore fail the
 	 * inspection with the store's error, which the extension the dialog offers would fail with too.
 	 *
-	 * An input without a PDF header, or a PDF too damaged to open, fails with
-	 * [ArchivingError.MalformedDocument], and a PDF that does not open without its password, or without the
+	 * An input without a PDF header, one with something else before that header, or a PDF too damaged to open, fails
+	 * with [ArchivingError.MalformedDocument], and a PDF that does not open without its password, or without the
 	 * certificate it is encrypted for, with [ArchivingError.EncryptedDocument], so that neither reads as a
 	 * fault of OmniSign. An encrypted PDF that opens without a password, as one with an owner password alone
 	 * does, is inspected as any other.
@@ -1469,6 +1473,9 @@ class DssArchivingRepository(
 		return try {
 			if (!documentInputErrorDetector.looksLikePdf(inputBytes)) {
 				return ArchivingError.malformedPdf(details = NO_PDF_HEADER).left()
+			}
+			if (documentInputErrorDetector.hasBytesBeforeHeader(inputBytes)) {
+				return ArchivingError.bytesBeforePdf().left()
 			}
 
 			val resolved = resolvedConfig ?: activeResolvedConfig()

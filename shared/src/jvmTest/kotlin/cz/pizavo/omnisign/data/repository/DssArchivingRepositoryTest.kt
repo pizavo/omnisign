@@ -282,7 +282,6 @@ class DssArchivingRepositoryTest : FunSpec({
 
 		mapOf(
 			"half of it" to whole.copyOf(whole.size / 2),
-			"half of it after a stray line" to "junk\n".encodeToByteArray() + whole.copyOf(whole.size / 2),
 			"its header" to "%PDF-1.7\n".encodeToByteArray(),
 			"half of an encrypted one" to encryptedPdfBytes().let { it.copyOf(it.size / 2) },
 		).forEach { (name, bytes) ->

@@ -116,6 +116,7 @@ internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.VALIDATION_INVALID_DOCUMENT to Res.string.err_validation_invalid_document,
 	MessageKey.DOCUMENT_UNPACKS_TOO_LARGE to Res.string.err_document_unpacks_too_large,
 	MessageKey.DOCUMENT_BREAKS_WHEN_CHANGED to Res.string.err_document_breaks_when_changed,
+	MessageKey.DOCUMENT_HAS_BYTES_BEFORE_PDF to Res.string.err_document_has_bytes_before_pdf,
 	MessageKey.VALIDATION_POLICY_FILE_NOT_SET to Res.string.err_validation_policy_file_not_set,
 	MessageKey.VALIDATION_POLICY_FILE_UNREADABLE to Res.string.err_validation_policy_file_unreadable,
 	MessageKey.VALIDATION_POLICY_FILE_INVALID to Res.string.err_validation_policy_file_invalid,

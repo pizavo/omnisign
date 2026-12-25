@@ -240,4 +240,15 @@ class DocumentInputErrorDetectorTest : FunSpec({
 		detector.looksLikePdf("just some text, not a pdf".encodeToByteArray()).shouldBeFalse()
 		detector.looksLikePdf(ByteArray(0)).shouldBeFalse()
 	}
+
+	test("hasBytesBeforeHeader tells a PDF that something else comes before in its file") {
+		val pdf = "%PDF-1.7\nbody".encodeToByteArray()
+		val mark = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
+
+		listOf(mark, "\n".encodeToByteArray(), ByteArray(1_000)).forEach { before ->
+			detector.hasBytesBeforeHeader(before + pdf).shouldBeTrue()
+		}
+		listOf(pdf, "%PDF-".encodeToByteArray(), "no pdf".encodeToByteArray(), ByteArray(0), ByteArray(2_000) + pdf)
+			.forEach { detector.hasBytesBeforeHeader(it).shouldBeFalse() }
+	}
 })

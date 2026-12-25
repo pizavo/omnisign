@@ -87,6 +87,12 @@ class DocumentInputErrorDetector {
 	}
 
 	/**
+	 * Whether something else comes before the PDF header that [looksLikePdf] finds in [bytes]. PDFBox opens such a
+	 * document, but DSS takes only what starts with the header for a PDF, and so neither signs nor extends it.
+	 */
+	fun hasBytesBeforeHeader(bytes: ByteArray): Boolean = looksLikePdf(bytes) && !startsWithPdfHeader(bytes)
+
+	/**
 	 * Whether [exception], with which the validation of the document [bytes] ended, is the document's
 	 * own fault: it is not a PDF, or it is a PDF that cannot be read, being damaged or needing a
 	 * password.

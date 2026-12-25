@@ -20,6 +20,7 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.inspectors.forAll
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.mockk.every
 import io.mockk.spyk
 import org.apache.pdfbox.Loader
@@ -33,7 +34,8 @@ import kotlin.time.Duration.Companion.minutes
 /**
  * Verifies that no document leaves signing, extending or renewal that cannot be opened any more: a damaged one that
  * opens only because PDFBox repairs it, and that an incremental update would break, is refused before the key is used
- * and before the timestamp server is asked for anything. Damage that an update does not make worse stops nothing.
+ * and before the timestamp server is asked for anything. So is one with something before the PDF in its file, which
+ * DSS adds nothing to. Damage that an update does not make worse stops nothing.
  */
 class BreakingDocumentTest : FunSpec({
 
@@ -121,6 +123,41 @@ class BreakingDocumentTest : FunSpec({
 		}
 
 		scene.tsa.requestedDigests.size shouldBe asked
+	}
+
+	/** This document with a line before it in its file, as a web server's answer has when it is saved whole. */
+	fun ByteArray.afterStrayLine(): ByteArray = "HTTP/1.1 200 OK\n".encodeToByteArray() + this
+
+	test("a document with something before its PDF is signed at no level, which it says before it uses the key") {
+		val document = plain.afterStrayLine()
+		shouldBeWhole(document)
+		val opened = scene.tokensOpened.get()
+
+		SignatureLevel.entries.forAll { level ->
+			sign(document, level).shouldBeLeft() shouldBe SigningError.bytesBeforePdf()
+		}
+
+		scene.tokensOpened.get() shouldBe opened
+		SigningError.bytesBeforePdf().message shouldContain "something else comes before it"
+	}
+
+	test("a signed document with something before its PDF is not extended, nor timestamped") {
+		val document = sign(plain, PADES_BASELINE_B).shouldBeRight().outputBytes.afterStrayLine()
+		val asked = scene.tsa.requestedDigests.size
+
+		SignatureLevel.entries.drop(1).forAll { level ->
+			extend(document, level).shouldBeLeft() shouldBe ArchivingError.bytesBeforePdf()
+		}
+
+		scene.tsa.requestedDigests.size shouldBe asked
+	}
+
+	test("the look at a document before it is extended says that something comes before its PDF") {
+		val document = sign(plain, PADES_BASELINE_B).shouldBeRight().outputBytes.afterStrayLine()
+
+		val refused = scene.archiving(scene.trusting(scene.signerCa)).getDocumentTimestampInfo(document, config)
+
+		refused.shouldBeLeft() shouldBe ArchivingError.bytesBeforePdf()
 	}
 
 	mapOf(

@@ -347,6 +347,9 @@ enum class MessageKey {
 	/** The PDF opens, but would not any more, or would lose pages, once a signature or a timestamp is added to it. */
 	DOCUMENT_BREAKS_WHEN_CHANGED,
 
+	/** Something else comes before the PDF in the file, so no signature or timestamp can be added to it. */
+	DOCUMENT_HAS_BYTES_BEFORE_PDF,
+
 	/** The custom validation policy is selected, but no policy file is set. */
 	VALIDATION_POLICY_FILE_NOT_SET,
 

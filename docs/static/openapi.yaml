@@ -256,7 +256,8 @@ paths:
           description: >
             Missing file, no certificate alias although the server allows several or its
             keystore holds several keys (`INVALID_PARAMETERS`), an alias that names more than one
-            certificate (`INVALID_PARAMETERS`), a document that is no PDF, is too damaged to read, or
+            certificate (`INVALID_PARAMETERS`), a document that is no PDF, has something else before the
+            PDF in its file, is too damaged to read, or
             opens but is so damaged that it would not any more, or would lose pages, once it is signed
             (`MALFORMED_DOCUMENT`), an unknown algorithm name (`INVALID_ALGORITHM`) or signature level
             (`INVALID_SIGNATURE_LEVEL`), a `noTimestamp` that is neither `true` nor `false`
@@ -576,7 +577,8 @@ paths:
                 format: binary
         '400':
           description: >
-            Missing file, a document that is no PDF, is too damaged to read, or opens but is so
+            Missing file, a document that is no PDF, has something else before the PDF in its file, is
+            too damaged to read, or opens but is so
             damaged that it would not any more, or would lose pages, once it is extended
             (`MALFORMED_DOCUMENT`), an unknown algorithm name
             (`INVALID_ALGORITHM`) or target level (`INVALID_SIGNATURE_LEVEL`), more than one
@@ -692,7 +694,8 @@ paths:
                 $ref: '#/components/schemas/DocumentTimestampInfo'
         '400':
           description: >
-            A document that is no PDF or is too damaged to read (`MALFORMED_DOCUMENT`), a missing
+            A document that is no PDF, has something else before the PDF in its file or is too damaged
+            to read (`MALFORMED_DOCUMENT`), a missing
             file, more than one file part (`TOO_MANY_FILES`), more than 32 parts
             (`TOO_MANY_PARTS`), a body that is not well-formed multipart or has a part header line
             longer than 8 KiB (`MALFORMED_MULTIPART`), a profile named in the query string
