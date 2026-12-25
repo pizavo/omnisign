@@ -122,10 +122,12 @@ Overall result:  VALID
 
 ### Errors, warnings, and information
 
-Each signature and timestamp may contain `Errors`, `Warnings`, and `Information` sections, and a
-signature has three more for its eIDAS qualification, such as `Qualification Errors`. These are
-individual constraint check results reported by the DSS validation engine (ETSI EN 319 102-1) and do
-not necessarily indicate a problem with the signature itself:
+Each signature and timestamp may contain `Errors`, `Warnings`, and `Information` sections, and three
+more for its eIDAS qualification, such as `Qualification Errors`. Those of a timestamp say why it is no
+qualified one: its `Qualification` is `QTSA` only for a qualified timestamp, `TSA` for another whose
+TSA is on a trusted list, and missing when no trusted list names its TSA. All of these are individual
+constraint check results reported by the DSS validation engine (ETSI EN 319 102-1) and do not
+necessarily indicate a problem with the signature or the timestamp itself:
 
 - **Errors** — Constraint checks that failed according to the active validation policy.
   For example, the qualification error *"Unable to build a certificate chain up to a trusted

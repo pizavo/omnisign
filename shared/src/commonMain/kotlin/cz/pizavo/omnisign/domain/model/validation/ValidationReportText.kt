@@ -121,7 +121,10 @@ fun ValidationReport.toPlainText(
 		appendCertificateChain(ts.chain, TrustedCertificateType.TSA, pad, detailed, render)
 		appendMessages(pad, MessageKey.REPORT_SECTION_ERRORS, ts.errors.map(render))
 		appendMessages(pad, MessageKey.REPORT_SECTION_WARNINGS, ts.warnings.map(render))
+		appendMessages(pad, MessageKey.REPORT_SECTION_QUALIFICATION_ERRORS, ts.qualificationErrors)
+		appendMessages(pad, MessageKey.REPORT_SECTION_QUALIFICATION_WARNINGS, ts.qualificationWarnings)
 		appendMessages(pad, MessageKey.REPORT_SECTION_INFORMATION, ts.infos)
+		appendMessages(pad, MessageKey.REPORT_SECTION_QUALIFICATION_INFORMATION, ts.qualificationInfos)
 	}
 
 	val headerWidth = widthOf(

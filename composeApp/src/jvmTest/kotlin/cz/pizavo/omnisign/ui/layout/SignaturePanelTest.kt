@@ -28,6 +28,9 @@ import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.error_config_resolution
 import omnisign.composeapp.generated.resources.signature_label_indication
 import omnisign.composeapp.generated.resources.signature_label_production_time
+import omnisign.composeapp.generated.resources.signature_label_qualification_errors
+import omnisign.composeapp.generated.resources.signature_label_qualification_information
+import omnisign.composeapp.generated.resources.signature_label_qualification_warnings
 import omnisign.composeapp.generated.resources.validation_indication_failed
 import omnisign.composeapp.generated.resources.validation_indication_indeterminate
 import omnisign.composeapp.generated.resources.validation_indication_passed
@@ -43,7 +46,8 @@ import kotlin.time.Instant
  * the validation could not find reads as unknown in English, Czech and Slovak; and that the overall results agree in
  * gender in Czech and Slovak. A notice about the whole report shows in the UI language, above everything but the badge,
  * and so does a warning about trusted lists, with their number in the form the language asks for. Every signature
- * timestamp of a signature shows, numbered when there is more than one.
+ * timestamp of a signature shows, numbered when there is more than one, and what DSS says of a timestamp's
+ * qualification shows under the headings a signature's has.
  */
 @OptIn(ExperimentalTestApi::class)
 class SignaturePanelTest : FunSpec({
@@ -128,6 +132,33 @@ class SignaturePanelTest : FunSpec({
 			onAllNodesWithText(productionLabel, substring = true).assertCountEquals(2)
 			onAllNodesWithContentDescription(failed).assertCountEquals(1)
 			onNodeWithText("The imprint does not match", substring = true).assertExists()
+		}
+	}
+
+	test("a timestamp says why it is no qualified one, inside a signature and beside it") {
+		val headings = listOf(
+			getString(Res.string.signature_label_qualification_errors),
+			getString(Res.string.signature_label_qualification_warnings),
+			getString(Res.string.signature_label_qualification_information),
+		)
+		val judged = timestamp.copy(
+			qualification = "TSA",
+			qualificationErrors = listOf("It is on no trusted list"),
+			qualificationWarnings = listOf("The list is old"),
+			qualificationInfos = listOf("The list is from 2026"),
+		)
+		val messages = listOf("• It is on no trusted list", "• The list is old", "• The list is from 2026")
+		val reports = mapOf(
+			"Signature 1 of 1" to report.copy(signatures = listOf(signature.copy(timestamps = listOf(judged)))),
+			"Timestamp 1 of 1" to report.copy(timestamps = listOf(judged)),
+		)
+		for ((header, shown) in reports) {
+			runComposeUiTest {
+				setContent { SignaturePanel(SignaturePanelState.Loaded(shown), onLoadSignatures = {}) }
+				onNodeWithText(header, substring = true).performSemanticsAction(SemanticsActions.OnClick)
+
+				(headings + messages).forEach { onAllNodesWithText(it).assertCountEquals(1) }
+			}
 		}
 	}
 

@@ -594,6 +594,9 @@ class DssValidationRepository(
 			errors = if (policyUntrusted) errors + LocalizableText.of(MessageKey.VALIDATION_TIMESTAMP_POLICY_UNTRUSTED) else errors,
 			warnings = warnings,
 			infos = infos,
+			qualificationErrors = detailedReport.getQualificationErrors(id).map { it.value },
+			qualificationWarnings = detailedReport.getQualificationWarnings(id).map { it.value },
+			qualificationInfos = detailedReport.getQualificationInfos(id).map { it.value },
 			policyUntrusted = policyUntrusted,
 			chain = buildCertificateChain(tsw.certificateChain, trustSourcesOf),
 		)

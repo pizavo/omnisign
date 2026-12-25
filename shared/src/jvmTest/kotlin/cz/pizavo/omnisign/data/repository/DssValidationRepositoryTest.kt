@@ -40,6 +40,8 @@ import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.e2e.TestPki
 import eu.europa.esig.dss.alert.StatusAlert
 import eu.europa.esig.dss.alert.status.ObjectStatus
+import eu.europa.esig.dss.detailedreport.jaxb.XmlConclusion
+import eu.europa.esig.dss.detailedreport.jaxb.XmlMessage
 import eu.europa.esig.dss.detailedreport.jaxb.XmlTimestamp
 import eu.europa.esig.dss.detailedreport.jaxb.XmlValidationTimestampQualification
 import eu.europa.esig.dss.enumerations.DigestAlgorithm
@@ -154,7 +156,8 @@ import kotlin.io.path.writeText
  * cannot be read, or gives only a part of what it holds, vouches for nothing, and the report says so once,
  * in its notices.
  *
- * A timestamp's qualification is the short name DSS gives it, and missing when DSS could not tell.
+ * A timestamp's qualification is the short name DSS gives it, and missing when DSS could not tell. The reasons DSS
+ * gives for it are the timestamp's, each once, whether it stands inside a signature or beside one.
  *
  * A raw report DSS cannot write is missing from the report, which keeps its verdict, and logged.
  */
@@ -911,6 +914,44 @@ class DssValidationRepositoryTest : FunSpec({
 		shownFor(TimestampQualification.TSA) shouldBe "TSA"
 		shownFor(TimestampQualification.NA).shouldBeNull()
 		shownFor(null).shouldBeNull()
+	}
+
+	test("a timestamp that is no qualified one says why, once, inside a signature and beside it") {
+		val timestamps = listOf(
+			converted(dssReports(signedPdf(timestamps = offlineTsp))).signatures.single().timestamps.single(),
+			converted(dssReports(timestampedPdf())).timestamps.single(),
+		)
+		val reason = "Unable to build a certificate chain up to a trusted list!"
+		timestamps.forAll { timestamp ->
+			timestamp.qualification.shouldBeNull()
+			timestamp.qualificationErrors.count { it == reason } shouldBe 1
+			timestamp.qualificationErrors shouldBe timestamp.qualificationErrors.distinct()
+			(timestamp.errors + timestamp.warnings).map { it.english() } shouldNotContain reason
+			timestamp.infos shouldNotContain reason
+		}
+	}
+
+	test("what DSS says of a timestamp's qualification is read by its kind, and apart from its validation") {
+		/** A message of DSS that reads [text]. */
+		fun message(text: String): XmlMessage = XmlMessage().apply { value = text }
+
+		val reports = dssReports(timestampedPdf())
+		reports.detailedReportJaxb.signatureOrTimestampOrEvidenceRecord.filterIsInstance<XmlTimestamp>().single()
+			.validationTimestampQualification = XmlValidationTimestampQualification().apply {
+			timestampQualification = TimestampQualification.TSA
+			conclusion = XmlConclusion().apply {
+				errors += message("It is not granted.")
+				errors += message("It is not granted.")
+				warnings += message("The list is old.")
+				infos += message("The list is from 2026.")
+			}
+		}
+
+		val timestamp = converted(reports).timestamps.single()
+
+		timestamp.qualificationErrors shouldBe listOf("It is not granted.")
+		timestamp.qualificationWarnings shouldBe listOf("The list is old.")
+		timestamp.qualificationInfos shouldBe listOf("The list is from 2026.")
 	}
 
 	/** The lines [DssValidationRepository] logs while [action] runs. */

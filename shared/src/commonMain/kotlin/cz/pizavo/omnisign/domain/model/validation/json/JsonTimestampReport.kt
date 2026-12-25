@@ -19,6 +19,9 @@ import kotlinx.serialization.Serializable
  * @property errors Validation errors.
  * @property warnings Validation warnings.
  * @property infos Informational messages.
+ * @property qualificationErrors eIDAS qualification errors.
+ * @property qualificationWarnings eIDAS qualification warnings.
+ * @property qualificationInfos eIDAS qualification informational messages.
  * @property chain The TSA certificate's full chain (leaf-first), each entry parsed into titled
  *   detail sections; empty when the chain was not available.
  */
@@ -36,5 +39,8 @@ data class JsonTimestampReport(
     val errors: List<String>,
     val warnings: List<String>,
     val infos: List<String>,
+    val qualificationErrors: List<String>,
+    val qualificationWarnings: List<String>,
+    val qualificationInfos: List<String>,
     val chain: List<JsonCertificateChainLink>,
 )

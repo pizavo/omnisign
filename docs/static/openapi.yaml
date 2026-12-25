@@ -2029,6 +2029,9 @@ components:
         - errors
         - warnings
         - infos
+        - qualificationErrors
+        - qualificationWarnings
+        - qualificationInfos
         - policyUntrusted
         - chain
       properties:
@@ -2064,6 +2067,21 @@ components:
             $ref: '#/components/schemas/LocalizableText'
         infos:
           type: array
+          items:
+            type: string
+        qualificationErrors:
+          type: array
+          description: Why the timestamp is no qualified one, or why DSS could not tell.
+          items:
+            type: string
+        qualificationWarnings:
+          type: array
+          description: Warnings about the timestamp's qualification.
+          items:
+            type: string
+        qualificationInfos:
+          type: array
+          description: Informational messages about the timestamp's qualification.
           items:
             type: string
         policyUntrusted:

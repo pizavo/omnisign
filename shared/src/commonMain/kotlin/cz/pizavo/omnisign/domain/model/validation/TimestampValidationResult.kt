@@ -25,6 +25,11 @@ import kotlin.time.Instant
  * @property warnings Validation warnings for this timestamp, [LocalizableText] like [errors] —
  *   OmniSign revocation-coverage warnings are [LocalizableText.Keyed], DSS text [LocalizableText.Literal].
  * @property infos Informational messages for this timestamp (DSS report text, verbatim).
+ * @property qualificationErrors Why the timestamp is no qualified one, or why DSS could not tell (DSS report
+ *   text, verbatim), as [SignatureValidationResult.qualificationErrors] says it of a signature.
+ * @property qualificationWarnings Warnings about the timestamp's qualification (DSS report text, verbatim).
+ * @property qualificationInfos Informational messages about the timestamp's qualification (DSS report text,
+ *   verbatim).
  * @property policyUntrusted True when DSS validated the timestamp but the per-reference trust
  *   policy distrusts its terminating anchor for timestamping (it is trusted as a CA only).
  *   Distinct from a cryptographic failure; the reason is appended to [errors]. Such a timestamp keeps
@@ -49,6 +54,9 @@ data class TimestampValidationResult(
     val errors: List<LocalizableText> = emptyList(),
     val warnings: List<LocalizableText> = emptyList(),
     val infos: List<String> = emptyList(),
+    val qualificationErrors: List<String> = emptyList(),
+    val qualificationWarnings: List<String> = emptyList(),
+    val qualificationInfos: List<String> = emptyList(),
     val policyUntrusted: Boolean = false,
     val chain: List<CertificateChainLink> = emptyList(),
 )

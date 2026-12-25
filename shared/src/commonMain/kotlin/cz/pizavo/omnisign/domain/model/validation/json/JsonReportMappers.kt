@@ -179,6 +179,9 @@ fun TimestampValidationResult.toJsonReport(
         errors = errors.map(render),
         warnings = warnings.map(render),
         infos = infos,
+        qualificationErrors = qualificationErrors,
+        qualificationWarnings = qualificationWarnings,
+        qualificationInfos = qualificationInfos,
         chain = chain.map { it.toJsonReport() },
     )
 

@@ -114,6 +114,7 @@ class ReportExportLanguageTest : FunSpec({
 						subIndication = "NO_CERTIFICATE_CHAIN_FOUND",
 						qualification = "TSA",
 						tsaSubjectDN = "CN=TSA",
+						qualificationErrors = listOf("QE2"),
 					),
 				),
 				revocations = listOf(
@@ -217,6 +218,8 @@ class ReportExportLanguageTest : FunSpec({
 			      Čas vytvoření:  Není známo
 			      Kvalifikace:    TSA
 			      TSA:            CN=TSA
+			      Chyby kvalifikace:
+			        • QE2
 
 			── Časová razítka dokumentu ──
 			  1. Časové razítko dokumentu
@@ -291,6 +294,8 @@ class ReportExportLanguageTest : FunSpec({
 			      Čas vytvorenia: Nie je známe
 			      Kvalifikácia:   TSA
 			      TSA:            CN=TSA
+			      Chyby kvalifikácie:
+			        • QE2
 
 			── Časové pečiatky dokumentu ──
 			  1. Časová pečiatka dokumentu

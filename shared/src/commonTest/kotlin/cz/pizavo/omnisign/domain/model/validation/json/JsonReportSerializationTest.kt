@@ -167,6 +167,28 @@ class JsonReportSerializationTest : FunSpec({
         sig.timestamps.first().euLotlBacked shouldBe true
     }
 
+    test("toJsonReport maps what DSS says of a timestamp's qualification, inside a signature and beside it") {
+        /** The [timestamp] with one message of each kind, all of which name [owner]. */
+        fun judged(timestamp: TimestampValidationResult, owner: String) = timestamp.copy(
+            qualificationErrors = listOf("$owner: error"),
+            qualificationWarnings = listOf("$owner: warning"),
+            qualificationInfos = listOf("$owner: note"),
+        )
+
+        val signed = sampleReport.signatures.single()
+        val exported = sampleReport.copy(
+            signatures = listOf(signed.copy(timestamps = signed.timestamps.map { judged(it, "signature's") })),
+            timestamps = sampleReport.timestamps.map { judged(it, "document's") },
+        ).toJsonReport()
+
+        val shown = listOf(exported.signatures.single().timestamps.single(), exported.timestamps.single())
+        shown.map { listOf(it.qualificationErrors, it.qualificationWarnings, it.qualificationInfos) } shouldBe
+            listOf("signature's", "document's").map { owner ->
+                listOf(listOf("$owner: error"), listOf("$owner: warning"), listOf("$owner: note"))
+            }
+        Json.decodeFromString<JsonValidationReport>(exported.toJsonString()) shouldBe exported
+    }
+
     test("toJsonReport maps certificate fields") {
         val cert = sampleReport.toJsonReport().signatures.first().certificate
 
