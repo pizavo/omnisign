@@ -94,6 +94,40 @@ class RememberingRevocationSourceTest : FunSpec({
 		remembering.answersFor("other") shouldContainExactlyInAnyOrder listOf(emptyList<String>() to null)
 	}
 
+	test("a certificate is asked about as another one of its issuer was, and not when none was") {
+		val other = certificate("other")
+		val answer = mockk<RevocationToken<CRL>>()
+		val source = mockk<RevocationSourceAlternateUrlsSupport<CRL>> {
+			every { getRevocationToken(other, issuer, listOf("http://crl.test")) } returns null
+			every { getRevocationToken(signer, issuer, listOf("http://crl.test")) } returns answer
+			every { getRevocationToken(signer, issuer) } throws IllegalStateException("unreachable")
+		}
+		val remembering = RememberingRevocationSource(source)
+
+		remembering.askAlike(signer, issuer)
+		remembering.answersFor("signer").shouldBeEmpty()
+		remembering.getRevocationToken(other, issuer, listOf("http://crl.test"))
+		remembering.askAlike(signer, other)
+		remembering.answersFor("signer").shouldBeEmpty()
+		remembering.askAlike(signer, issuer)
+
+		remembering.answersFor("signer") shouldContainExactlyInAnyOrder listOf(listOf("http://crl.test") to answer)
+	}
+
+	test("a source that fails when it is asked about one more certificate has given no answer") {
+		val other = certificate("other")
+		val source = mockk<RevocationSource<CRL>> {
+			every { getRevocationToken(other, issuer) } returns null
+			every { getRevocationToken(signer, issuer) } throws IllegalStateException("unreachable")
+		}
+		val remembering = RememberingRevocationSource(source)
+
+		remembering.getRevocationToken(other, issuer)
+		remembering.askAlike(signer, issuer)
+
+		remembering.answersFor("signer") shouldContainExactlyInAnyOrder listOf(emptyList<String>() to null)
+	}
+
 	test("a source that takes no other addresses is asked without them") {
 		val answer = mockk<RevocationToken<CRL>>()
 		val source = mockk<RevocationSource<CRL>> { every { getRevocationToken(signer, issuer) } returns answer }

@@ -45,10 +45,9 @@ embedded, and none can be had any more. Data its authority issued after that say
 unless the authority states in it that it goes on reporting on expired certificates. `renew` looks for
 such data before it gives a signature up, and looks again in the next run as long as one of the
 addresses in the certificate, that of the revocation list or of the OCSP responder, gives no answer.
-Beside a signature that has no timestamp yet, it looks when it brings the document up, and says that a
-signature is lost only after that. A lost signature is then set aside: the document is still renewed for
-the other signatures, on the dates that apply to them. The run that finds it says so once, naming the
-signer and the date, on stderr, in the job's log and with a notification.
+A lost signature is then set aside: the document is still renewed for the other signatures, on the dates
+that apply to them. The run that finds it says so once, naming the signer and the date, on stderr, in the
+job's log and with a notification.
 
 Two kinds of document are terminal all the same. One holds nothing but lost signatures. The other holds
 a signature that never had a timestamp (B-B) and whose certificate has expired: no timestamp can be

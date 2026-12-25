@@ -20,13 +20,14 @@ class RevocationInquiryTest : FunSpec({
 
 	val genuine = mockk<RevocationToken<*>>()
 	val doubtful = mockk<RevocationToken<*>>()
+	val unseen = mockk<RevocationToken<*>>()
 	val certificate = mockk<CertificateToken> { every { dssIdAsString } returns "signer" }
 	val issuer = mockk<CertificateToken> { every { dssIdAsString } returns "issuer" }
 
 	/**
 	 * Whether the certificate counts as answered when it names an OCSP responder if [namesOcsp] and a revocation list
 	 * if [namesList], and its sources give [ocsp] and [crl]. The sources are asked at [others] too, and neither is
-	 * asked at all unless they are [asked].
+	 * asked at all unless they are [asked]. An answer the verifier has not seen yet is genuine and counts if [counts].
 	 */
 	fun isAnswered(
 		namesOcsp: Boolean,
@@ -35,11 +36,19 @@ class RevocationInquiryTest : FunSpec({
 		crl: () -> RevocationToken<*>?,
 		others: List<String> = emptyList(),
 		asked: Boolean = true,
+		counts: Boolean = false,
 	): Boolean {
+		var isSeen = false
 		val verifier = CommonCertificateVerifier().apply {
 			revocationDataVerifier = mockk<WorkCheckingRevocationDataVerifier>(relaxed = true) {
 				every { isGenuine(genuine) } returns true
 				every { isGenuine(doubtful) } returns false
+				every { isAcceptable(any<RevocationToken<*>>()) } returns false
+				every { isGenuine(unseen) } answers { isSeen }
+				every { isAcceptable(unseen) } answers {
+					isSeen = true
+					counts
+				}
 			}
 			@Suppress("UNCHECKED_CAST")
 			ocspSource = mockk<RevocationSourceAlternateUrlsSupport<OCSP>> {
@@ -65,6 +74,7 @@ class RevocationInquiryTest : FunSpec({
 				every { id } returns "signer"
 				every { ocspAccessUrls } returns if (namesOcsp) listOf("http://ocsp.test") else emptyList()
 				every { crlDistributionPoints } returns if (namesList) listOf("http://crl.test") else emptyList()
+				every { binaries } returns null
 			},
 		)
 	}
@@ -83,6 +93,12 @@ class RevocationInquiryTest : FunSpec({
 			isAnswered(namesOcsp = true, namesList = true, ocsp = answer, crl = { genuine }) shouldBe false
 			isAnswered(namesOcsp = true, namesList = true, ocsp = { genuine }, crl = answer) shouldBe false
 			isAnswered(namesOcsp = false, namesList = true, ocsp = { null }, crl = answer) shouldBe false
+		}
+	}
+
+	test("an answer that DSS has not asked for itself is judged first, and leaves the question open if it counts") {
+		listOf(false, true).forEach { counts ->
+			isAnswered(namesOcsp = false, namesList = true, { null }, { unseen }, counts = counts) shouldBe !counts
 		}
 	}
 

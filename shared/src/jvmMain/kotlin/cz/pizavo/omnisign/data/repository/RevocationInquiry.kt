@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.data.repository
 
 import eu.europa.esig.dss.diagnostic.CertificateWrapper
 import eu.europa.esig.dss.model.x509.revocation.Revocation
+import eu.europa.esig.dss.spi.DSSUtils
 import eu.europa.esig.dss.spi.validation.CertificateVerifier
 import eu.europa.esig.dss.spi.x509.revocation.RevocationToken
 
@@ -25,11 +26,24 @@ internal class RevocationInquiry(private val verifier: CertificateVerifier) {
 	 * data, and there is at least one. An answer that nobody may give, or that cannot be verified, is none.
 	 */
 	fun isAnswered(certificate: CertificateWrapper): Boolean {
+		askAbout(certificate)
 		val byOcsp = ocsp?.answersFor(certificate.id).orEmpty()
 		val byCrl = crl?.answersFor(certificate.id).orEmpty()
 		return (byOcsp + byCrl).any { (_, answer) -> answer != null } &&
 			isComplete(byOcsp, certificate.ocspAccessUrls.orEmpty()) &&
 			isComplete(byCrl, certificate.crlDistributionPoints.orEmpty())
+	}
+
+	/**
+	 * Ask the sources about [certificate] if DSS has not. It does not any more once it has fetched a list of the same
+	 * issuer for another certificate, such as that of the timestamp server, even if the two name different lists.
+	 */
+	private fun askAbout(certificate: CertificateWrapper) {
+		val sources = listOfNotNull(ocsp, crl)
+		if (sources.any { it.answersFor(certificate.id).isNotEmpty() }) return
+		val token = certificate.binaries?.let(DSSUtils::loadCertificate) ?: return
+		val issuer = certificate.signingCertificate?.binaries?.let(DSSUtils::loadCertificate) ?: return
+		sources.forEach { it.askAlike(token, issuer) }
 	}
 
 	/**
@@ -41,7 +55,11 @@ internal class RevocationInquiry(private val verifier: CertificateVerifier) {
 			if (answer == null) (named + others).isEmpty() else isGenuine(answer)
 		}
 
-	/** Whether the verifier found [answer] to be genuine, which only one of this app's own can tell. */
+	/**
+	 * Whether the verifier found [answer] to be genuine, which only one of this app's own can tell. An answer it has not
+	 * seen yet, as DSS did not ask for it ([askAbout]), is no reason to give up a signature if it would count.
+	 */
 	private fun isGenuine(answer: RevocationToken<*>): Boolean =
-		(verifier.revocationDataVerifier as? WorkCheckingRevocationDataVerifier)?.isGenuine(answer) == true
+		(verifier.revocationDataVerifier as? WorkCheckingRevocationDataVerifier)
+			?.run { isGenuine(answer) || !isAcceptable(answer) && isGenuine(answer) } == true
 }
