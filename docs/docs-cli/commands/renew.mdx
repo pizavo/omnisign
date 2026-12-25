@@ -191,8 +191,9 @@ The backups belong to the document, not to the job that made them. Where two job
 the job that keeps fewer deletes the older backups of the other too, so give both the same `--backups`.
 
 An empty `.bak` file is no backup. A run that is stopped just before it writes its copy can leave one,
-which holds the copy's name. It does not count among the backups, and a later renewal of the document
-by a job that keeps backups deletes it once the time in its name is more than an hour past.
+which holds the copy's name. It does not count among the backups, and the next run of a job that
+covers the document deletes it once the time in its name is more than an hour past, whether the job
+keeps backups or not. A `--dry-run` deletes nothing.
 
 The copy is made before the timestamp server is called, so a document whose copy cannot be written,
 as on a full disk, is reported without a timestamp being paid for. A renewal that ends before its

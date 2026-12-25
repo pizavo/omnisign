@@ -668,6 +668,7 @@ class RenewBatchUseCase(
                 )
                 continue
             }
+            if (!dryRun) deleteAbandonedReservations(files)
 
             val resolvedConfigResult = resolveJobConfig(appConfig, job)
             if (resolvedConfigResult.isLeft()) {
@@ -1679,9 +1680,9 @@ class RenewBatchUseCase(
      *
      * The bytes are written and flushed to a temporary file in the same directory, which is then moved over
      * the empty file that holds the name, so no copy is ever cut short: a run killed just between the two
-     * leaves an empty file, which [pruneBackups] deletes later, while [file] is still as it was. The move is
-     * tried again for a moment while another program, such as a virus scanner, has one of the two open
-     * ([moveOverRetrying]). Both are removed again when a step fails.
+     * leaves an empty file, which a later run deletes ([deleteAbandonedReservations]), while [file] is still
+     * as it was. The move is tried again for a moment while another program, such as a virus scanner, has one
+     * of the two open ([moveOverRetrying]). Both are removed again when a step fails.
      *
      * The copy belongs to the renewing account and is readable and writable by it alone, as a new temporary
      * file is, which keeps a backup of a confidential document from reaching anyone else. A renewed document
@@ -1759,33 +1760,55 @@ class RenewBatchUseCase(
      * fewer deletes the older backups of the other too.
      *
      * An empty file is no backup, since no PDF is empty: it is a name that a run has reserved and has not moved
-     * its copy to yet ([writeBackup]). So it is not counted. A run may be at that step just now, so the file is
-     * left alone until [RESERVATION_LIFETIME] after the time in its name; the run was killed if the file is
-     * still empty then, and it is deleted.
+     * its copy to yet ([writeBackup]). So it is neither counted nor deleted here; a later run deletes the ones
+     * that were abandoned ([deleteAbandonedReservations]).
      *
      * @param file The renewed document whose sibling backups should be pruned.
      * @param retention The number of backups to keep, [fresh] among them; at least 1.
      * @param fresh The backup this renewal made ([writeBackup]).
      */
     internal fun pruneBackups(file: File, retention: Int, fresh: File) {
-        val pattern = Regex("${Regex.escape(file.name)}\\.(\\d{8}T\\d{6}Z)(?:_([2-9]|[1-9]\\d+))?\\.bak")
-        val (reservations, others) = file.absoluteFile.parentFile
+        val backups = file.absoluteFile.parentFile
             ?.listFiles { candidate -> candidate.isFile && candidate.name != fresh.name }
-            ?.mapNotNull { candidate -> pattern.matchEntire(candidate.name)?.let { candidate to it.groupValues } }
-            ?.partition { (candidate, _) -> isKnownEmpty(candidate) }
+            ?.mapNotNull { candidate -> BACKUP_NAME.matchEntire(candidate.name)?.let { candidate to it.groupValues } }
+            ?.filter { (candidate, name) -> name[1] == file.name && !isKnownEmpty(candidate) }
             ?: return
-        others
-            .sortedWith(compareBy({ it.second[1] }, { it.second[2].length }, { it.second[2] }))
+        backups
+            .sortedWith(compareBy({ it.second[2] }, { it.second[3].length }, { it.second[3] }))
             .dropLast(retention - 1)
             .forEach { (backup, _) -> backup.delete() }
-        reservations
-            .filter { (_, name) -> isLongPast(name[1]) }
-            .forEach { (reservation, _) -> reservation.delete() }
+    }
+
+    /**
+     * Delete the empty files beside [documents] that hold the name of a backup nobody will write any more: a run
+     * that is killed between reserving the name and moving its copy there leaves one ([writeBackup]).
+     *
+     * Each run does so for all the documents a job covers, before it checks them, and not only for the ones it
+     * renews: a job that keeps no backups has none to prune, and where the document was renewed within the hour
+     * after the killed run, when the file has to be left alone, its next renewal may be years away.
+     *
+     * A run on another computer may be about to move its copy to such a name just now, so a file is left alone
+     * until [RESERVATION_LIFETIME] after the time in its name. A file with contents is a backup and is never
+     * deleted here, and neither is an empty one with a name [reserveBackupName] does not write, or that of a
+     * document the job does not cover.
+     *
+     * @param documents The documents a job covers.
+     */
+    internal fun deleteAbandonedReservations(documents: List<File>) {
+        documents.groupBy({ it.absoluteFile.parentFile }, { it.name }).forEach { (directory, names) ->
+            val covered = names.toSet()
+            directory
+                ?.listFiles { candidate ->
+                    val name = BACKUP_NAME.matchEntire(candidate.name)?.groupValues
+                    name != null && name[1] in covered && isLongPast(name[2])
+                }
+                ?.forEach { reservation -> if (reservation.isFile && isKnownEmpty(reservation)) reservation.delete() }
+        }
     }
 
     /**
      * Whether [backup] is found to hold nothing. One whose size cannot be read counts as a backup, so that
-     * [pruneBackups] never deletes it as an abandoned name.
+     * [deleteAbandonedReservations] never deletes it as an abandoned name.
      */
     private fun isKnownEmpty(backup: File): Boolean =
         try {
@@ -2256,6 +2279,12 @@ class RenewBatchUseCase(
             second()
             char('Z')
         }
+
+        /**
+         * The name [reserveBackupName] gives a backup: the name of the document, the time in the form of
+         * [BACKUP_TIMESTAMP], and the number that follows it where the name without one was taken.
+         */
+        private val BACKUP_NAME = Regex("""(.+)\.(\d{8}T\d{6}Z)(?:_([2-9]|[1-9]\d+))?\.bak""")
 
         /**
          * How long an empty file under a backup's name is taken for the name a renewal running now has

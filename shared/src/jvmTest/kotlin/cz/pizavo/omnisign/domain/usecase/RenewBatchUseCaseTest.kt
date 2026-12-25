@@ -54,6 +54,7 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.comparables.shouldBeGreaterThanOrEqualTo
 import io.kotest.matchers.comparables.shouldBeLessThanOrEqualTo
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldEndWith
@@ -2279,21 +2280,74 @@ class RenewBatchUseCaseTest : FunSpec({
         backupsIn(dir).values.sorted() shouldBe (newest + foreign + otherDocument.readText()).sorted()
     }
 
-    test("pruneBackups counts no empty file as a backup, and deletes one whose name is more than an hour old") {
+    test("pruneBackups counts no empty file as a backup") {
         val dir = subDir("backup-prune-empty")
         val file = File(dir, "doc.pdf")
         val kept = listOf("20260601T000000Z", backupSecond)
-        val reserved = listOf(
-            "20260614T010001Z", "20260614T015959Z_2", "20260614T030000Z", "20260614T040000Z", "99999999T999999Z",
-        )
-        val abandoned = listOf("20260613T000000Z", "20260614T010000Z", "20260614T010000Z_2")
+        val reserved = listOf("20260613T000000Z", "20260614T015959Z_2", "99999999T999999Z")
         (kept + "20260101T000000Z").forEach { File(dir, "doc.pdf.$it.bak").writeText(it) }
-        (reserved + abandoned).forEach { File(dir, "doc.pdf.$it.bak").createNewFile() }
+        reserved.forEach { File(dir, "doc.pdf.$it.bak").createNewFile() }
 
         useCaseWith(baseConfig, stoppedClock).pruneBackups(file, 2, File(dir, "doc.pdf.$backupSecond.bak"))
 
         backupsIn(dir) shouldBe
             kept.associate { "doc.pdf.$it.bak" to it } + reserved.associate { "doc.pdf.$it.bak" to "" }
+    }
+
+    listOf(0, 3).forEach { retention ->
+        test("a run of a job keeping $retention backups deletes the empty files killed runs left under their names") {
+            val dir = subDir("backup-abandoned-$retention")
+            val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+            val abandoned = listOf("20260613T000000Z", "20260614T010000Z", "20260614T010000Z_2")
+            val reserved = listOf(
+                "20260614T010001Z", "20260614T015959Z_2", "20260614T030000Z", "20260614T040000Z", "99999999T999999Z",
+            )
+            val foreign = listOf(
+                "doc.pdf.20260613T000000Z_1.bak", "doc.pdf.20260613T000000Z-2.bak", "doc.pdf.bak",
+                "other.pdf.x.20260613T000000Z.bak", "docxpdf.20260613T000000Z.bak",
+            )
+            val backup = File(dir, "doc.pdf.20260612T000000Z.bak").apply { writeText("OLDER") }
+            (abandoned + reserved).forEach { File(dir, "doc.pdf.$it.bak").createNewFile() }
+            foreign.forEach { File(dir, it).createNewFile() }
+            val folder = File(dir, "doc.pdf.20260611T000000Z.bak").also { it.mkdirs() }
+            coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
+                RenewalAssessment.notNeeded().right()
+            val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = retention)
+
+            val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)), stoppedClock)().shouldNotBeNull()
+
+            result.skipped shouldBe 1
+            result.errors shouldBe 0
+            dir.list()!!.toList() shouldContainExactlyInAnyOrder
+                reserved.map { "doc.pdf.$it.bak" } + foreign + listOf(file.name, backup.name, folder.name)
+            backup.readText() shouldBe "OLDER"
+        }
+    }
+
+    test("a dry run leaves the empty files killed runs left under the names of backups") {
+        val dir = subDir("backup-abandoned-dry-run")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        val abandoned = File(dir, "doc.pdf.20260613T000000Z.bak").also { it.createNewFile() }
+        coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
+            RenewalAssessment.notNeeded().right()
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+
+        useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)), stoppedClock)(dryRun = true).shouldNotBeNull()
+
+        abandoned.exists() shouldBe true
+    }
+
+    test("the empty files of killed runs are deleted in every folder a job covers, for the documents there alone") {
+        val dir = subDir("backup-abandoned-folders")
+        val documents = listOf("a/one.pdf", "a/two.pdf", "b/three.pdf").map { File(dir, it) }
+        documents.forEach { it.parentFile.mkdirs() }
+        val abandoned = documents.map { File("$it.20260613T000000Z.bak") }.onEach { it.createNewFile() }
+        val elsewhere = File(dir, "b/one.pdf.20260613T000000Z.bak").also { it.createNewFile() }
+
+        useCaseWith(baseConfig, stoppedClock).deleteAbandonedReservations(documents)
+
+        abandoned.filter { it.exists() }.shouldBeEmpty()
+        elsewhere.exists() shouldBe true
     }
 
     test("pruneBackups keeps only the newest N and ignores unrelated files") {
