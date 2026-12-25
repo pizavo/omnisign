@@ -59,8 +59,21 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.mockk.coEvery
 import io.mockk.mockk
+import org.apache.pdfbox.cos.COSName
+import org.bouncycastle.asn1.ASN1ObjectIdentifier
+import org.bouncycastle.asn1.DEROctetString
+import org.bouncycastle.asn1.DERSet
+import org.bouncycastle.asn1.cms.Attribute
+import org.bouncycastle.asn1.esf.OtherHashAlgAndValue
+import org.bouncycastle.asn1.esf.SignaturePolicyId
+import org.bouncycastle.asn1.ess.ESSCertIDv2
+import org.bouncycastle.asn1.ess.SigningCertificateV2
+import org.bouncycastle.asn1.nist.NISTObjectIdentifiers
+import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers
+import org.bouncycastle.asn1.x509.AlgorithmIdentifier
 import java.io.File
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.util.Date
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -229,6 +242,30 @@ class MixedSignatureLevelsTest : FunSpec({
 		inspected.level shouldBe PADES_BASELINE_LTA
 		inspected.ltMaterialUsable.shouldBeFalse()
 		return archived
+	}
+
+	/**
+	 * [document] signed by [signer] and brought to the level [kind] names, a PAdES baseline one or the highest of
+	 * plain PKCS#7 signatures. Its timestamps state [beforeCrls], and [afterCrls] when they seal revocation data, so
+	 * that this counts for [signer] as far as the certificate allows. When [document] has a signature without a
+	 * timestamp ([untimed]), a step above B-T asks for one more.
+	 */
+	suspend fun signedAs(kind: String, signer: TestPki.Leaf, document: ByteArray, untimed: Boolean): ByteArray {
+		val seals = kind == "B-LTA" || kind == "PKCS7-LTA"
+		scene.timestampTimes.clear()
+		if (kind != "B-B") scene.timestampTimes += beforeCrls
+		if (untimed && (kind == "B-LT" || kind == "B-LTA")) scene.timestampTimes += beforeCrls
+		if (seals) scene.timestampTimes += afterCrls
+		val levels = mapOf(
+			"B-B" to PADES_BASELINE_B, "B-T" to PADES_BASELINE_T,
+			"B-LT" to PADES_BASELINE_LT, "B-LTA" to PADES_BASELINE_LTA,
+		)
+		val made = levels[kind]?.let { sign(document, signer, it, lenient).outputBytes }
+			?: extend(pdfSignedAsPkcs7(signer, scene.signerCa, document), PADES_BASELINE_LTA, lenient)
+				.shouldBeRight()
+				.outputBytes
+		scene.timestampTimes.clear()
+		return made
 	}
 
 	/** A file that holds [document]. */
@@ -588,6 +625,135 @@ class MixedSignatureLevelsTest : FunSpec({
 			RenewalAssessment.needed(RenewalReason.BELOW_LT, endOf(unpublished), deadlineIsFinal = true)
 		second.jobs.single().files.single().status shouldBe RenewFileStatus.Status.ERROR
 		file.readBytes() shouldBe renewed
+	}
+
+	/**
+	 * What renewal finds of a document whose first signature was made in the way that begins the row, and whose second
+	 * one in that of the column, by the state of the second signer's certificate. A `+` says that the second signature
+	 * is lost. One at B-LT or higher brings the first one to its own level, or to that of a baseline signature.
+	 */
+	val verdicts = mapOf(
+		"is valid" to """
+			             B-B           B-T             B-LT            B-LTA       PKCS7-LTA
+			B-B          BELOW_LT      BELOW_LT        LT_NOT_SEALED   NOT_NEEDED  NOT_NEEDED
+			B-T          BELOW_LT      BELOW_LT        LT_NOT_SEALED   NOT_NEEDED  NOT_NEEDED
+			B-LT         BELOW_LT      BELOW_LT        LT_NOT_SEALED   NOT_NEEDED  NOT_NEEDED
+			B-LTA        BELOW_LT      BELOW_LT        LT_NOT_SEALED   NOT_NEEDED  NOT_NEEDED
+			PKCS7-LTA    BELOW_LT      BELOW_LT        LT_NOT_SEALED   NOT_NEEDED  NOT_NEEDED
+		""",
+		"has expired" to """
+			             B-B           B-T             B-LT            B-LTA       PKCS7-LTA
+			B-B          UNRECOVERABLE BELOW_LT+       LT_NOT_SEALED+  NOT_NEEDED  NOT_NEEDED
+			B-T          UNRECOVERABLE BELOW_LT+       LT_NOT_SEALED+  NOT_NEEDED  NOT_NEEDED
+			B-LT         UNRECOVERABLE LT_NOT_SEALED+  LT_NOT_SEALED+  NOT_NEEDED  NOT_NEEDED
+			B-LTA        UNRECOVERABLE NOT_NEEDED+     NOT_NEEDED+     NOT_NEEDED  NOT_NEEDED
+			PKCS7-LTA    UNRECOVERABLE NOT_NEEDED+     NOT_NEEDED+     NOT_NEEDED  NOT_NEEDED
+		""",
+	)
+
+	/** The documents of the table with their first signature alone, each made once. */
+	val signedOnce = mutableMapOf<String, ByteArray>()
+
+	verdicts.forEach { (state, table) ->
+		val signer = if (state == "is valid") signers[1] else late("B Late")
+		val rows = table.trim().lines().map { it.trim().split(Regex(" +")) }
+		rows.drop(1).forEach { row ->
+			val first = row.first()
+			rows.first().zip(row.drop(1)).forEach { (second, verdict) ->
+				test("[$first, $second], where the certificate of the second signer $state, is $verdict") {
+					val once =
+						signedOnce.getOrPut(first) { signedAs(first, signers[0], scene.plainPdf(), untimed = true) }
+					val file = fileWith(signedAs(second, signer, once, untimed = first == "B-B"))
+					val run = renewalOf(file)
+
+					val judged = assess(file)
+					val found = if (judged.need == RenewalNeed.NEEDED) judged.reason.toString() else judged.need.name
+					found + "+".repeat(judged.lostSignatures.size) shouldBe verdict
+					List(2) { run().shouldNotBeNull().jobs.single().files.single().status } shouldBe when {
+						judged.need == RenewalNeed.NEEDED ->
+							listOf(RenewFileStatus.Status.RENEWED, RenewFileStatus.Status.SKIPPED)
+						judged.need == RenewalNeed.UNRECOVERABLE -> List(2) { RenewFileStatus.Status.UNRECOVERABLE }
+						else -> List(2) { RenewFileStatus.Status.SKIPPED }
+					}
+				}
+			}
+		}
+	}
+
+	test("an archived signature without a baseline level needs nothing, nor does it write off a later one") {
+		val archived = signedAs("PKCS7-LTA", expired("A Expired"), scene.plainPdf(), untimed = true)
+
+		assess(archived) shouldBe RenewalAssessment.notNeeded()
+		assess(sign(archived, signers[1], PADES_BASELINE_B).outputBytes) shouldBe
+			RenewalAssessment.needed(RenewalReason.BELOW_LT, endOf(signers[1]), deadlineIsFinal = true)
+	}
+
+	test("a PKCS#7 signature whose certificate needs no revocation data does not make that of another doubted") {
+		val pinned = scene.signer("A Pinned", LoopbackSigning.MISSING_CRL, scene.unpublishedAuthority)
+		val trust = authorities()
+		trust.add(TrustScope.Global, pinned.certificate.encoded, TrustedCertificateType.ANY).shouldBeRight()
+		val repository = scene.archiving(trust)
+		val archived = repository.extendDocument(
+			ArchivingParameters(
+				pdfSignedAsPkcs7(pinned, scene.unpublishedAuthority.certificate, scene.plainPdf()),
+				"contract.pdf", PADES_BASELINE_LTA, config,
+			),
+		).shouldBeRight().outputBytes
+		val both = scene.signing(signers[1], trust)
+			.signDocument(scene.parameters(signers[1], PADES_BASELINE_LTA, archived, config))
+			.shouldBeRight().outputBytes
+
+		val inspected = repository.getDocumentTimestampInfo(both, config).shouldBeRight()
+		inspected.level shouldBe PADES_BASELINE_LTA
+		inspected.ltMaterialUsable.shouldBeTrue()
+	}
+
+	/** The attribute with which a CAdES signature names its certificate, that of the first signer. */
+	val signedCertificate = Attribute(
+		PKCSObjectIdentifiers.id_aa_signingCertificateV2,
+		DERSet(
+			SigningCertificateV2(
+				ESSCertIDv2(MessageDigest.getInstance("SHA-256").digest(signers[0].certificate.encoded)),
+			),
+		),
+	)
+
+	/** The attribute with which a CAdES signature names the policy it was made under. */
+	val signaturePolicy = Attribute(
+		PKCSObjectIdentifiers.id_aa_ets_sigPolicyId,
+		DERSet(
+			SignaturePolicyId(
+				ASN1ObjectIdentifier("1.2.3.4.5"),
+				OtherHashAlgAndValue(
+					AlgorithmIdentifier(NISTObjectIdentifiers.id_sha256),
+					DEROctetString(ByteArray(32)),
+				),
+			),
+		),
+	)
+
+	mapOf(
+		"PAdES-BES" to listOf(signedCertificate),
+		"PAdES-EPES" to listOf(signedCertificate, signaturePolicy),
+		"PDF-NOT-ETSI" to emptyList(),
+	).forEach { (level, attributes) ->
+		test("a signature DSS reads at $level is archived by one run and left alone by the next") {
+			val file = fileWith(
+				pdfSignedAsPkcs7(
+					signers[0], scene.signerCa, scene.plainPdf(),
+					subFilter = COSName.getPDFName("ETSI.CAdES.detached"), attributes = attributes, dated = false,
+				),
+			)
+			val run = renewalOf(file)
+
+			validated(file.readBytes()).signatures.single().signatureLevel shouldBe level
+			assess(file).reason shouldBe RenewalReason.BELOW_LT
+			run().shouldNotBeNull().renewed shouldBe 1
+			val archived = file.readBytes()
+			assess(file) shouldBe RenewalAssessment.notNeeded()
+			run().shouldNotBeNull().skipped shouldBe 1
+			file.readBytes() shouldBe archived
+		}
 	}
 
 	test("the order of the signatures does not matter to which of them sets the deadline") {

@@ -245,7 +245,10 @@ class DssArchivingRepository(
 					.let { if (fallsShort) it.withLevelShortfall(reached, parameters.targetLevel) else it }
 				val dataMissing = sanitized.longTermMaterialMissing && needsRevocationData
 				val pastHelp = if (dataMissing && finished != null) {
-					certificatesPastHelp(finished, renewalLevels(finished.signatures), refused, Clock.System.now())
+					val levels = renewalLevels(finished.signatures) {
+						readLevelsOfAdditions(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
+					}
+					certificatesPastHelp(finished, levels, refused, Clock.System.now())
 				} else {
 					emptySet()
 				}
@@ -411,7 +414,9 @@ class DssArchivingRepository(
 			}
 
 			val refused = refusedAnswers(diagnosticData, inspection.verifier, anchors.orEmpty())
-			val levels = renewalLevels(signatures)
+			val levels = renewalLevels(signatures) {
+				validator.signatures.associate { it.id to it.levelOfAdditions() }
+			}
 			val hopeless = signatures.filter { isLost(it, levels.getValue(it), now, refused) }
 			val lost = if (hopeless.size < signatures.size) {
 				hopeless
@@ -513,13 +518,25 @@ class DssArchivingRepository(
 		}.getOrNull()
 
 	/**
-	 * The level each of [signatures] counts at in renewal. One without a baseline level counts at the lowest of
-	 * the others, or at B-B when none has one.
+	 * The level each of [signatures] counts at in renewal: the one whose additions it holds.
+	 *
+	 * DSS names a baseline level only for a PAdES baseline signature. One of another form, a plain PKCS#7
+	 * signature or one that lacks an entry the baseline demands, gets the same from an extension, a timestamp,
+	 * revocation data and an archive timestamp, so it is judged by these too. Its named level would say of an
+	 * archived one that it has nothing yet, and have every run archive it once more. This is no level to show
+	 * a user.
+	 *
+	 * @param additions The level whose additions each signature of the document holds, by its DSS identifier
+	 *   ([levelOfAdditions]), asked only when one has no baseline level. A signature it lacks counts at B-B.
 	 */
-	private fun renewalLevels(signatures: List<SignatureWrapper>): Map<SignatureWrapper, SignatureLevel> {
-		val named = signatures.associateWith { it.signatureFormat?.toDomainOrNull() }
-		val lowest = named.values.filterNotNull().minOrNull() ?: SignatureLevel.PADES_BASELINE_B
-		return named.mapValues { (_, level) -> level ?: lowest }
+	private fun renewalLevels(
+		signatures: List<SignatureWrapper>,
+		additions: () -> Map<String, SignatureLevel>,
+	): Map<SignatureWrapper, SignatureLevel> {
+		val held by lazy(additions)
+		return signatures.associateWith {
+			it.signatureFormat?.toDomainOrNull() ?: held[it.id] ?: SignatureLevel.PADES_BASELINE_B
+		}
 	}
 
 	/**
@@ -1243,7 +1260,10 @@ class DssArchivingRepository(
 		try {
 			val data = diagnosticDataOf(pdfBytes, verifier)
 			val refused = refusedAnswers(data, verifier, anchors)
-			data.signatures.all { hasUsableSigningCertificateRevocation(it, refused) }
+			val levels = renewalLevels(data.signatures) {
+				readLevelsOfAdditions(pdfBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
+			}
+			levels.all { (signature, level) -> hasUsableSigningCertificateRevocation(signature, refused, level) }
 		} catch (e: Exception) {
 			logger.warn(e) { "Could not judge whether the document's validation material is usable" }
 			true

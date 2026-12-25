@@ -26,6 +26,7 @@ import cz.pizavo.omnisign.domain.model.error.ArchivingError
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.TimestampFailureKind
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
+import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
 import cz.pizavo.omnisign.domain.model.result.ArchivingResult
 import cz.pizavo.omnisign.domain.model.result.LostSignature
 import cz.pizavo.omnisign.domain.model.result.OperationResult
@@ -700,6 +701,13 @@ class RenewBatchUseCaseTest : FunSpec({
             outputBytes = "unreadable output".toByteArray(),
             outputName = file.name,
             newSignatureLevel = SignatureLevel.PADES_BASELINE_LTA.name,
+            annotatedWarnings = listOf(
+                AnnotatedWarning(
+                    LocalizableText.of(
+                        MessageKey.WARNING_LEVEL_UNCONFIRMED, SignatureLevel.PADES_BASELINE_LTA.name,
+                    ),
+                ),
+            ),
             achievedLevel = null,
         ).right()
 
@@ -4072,6 +4080,40 @@ class RenewBatchUseCaseTest : FunSpec({
 
         told(RenewalAssessment.notNeeded()).second shouldBe 0
         store.load().shouldNotBeNull().lostSignatures shouldBe emptyMap()
+    }
+
+    test("an extension of a document without a baseline level is written when it delivered what B-LTA adds") {
+        val dir = subDir("no-baseline-level")
+        val log = File(tmpDir, "no-baseline-level.log")
+        val file = File(dir, "pkcs7.pdf").also { it.writeText("ORIGINAL") }
+        dueForRenewal(file)
+        coEvery { archivingRepository.extendDocument(any()) } returns
+            extensionTo(SignatureLevel.PADES_BASELINE_LTA).copy(achievedLevel = null).right()
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), logFile = log.absolutePath)
+
+        useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull().renewed shouldBe 1
+
+        file.readText() shouldBe "RENEWED"
+        log.readText() shouldContain "[RENEWED] ${file.absolutePath} — now PADES_BASELINE_LTA\n"
+    }
+
+    test("a refreshed document without a baseline level is sealed in the same run") {
+        val dir = subDir("no-baseline-level-seal")
+        val file = File(dir, "pkcs7.pdf").also { it.writeText("ORIGINAL") }
+        coEvery { archivingRepository.needsArchivalRenewal(any(), any(), any()) } returnsMany listOf(
+            RenewalAssessment.needed(RenewalReason.LT_REFRESH_NEEDED).right(),
+            RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED).right(),
+            RenewalAssessment.notNeeded().right(),
+        )
+        coEvery { archivingRepository.extendDocument(any()) } returnsMany listOf(
+            extensionTo(SignatureLevel.PADES_BASELINE_LT, "REFRESHED").copy(achievedLevel = null).right(),
+            extensionTo(SignatureLevel.PADES_BASELINE_LTA, "SEALED").copy(achievedLevel = null).right(),
+        )
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)))
+
+        useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull().renewed shouldBe 1
+
+        file.readText() shouldBe "SEALED"
     }
 
     test("resolveGlobs reports an unparseable pattern instead of throwing it at the whole batch") {

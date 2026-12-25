@@ -189,7 +189,12 @@ and the desktop and web apps ask before saving. DSS extends every signature of a
 short. A signature outside the baseline levels, such as a plain PKCS#7 one, has no level to compare.
 When a document holds only such signatures, `readLevelOfAdditions` tells whether they hold what the
 requested level adds, and `achievedLevel` stays `null`: the extension delivered, but the document has no
-PAdES level to claim. The renewal scheduler still refuses to replace such a file.
+PAdES level to claim. The renewal scheduler replaces such a file too, and its assessment judges every
+signature without a baseline level by its additions, through `levelOfAdditions`. DSS gives four PKCS#7
+levels to a plain PKCS#7 signature, and `PAdES_BES`, `PAdES_EPES`, `PAdES_LTV` or `PDF_NOT_ETSI` to one
+that lacks an entry the baseline demands. An extension treats them all alike and adds a timestamp,
+revocation data and an archival timestamp. By its named level, an archived one would have nothing yet,
+and every run would archive it once more.
 
 `readPadesLevel` also fills `DocumentTimestampInfo.level`, which is what the desktop extension dialog
 displays, and `containsLtData` is derived from that level. The presence of a `/DSS` dictionary is

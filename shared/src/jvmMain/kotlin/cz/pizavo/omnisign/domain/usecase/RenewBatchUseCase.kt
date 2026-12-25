@@ -1053,7 +1053,7 @@ class RenewBatchUseCase(
                             ifRight = { result ->
                                 if (targetLevel == SignatureLevel.PADES_BASELINE_LTA) resetTimestampFailures()
                                 val achieved = result.achievedLevel
-                                val fallsShort = achieved == null || achieved < targetLevel
+                                val fallsShort = result.fallsShortOf(targetLevel)
                                 val lacksData = result.revocationDataMissing && obtainsMaterial(assessment)
                                 val renewed = if (
                                     !fallsShort && !lacksData ||
@@ -1213,7 +1213,7 @@ class RenewBatchUseCase(
                                 jobRenewed++
                                 val reachedLevel = when {
                                     sealed != null -> SignatureLevel.PADES_BASELINE_LTA
-                                    fallsShort -> targetLevel
+                                    fallsShort || achieved == null -> targetLevel
                                     else -> achieved
                                 }
                                 val left = (sealed?.assessment ?: renewedAssessment).unpreserved.size
@@ -2241,7 +2241,7 @@ class RenewBatchUseCase(
             )
         ).getOrElse { return it.left() }
 
-        val fallsShort = sealed.achievedLevel != SignatureLevel.PADES_BASELINE_LTA
+        val fallsShort = sealed.fallsShortOf(SignatureLevel.PADES_BASELINE_LTA)
         if (fallsShort && refreshed.unpreserved.isEmpty()) return null.right()
         val assessment = assessRenewedOutput(file, sealed.outputBytes, resolvedConfig, bufferDays).getOrNull()
             ?: return null.right()

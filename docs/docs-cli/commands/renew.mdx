@@ -37,6 +37,9 @@ Only the signatures that still lack something set its deadline, so an archived o
 expired since does no harm. An archival timestamp that is due comes first, though, whatever else the
 document needs, as the protection of the signatures it covers would end with it.
 
+A signature that is at none of the four levels, such as the plain PKCS#7 ones many programs make, counts
+as if it were at the one whose timestamps and revocation data it has, and goes through the same steps.
+
 A signature is **lost** when its certificate expired before revocation data that counts for it was
 embedded. Data its authority issued after that says nothing about it any more. `renew` then sets it
 aside: the document is still renewed for the other signatures, on the dates that apply to them. The run

@@ -90,14 +90,18 @@ internal fun readLevelsOfAdditions(
 	verifier: CertificateVerifier,
 	pdfObjectFactory: IPdfObjFactory,
 ): Map<String, SignatureLevel> =
-	levelsBySignature(pdfBytes, verifier, pdfObjectFactory) { signature ->
-		when {
-			!signature.hasTProfile() -> SignatureLevel.PADES_BASELINE_B
-			!signature.hasLTProfile() -> SignatureLevel.PADES_BASELINE_T
-			!signature.hasLTAProfile() -> SignatureLevel.PADES_BASELINE_LT
-			else -> SignatureLevel.PADES_BASELINE_LTA
-		}
-	}
+	levelsBySignature(pdfBytes, verifier, pdfObjectFactory) { it.levelOfAdditions() }
+
+/**
+ * The PAdES baseline level whose additions this signature holds, whatever its form. It is the level DSS
+ * names for one that has a baseline level.
+ */
+internal fun AdvancedSignature.levelOfAdditions(): SignatureLevel = when {
+	!hasTProfile() -> SignatureLevel.PADES_BASELINE_B
+	!hasLTProfile() -> SignatureLevel.PADES_BASELINE_T
+	!hasLTAProfile() -> SignatureLevel.PADES_BASELINE_LT
+	else -> SignatureLevel.PADES_BASELINE_LTA
+}
 
 /**
  * The [level] of each signature of [pdfBytes] that has one, by the signature's DSS identifier. It is empty when
