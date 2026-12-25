@@ -35,11 +35,10 @@ private val logger = KotlinLogging.logger {}
  * ran with, and nothing here reaches the network. It is the same reduction DSS applies internally
  * when it builds a signature's baseline-requirements checker.
  *
- * A failure here never fails the operation that produced the document — the document exists and is
- * sound, only its description could not be read back. The failure is logged rather than swallowed,
- * because DSS being unable to re-parse bytes it has just written is an anomaly worth seeing, and the
- * `null` lets callers tell "did not reach the level" from "could not be established", which are not
- * the same thing.
+ * A failure here is logged and gives `null`, which lets callers tell "did not reach the level" from "could
+ * not be established". It does not tell whether the document is sound: DSS can fail on one that PDFBox
+ * opens, but it also fails on one that nothing opens any more, so an operation that produced the document
+ * has to ask [DocumentInputErrorDetector.opens] before it hands it out.
  *
  * @param pdfBytes The document to inspect.
  * @param verifier The operation's certificate verifier, for its trust anchors; reduced to an offline

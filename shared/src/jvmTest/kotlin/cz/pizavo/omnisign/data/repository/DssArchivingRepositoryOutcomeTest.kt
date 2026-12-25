@@ -375,7 +375,7 @@ class DssArchivingRepositoryOutcomeTest : FunSpec({
 		publishAnew()
 		val document = signedBy(leaf)
 		val parameters = mockk<ArchivingParameters> {
-			every { inputBytes } returnsMany listOf(document, document, document, document, "no PDF".encodeToByteArray())
+			every { inputBytes } returnsMany List(5) { document } + "no PDF".encodeToByteArray()
 			every { inputName } returns "contract.pdf"
 			every { targetLevel } returns PADES_BASELINE_LT
 			every { resolvedConfig } returns config()

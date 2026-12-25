@@ -163,6 +163,36 @@ class DocumentInputErrorDetectorTest : FunSpec({
 		}
 	}
 
+	test("a document that would lose its packed objects to an update is told from one that would not") {
+		val cutShort = soundPdf.copyOf(soundPdf.toString(Charsets.ISO_8859_1).lastIndexOf("startxref"))
+
+		detector.losesObjectsInUpdate(cutShort).shouldBeTrue()
+		detector.losesObjectsInUpdate(soundPdf).shouldBeFalse()
+	}
+
+	test("a document that cannot be opened loses nothing to an update, as opening it fails first") {
+		listOf(damagedPdf, text, ByteArray(0), forPassword, forCertificate).forEach { bytes ->
+			detector.losesObjectsInUpdate(bytes).shouldBeFalse()
+		}
+	}
+
+	test("looking whether a document loses objects takes from the limits of its operation") {
+		val long = "%PDF-1.7\n${"no body ".repeat(2_000)}".encodeToByteArray()
+		shouldThrow<DocumentTooCostlyError> {
+			DocumentWork(DocumentWorkLimits(Duration.ZERO), WorkClock()).run { detector.losesObjectsInUpdate(long) }
+		}
+		val budget = UnpackingBudget(UnpackingLimits(stream = 1_000_000, together = 1_000_000, objects = 100))
+		runCatching { budget.during { detector.losesObjectsInUpdate(soundPdf) } }
+		budget.exceeded.shouldBeTrue()
+	}
+
+	test("a document opens when PDFBox can read it without a password") {
+		detector.opens(soundPdf).shouldBeTrue()
+		listOf(damagedPdf, text, ByteArray(0), forPassword, forCertificate).forEach { bytes ->
+			detector.opens(bytes).shouldBeFalse()
+		}
+	}
+
 	test("looking at a document again takes computing time from the limit of its operation") {
 		val long = "%PDF-1.7\n${"no body ".repeat(2_000)}".encodeToByteArray()
 

@@ -103,6 +103,9 @@ instead:
 - when you validate, a file that is not a PDF, is too damaged to read, or needs a password to open;
 - when you open the **Extend Document** dialog, the same three, and when you extend, a PDF that is
   encrypted;
+- when you sign or extend, a PDF whose end is cut off. The message calls it no valid PDF, though a
+  viewer may still open it: once something is added to it, it would not open any more, or would lose
+  pages, so use an undamaged copy;
 - when you sign, a PDF that is encrypted, locked against further signatures, or too damaged to read, or
   a file that is not a PDF at all, a hash algorithm that has expired, a certificate that has expired or
   is not valid yet, or whose key has expired for its type and size, a certificate that has been revoked

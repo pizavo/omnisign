@@ -328,6 +328,9 @@ enum class MessageKey {
 	/** The document would take up more memory than one document may, unpacked or as objects. */
 	DOCUMENT_UNPACKS_TOO_LARGE,
 
+	/** The PDF opens, but would not any more, or would lose pages, once a signature or a timestamp is added to it. */
+	DOCUMENT_BREAKS_WHEN_CHANGED,
+
 	/** The custom validation policy is selected, but no policy file is set. */
 	VALIDATION_POLICY_FILE_NOT_SET,
 

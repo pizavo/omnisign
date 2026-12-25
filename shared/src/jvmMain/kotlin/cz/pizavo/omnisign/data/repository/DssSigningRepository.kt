@@ -193,6 +193,11 @@ class DssSigningRepository(
 	 * remedy when the server refused the hash algorithm it is set to. Without a timestamp server in
 	 * the resolved configuration no failure is blamed on one, as none can have caused it.
 	 *
+	 * Fails with [SigningError.MalformedDocument] before any key is looked up when the document has no PDF header, or
+	 * when it opens only because PDFBox repairs it and would not survive a signature
+	 * ([DocumentInputErrorDetector.losesObjectsInUpdate]). A signed document that does not open all the same is never
+	 * returned: signing fails with that error then too.
+	 *
 	 * Fails with [SigningError.OversizedDocument] when the document's streams unpack to too much data (see
 	 * [withinUnpackingLimits]).
 	 *
@@ -257,6 +262,9 @@ class DssSigningRepository(
 			
 			if (!documentInputErrorDetector.looksLikePdf(parameters.inputBytes)) {
 				return SigningError.malformedDocument(details = "input has no %PDF- header").left()
+			}
+			if (documentInputErrorDetector.losesObjectsInUpdate(parameters.inputBytes)) {
+				return SigningError.breaksWhenChanged().left()
 			}
 
 			val anchors = trustStore.resolve(TrustScope.of(resolvedConfig.profileName)).getOrElse { return it.left() }
@@ -347,6 +355,9 @@ class DssSigningRepository(
 					
 					val created =
 						readCreatedSignature(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
+					if (created == null && !documentInputErrorDetector.opens(outputBytes)) {
+						return SigningError.breaksWhenChanged().left()
+					}
 					val reachedLevel = created?.level
 					val fallsShort = reachedLevel == null || reachedLevel < effectiveLevel
 					val sanitized = warningSanitizer.sanitize(

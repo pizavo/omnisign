@@ -2,6 +2,8 @@ package cz.pizavo.omnisign.data.repository
 
 import arrow.core.right
 import com.sun.net.httpserver.HttpServer
+import cz.pizavo.omnisign.data.service.FileRenewalLock
+import cz.pizavo.omnisign.data.service.FileRenewalRunRecordStore
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
 import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
 import cz.pizavo.omnisign.data.service.pkcs11CertAlias
@@ -9,11 +11,13 @@ import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.data.util.toKotlinInstant
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
+import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
+import cz.pizavo.omnisign.domain.model.config.literalRenewalGlob
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
@@ -27,6 +31,9 @@ import cz.pizavo.omnisign.domain.service.SigningToken
 import cz.pizavo.omnisign.domain.service.TimestampHashAlgorithmGuard
 import cz.pizavo.omnisign.domain.service.TokenInfo
 import cz.pizavo.omnisign.domain.service.TokenService
+import cz.pizavo.omnisign.domain.usecase.CheckArchivalRenewalUseCase
+import cz.pizavo.omnisign.domain.usecase.ExtendDocumentUseCase
+import cz.pizavo.omnisign.domain.usecase.RenewBatchUseCase
 import cz.pizavo.omnisign.e2e.LocalTestTsa
 import cz.pizavo.omnisign.e2e.TestPki
 import eu.europa.esig.dss.token.Pkcs12SignatureToken
@@ -237,13 +244,14 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 		FileTrustStore(trustStoreDirectory(*authorities).toPath())
 
 	/**
-	 * A repository whose only token holds [leaf], which trusts what [trustStore] holds and judges the key
-	 * of [leaf] by the expiration dates as they stand at [keyJudgedAt].
+	 * A repository whose only token holds [leaf], which trusts what [trustStore] holds, judges the key
+	 * of [leaf] by the expiration dates as they stand at [keyJudgedAt] and asks [detector] about the documents.
 	 */
 	fun signing(
 		leaf: TestPki.Leaf,
 		trustStore: TrustStore,
 		keyJudgedAt: Instant = Instant.parse("2026-06-01T00:00:00Z"),
+		detector: DocumentInputErrorDetector = DocumentInputErrorDetector(),
 	): DssSigningRepository {
 		val token = tokenOf(leaf)
 		val entry = CertificateEntry(
@@ -276,7 +284,7 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 		return DssSigningRepository(
 			tokenService, configRepository(), mockk<CredentialStore>(relaxed = true), factory,
 			AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
-			trustStore, DocumentInputErrorDetector(), Pkcs11SessionCache(),
+			trustStore, detector, Pkcs11SessionCache(),
 			SignatureSpaceErrorDetector(), DssLogCapture(),
 			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
 			signingKeyCheckerAt(keyJudgedAt),
@@ -284,18 +292,44 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 	}
 
 	/**
-	 * A repository that extends and inspects documents, trusts what [trustStore] holds, caches in [cache] and
-	 * reads the configuration it is not given from [configuration].
+	 * A repository that extends and inspects documents, trusts what [trustStore] holds, caches in [cache],
+	 * reads the configuration it is not given from [configuration] and asks [detector] about the documents.
 	 */
 	fun archiving(
 		trustStore: TrustStore,
 		cache: RenewalCheckCache = mockk(relaxed = true) { every { this@mockk.get(any()) } returns null },
 		configuration: ConfigRepository = configRepository(),
+		detector: DocumentInputErrorDetector = DocumentInputErrorDetector(),
 	): DssArchivingRepository = DssArchivingRepository(
 		configuration, factory, DssWarningSanitizer(), TspErrorDetector(), RevocationErrorDetector(),
-		DocumentInputErrorDetector(), trustStore, cache, SignatureSpaceErrorDetector(), DssLogCapture(),
+		detector, trustStore, cache, SignatureSpaceErrorDetector(), DssLogCapture(),
 		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
 	)
+
+	/**
+	 * The renewal of the document in [file] by a job that has no other, and that brings up documents below B-LT
+	 * only if it [promotes] them. It uses the repository [archiving] makes with the configuration it is given, which
+	 * checks certificates as [validation] says.
+	 */
+	fun renewing(
+		file: File,
+		promotes: Boolean = true,
+		validation: ValidationConfig = ValidationConfig(),
+		archiving: (ConfigRepository) -> DssArchivingRepository,
+	): RenewBatchUseCase {
+		val kept = File(directory, "renewal-${System.nanoTime()}").apply { mkdirs() }
+		val job = RenewalJob("archive", listOf(literalRenewalGlob(file.absolutePath)), promoteBelowLt = promotes)
+		val configured = AppConfig(global = global(validation = validation), renewalJobs = mapOf(job.name to job))
+		val configuration = mockk<ConfigRepository>()
+		coEvery { configuration.getCurrentConfig() } returns configured
+		coEvery { configuration.loadConfig() } returns configured.right()
+		val repository = archiving(configuration)
+		return RenewBatchUseCase(
+			CheckArchivalRenewalUseCase(repository), ExtendDocumentUseCase(repository), configuration,
+			FileRenewalLock(File(kept, "renewal.lock").toPath()),
+			FileRenewalRunRecordStore(File(kept, "renewal-run.json").toPath()),
+		)
+	}
 
 	/** A configuration repository whose configuration is [global] alone. */
 	fun configRepository(global: GlobalConfig = global()): ConfigRepository = mockk<ConfigRepository>().also {

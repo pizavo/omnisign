@@ -100,7 +100,8 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 	/**
 	 * The input is not a PDF: it carries no `%PDF-` header, so it is rejected before DSS is invoked
 	 * (`DocumentInputErrorDetector.looksLikePdf`), or it carries one and is too damaged to open
-	 * (`DocumentInputErrorDetector.isDamaged`). A document that opens and is unextendable for another reason
+	 * (`DocumentInputErrorDetector.isDamaged`), or it opens but would not any more, or would lose pages, once an
+	 * extension adds to it ([breaksWhenChanged]). A document that opens and is unextendable for another reason
 	 * surfaces as the generic [ExtensionFailed] instead.
 	 */
 	data class MalformedDocument(
@@ -163,6 +164,10 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 		/** The input is not a valid PDF or could not be parsed. */
 		fun malformedPdf(details: String? = null, cause: Throwable? = null): MalformedDocument =
 			MalformedDocument(LocalizableText.of(MessageKey.ARCHIVING_MALFORMED_PDF), details, cause)
+
+		/** The input is a damaged PDF that opens, but would not any more, or would lose pages, once it is extended. */
+		fun breaksWhenChanged(): MalformedDocument =
+			MalformedDocument(LocalizableText.of(MessageKey.DOCUMENT_BREAKS_WHEN_CHANGED))
 
 		/** Revocation information for the signature could not be obtained. */
 		fun revocationInfoFailed(details: String? = null, cause: Throwable? = null): RevocationInfoError =

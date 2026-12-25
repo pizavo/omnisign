@@ -102,6 +102,24 @@ responder answers *unknown*, or the chain leads to no trusted certificate, `sign
 B-LT and B-LTA then [cannot be reached](#when-the-level-is-not-reached). With revocation checking off,
 the check is skipped along with every other revocation lookup.
 
+## Damaged documents
+
+Some damaged PDFs still open, because the programs that read them repair them silently. `sign` signs
+such a document too, unless the signature would break it. That happens when the end of the file is cut
+off, or is followed by much that does not belong there, and the objects of the PDF are kept in
+compressed streams, as most programs write them today: the signed file would not open any more, or
+would lack pages. `sign` then writes nothing and exits with status 1, before it asks for a PIN or a
+timestamp:
+
+```text
+❌ Signing Error: The PDF is damaged, usually because its end is cut off. It opens, but it would not
+open any more, or would lose pages, once a signature or a timestamp is added to it. Use an undamaged
+copy of the document
+```
+
+[`timestamp`](timestamp) and [`renew`](renew) refuse to extend such a document for the same reason. A
+renewal leaves the file as it is and reports an error.
+
 ## Examples
 
 ```bash

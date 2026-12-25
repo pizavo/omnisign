@@ -236,6 +236,10 @@ or suspended, signing stops with an error naming the certificate, and nothing is
 made with it would not validate, so sign with another certificate. A status the issuer does not
 confirm, such as no revocation data at all or an OCSP answer of *unknown*, does not stop the signing.
 
+Some damaged PDFs open in the viewer but would not open any more, or would lose pages, once a signature
+is added to them, usually because the end of the file is cut off. OmniSign then stops with an error that
+says so, before it asks for a PIN or a timestamp. Sign an undamaged copy of the document.
+
 Once the signature is built — and after you have answered the
 [question about its level](#signature-below-the-level-asked-for), if there is one — a native
 **Save As** dialog opens for you to choose where to write the signed PDF. The document is written only

@@ -148,6 +148,10 @@ class DssArchivingRepository(
 	 * while another gains from it, but a document whose signatures all are is refused before the timestamp server
 	 * is asked for anything.
 	 *
+	 * So is one that opens only because PDFBox repairs it and would not survive the extension
+	 * ([DocumentInputErrorDetector.losesObjectsInUpdate]). An extended document that does not open all the same is
+	 * never returned, as renewal puts what it gets in the place of the user's file.
+	 *
 	 * The trust anchors are read before the document is parsed or the timestamp server is asked for
 	 * anything. An extension without the certificates the user trusts would leave out the revocation data
 	 * of every chain they anchor, and would call that expected.
@@ -180,6 +184,9 @@ class DssArchivingRepository(
 			if (!documentInputErrorDetector.looksLikePdf(parameters.inputBytes)) {
 				return ArchivingError.malformedPdf(details = NO_PDF_HEADER).left()
 			}
+			if (documentInputErrorDetector.losesObjectsInUpdate(parameters.inputBytes)) {
+				return ArchivingError.breaksWhenChanged().left()
+			}
 
 			val anchors = trustStore.resolve(TrustScope.of(resolvedConfig.profileName)).getOrElse { return it.left() }
 
@@ -210,15 +217,18 @@ class DssArchivingRepository(
 				val outputBytes = withContext(Dispatchers.IO) {
 					extendedDocument.openStream().use { it.readAllBytes() }
 				}
+				val achieved = readPadesLevel(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
+				val reached = achieved
+					?: readLevelOfAdditions(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
+				if (reached == null && !documentInputErrorDetector.opens(outputBytes)) {
+					return ArchivingError.breaksWhenChanged().left()
+				}
 				if (parameters.targetLevel == SignatureLevel.PADES_BASELINE_T &&
 					losesLongTermData(held, outputBytes, verifier)
 				) {
 					return ArchivingError.longTermDataLost().left()
 				}
 
-				val achieved = readPadesLevel(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
-				val reached = achieved
-					?: readLevelOfAdditions(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
 				val fallsShort = reached == null || reached < parameters.targetLevel
 				val extension = Extension(
 					parameters.inputBytes, outputBytes, parameters.targetLevel, verifier, anchors,

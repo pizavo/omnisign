@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.repository
 
+import cz.pizavo.omnisign.data.pdf.RepairedDocumentParser
 import cz.pizavo.omnisign.data.pdf.UnpackingBudget
 import cz.pizavo.omnisign.data.pdf.WorkCheckingBytes
 import eu.europa.esig.dss.model.InMemoryDocument
@@ -117,7 +118,33 @@ class DocumentInputErrorDetector {
 	 * first.
 	 */
 	fun isDamaged(exception: Throwable, bytes: ByteArray): Boolean =
-		hasInputOutputError(exception) && !opensInMemory(bytes)
+		hasInputOutputError(exception) && openingFailure(bytes) is IOException
+
+	/**
+	 * Whether the PDF [bytes] opens only because PDFBox repairs it, and would lose objects to what signing or
+	 * extending appends to it, so that the result would not open or would lack pages (see [RepairedDocumentParser]).
+	 * Ask before anything is spent on such an operation.
+	 *
+	 * It is `false` for a document that cannot be opened at all. The operation then fails, and [isEncrypted] and
+	 * [isDamaged] tell why.
+	 *
+	 * This counts towards the limits of the operation on computing time and memory, and throws what the operation
+	 * would throw once it goes over one of them.
+	 */
+	fun losesObjectsInUpdate(bytes: ByteArray): Boolean {
+		UnpackingBudget.current?.countObjects(InMemoryDocument(bytes))
+		return try {
+			RepairedDocumentParser(bytes).losesObjectsInUpdate()
+		} catch (_: IOException) {
+			false
+		}
+	}
+
+	/**
+	 * Whether PDFBox can open [bytes], a document that signing or extending has made. DSS writes one without reading it
+	 * back, so an operation that cannot tell what is in it has to ask this before it hands it out.
+	 */
+	fun opens(bytes: ByteArray): Boolean = openingFailure(bytes) == null
 
 	/** Whether [exception], or any exception in its cause chain, is an `IOException`. */
 	private fun hasInputOutputError(exception: Throwable): Boolean =
@@ -127,9 +154,12 @@ class DocumentInputErrorDetector {
 	private fun startsWithPdfHeader(bytes: ByteArray): Boolean =
 		bytes.decodeToString(0, minOf(bytes.size, PDF_HEADER.length)) == PDF_HEADER
 
-	/** Whether PDFBox can parse the PDF [bytes] without a file to work in, so that only they can fail it. */
-	private fun opensInMemory(bytes: ByteArray): Boolean =
-		reading(bytes) { Loader.loadPDF(it).close() }.exceptionOrNull() !is IOException
+	/**
+	 * What PDFBox ends with when it parses the PDF [bytes] without a file to work in, so that only they can fail it, or
+	 * `null` when it can parse them.
+	 */
+	private fun openingFailure(bytes: ByteArray): Throwable? =
+		reading(bytes) { Loader.loadPDF(it).close() }.exceptionOrNull()
 
 	/**
 	 * What [read] makes of the PDF [bytes], which an operation has failed on. This counts towards the limits of that

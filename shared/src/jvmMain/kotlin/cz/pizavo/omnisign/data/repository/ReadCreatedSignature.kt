@@ -27,8 +27,8 @@ private val logger = KotlinLogging.logger {}
  * which must carry the trust anchors the signature was made with; the identifier is derived from
  * the signature alone, so a validation report of the document lists the signature under it.
  *
- * A failure here never fails the signature that has been made: it is logged, and `null` is
- * returned.
+ * A failure here is logged, and `null` is returned. It does not tell whether the document is sound, so a
+ * signing operation has to ask [DocumentInputErrorDetector.opens] before it hands the document out.
  *
  * @param pdfBytes The signed document.
  * @param verifier The signing operation's certificate verifier, for its trust anchors.

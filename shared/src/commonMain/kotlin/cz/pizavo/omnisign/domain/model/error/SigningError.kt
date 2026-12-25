@@ -106,7 +106,8 @@ sealed interface SigningError : OperationError, LocalizableError {
 	/**
 	 * The input is not a PDF: it carries no `%PDF-` header, so it is rejected before DSS is invoked
 	 * (`DocumentInputErrorDetector.looksLikePdf`), or it carries one and is too damaged to open
-	 * (`DocumentInputErrorDetector.isDamaged`). A document that opens and is unsignable for another reason
+	 * (`DocumentInputErrorDetector.isDamaged`), or it opens but would not any more, or would lose pages, once a
+	 * signature is added to it ([breaksWhenChanged]). A document that opens and is unsignable for another reason
 	 * surfaces as the generic [SigningFailed] instead.
 	 */
 	data class MalformedDocument(
@@ -311,6 +312,10 @@ sealed interface SigningError : OperationError, LocalizableError {
 		/** The input is not a valid PDF or could not be parsed. */
 		fun malformedDocument(details: String? = null, cause: Throwable? = null): MalformedDocument =
 			MalformedDocument(LocalizableText.of(MessageKey.SIGNING_MALFORMED_PDF), details, cause)
+
+		/** The input is a damaged PDF that opens, but would not any more, or would lose pages, once it is signed. */
+		fun breaksWhenChanged(): MalformedDocument =
+			MalformedDocument(LocalizableText.of(MessageKey.DOCUMENT_BREAKS_WHEN_CHANGED))
 
 		/**
 		 * The finished CMS signature exceeded the `/Contents` space reserved for it before the

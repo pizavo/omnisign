@@ -1,12 +1,7 @@
 package cz.pizavo.omnisign.data.repository
 
-import arrow.core.right
 import cz.pizavo.omnisign.data.service.FileRenewalCheckCache
-import cz.pizavo.omnisign.data.service.FileRenewalLock
-import cz.pizavo.omnisign.data.service.FileRenewalRunRecordStore
 import cz.pizavo.omnisign.data.util.toKotlinInstant
-import cz.pizavo.omnisign.domain.model.config.AppConfig
-import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
@@ -15,7 +10,6 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel.PADES_BASELIN
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel.PADES_BASELINE_LT
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel.PADES_BASELINE_LTA
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel.PADES_BASELINE_T
-import cz.pizavo.omnisign.domain.model.config.literalRenewalGlob
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ArchivingError
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
@@ -32,10 +26,7 @@ import cz.pizavo.omnisign.domain.model.validation.ValidationIndication
 import cz.pizavo.omnisign.domain.model.validation.ValidationReport
 import cz.pizavo.omnisign.domain.model.validation.ValidationResult
 import cz.pizavo.omnisign.domain.port.RenewalCheckCache
-import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
-import cz.pizavo.omnisign.domain.usecase.CheckArchivalRenewalUseCase
-import cz.pizavo.omnisign.domain.usecase.ExtendDocumentUseCase
 import cz.pizavo.omnisign.domain.usecase.RenewBatchUseCase
 import cz.pizavo.omnisign.e2e.TestPki
 import eu.europa.esig.dss.model.InMemoryDocument
@@ -58,8 +49,6 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
-import io.mockk.coEvery
-import io.mockk.mockk
 import org.apache.pdfbox.cos.COSName
 import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.DEROctetString
@@ -322,18 +311,8 @@ class MixedSignatureLevelsTest : FunSpec({
 		promotes: Boolean = true,
 		validation: ValidationConfig = ValidationConfig(),
 	): RenewBatchUseCase {
-		val directory = tempdir()
-		val job = RenewalJob("archive", listOf(literalRenewalGlob(file.absolutePath)), promoteBelowLt = promotes)
-		val configured = AppConfig(global = scene.global(validation = validation), renewalJobs = mapOf(job.name to job))
-		val configuration = mockk<ConfigRepository>()
-		coEvery { configuration.getCurrentConfig() } returns configured
-		coEvery { configuration.loadConfig() } returns configured.right()
-		val repository = scene.archiving(authorities(), configuration = configuration)
-		return RenewBatchUseCase(
-			CheckArchivalRenewalUseCase(repository), ExtendDocumentUseCase(repository), configuration,
-			FileRenewalLock(File(directory, "renewal.lock").toPath()),
-			FileRenewalRunRecordStore(File(directory, "renewal-run.json").toPath()),
-		)
+		val trust = authorities()
+		return scene.renewing(file, promotes, validation) { scene.archiving(trust, configuration = it) }
 	}
 
 	/** What validation says of [document]. */

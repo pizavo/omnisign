@@ -21,8 +21,9 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
  *   inspected at all; [achievedLevel] is the field that distinguishes both cases, and a caller deciding
  *   anything of consequence should read that one instead.
  * @property achievedLevel The level reached, typed — or `null` when it could not be determined,
- *   because the output could not be parsed or its signatures all fall outside the four PAdES baseline
- *   levels. `null` means *unknown*, not *low*: it is deliberately distinct from a level below the
+ *   because reading its signatures back failed or they all fall outside the four PAdES baseline
+ *   levels. The output opens all the same, as one that does not is never returned.
+ *   `null` means *unknown*, not *low*: it is deliberately distinct from a level below the
  *   requested one, so a caller can refuse to act on an unconfirmed result rather than assume either
  *   way.
  * @property annotatedWarnings Warnings enriched with affected entity IDs for tooltip display. When the
