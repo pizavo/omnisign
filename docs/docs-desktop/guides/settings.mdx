@@ -456,14 +456,16 @@ dialog opens, except on Linux without a systemd user instance, where no save cou
 On Linux the scheduler runs in your own systemd service manager, which stops when you log out
 unless lingering is enabled for your account. Without lingering, renewal does not run while you are
 logged out, and a run missed meanwhile is made up at your next login; a warning below the
-installation status then says so. To let renewal run while you are logged out, run
+installation status then says so. While renewal jobs wait for the save that sets the scheduler up,
+a line there names what lingering needs. To let renewal run while you are logged out, run
 `loginctl enable-linger` in a terminal (where the system does not let you, an administrator can
 enable it for your account), and the warning is gone the next time you open Settings.
 
-On Windows the scheduler starts renewal only while you are logged on, and that goes for the run that
-makes up a missed one too. Microsoft's documentation does not say whether a run missed while you were
-logged out is made up as soon as you log on again or the next one comes at the usual time. To let
-renewal run while nobody is logged on, change the task that OmniSign registered:
+On Windows the scheduler starts renewal only while you are logged on, as a line below the installation
+status says, and that goes for the run that makes up a missed one too. Microsoft's documentation does
+not say whether a run missed while you were logged out is made up as soon as you log on again or the
+next one comes at the usual time. To let renewal run while nobody is logged on, change the task that
+OmniSign registered:
 
 1. Open Windows' Task Scheduler and select `omnisign-renewal` in the **Task Scheduler Library**.
 2. Open its **Properties**, and on the **General** tab choose **Run whether user is logged on or not**.
@@ -485,9 +487,9 @@ OmniSign registers the task anew, which undoes this change, when you save the se
 configuration while there are renewal jobs, and when it sets the scheduler up again after an upgrade
 or a move. Make the change again afterwards.
 
-On macOS renewal runs only while you are logged in to the Mac's desktop, and logging out stops one
-that is in progress. As it runs each time you log in, your next login makes up a run missed meanwhile.
-Stay logged in on a Mac that is to renew documents unattended.
+On macOS renewal runs only while you are logged in to the Mac's desktop, as the same line says there,
+and logging out stops one that is in progress. As it runs each time you log in, your next login makes
+up a run missed meanwhile. Stay logged in on a Mac that is to renew documents unattended.
 
 At the scheduled time the scheduler launches OmniSign in **headless renewal mode** (no window):
 it checks every configured renewal job and renews each file that owes a preservation step — a file

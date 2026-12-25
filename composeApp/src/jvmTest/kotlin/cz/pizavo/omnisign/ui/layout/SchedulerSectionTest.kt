@@ -11,12 +11,14 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.v2.runComposeUiTest
+import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.result.RenewalRunError
 import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
 import cz.pizavo.omnisign.ui.model.GlobalConfigEditState
 import cz.pizavo.omnisign.ui.platform.LocalAppLocale
 import cz.pizavo.omnisign.ui.platform.formattedDateTime
+import cz.pizavo.omnisign.ui.platform.isLinuxName
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.shouldBe
@@ -39,9 +41,10 @@ import kotlin.time.Instant
 /**
  * UI tests for [SchedulerSection]: the log file field marks a path that is not absolute with the reason the
  * settings cannot be saved until it is one, and its example is a path it accepts; a job that stops running while
- * the user is logged out is called out; the marker the first run saves before any run has finished never shows
- * as an interrupted last run; the last run's outcome and a missing last success read in the language of the UI;
- * and the errors of a failed run name their job, a long list of them cut short.
+ * the user is logged out is called out, and on each operating system the section says what holds there for a job
+ * that is installed or that the next save installs; the marker the first run saves before any run has finished
+ * never shows as an interrupted last run; the last run's outcome and a missing last success read in the language
+ * of the UI; and the errors of a failed run name their job, a long list of them cut short.
  */
 @OptIn(ExperimentalTestApi::class)
 class SchedulerSectionTest : FunSpec({
@@ -82,6 +85,82 @@ class SchedulerSectionTest : FunSpec({
 				Column { SchedulerSection(state = GlobalConfigEditState(schedulerInstalled = true), onFieldChange = {}) }
 			}
 			onNodeWithText(lingering).assertDoesNotExist()
+		}
+	}
+
+	/**
+	 * Show the section on the operating system whose JVM calls it [osName], under the UI language [tag] and with
+	 * [state], and check that it shows [shown], when given, and none of [hidden]. The JVM's default locale is
+	 * restored afterwards.
+	 */
+	fun checkNoticeOn(osName: String, tag: String, state: GlobalConfigEditState, shown: String?, hidden: List<String>) {
+		val locale = Locale.getDefault()
+		try {
+			runComposeUiTest {
+				setContent {
+					CompositionLocalProvider(LocalAppLocale provides tag) {
+						Column {
+							SchedulerSection(state = state, onFieldChange = {}, isLinux = isLinuxName(osName))
+						}
+					}
+				}
+				shown?.let { onNodeWithText(it).assertExists() }
+				hidden.forEach { onNodeWithText(it).assertDoesNotExist() }
+			}
+		} finally {
+			Locale.setDefault(locale)
+		}
+	}
+
+	/** In each UI language, that renewal needs a login, and what it needs on Linux to do without one. */
+	val notices = mapOf(
+		"en" to ("Renewal runs only while you are logged in to this computer." to
+				"While you are logged out, renewal runs only if 'loginctl enable-linger' was run for your account."),
+		"cs" to ("Obnova běží jen tehdy, když jste přihlášeni k tomuto počítači." to
+				"Když jste odhlášeni, obnova běží jen tehdy, pokud byl pro váš účet spuštěn příkaz " +
+				"„loginctl enable-linger“."),
+		"sk" to ("Obnova beží len vtedy, keď ste prihlásení na tomto počítači." to
+				"Keď ste odhlásení, obnova beží len vtedy, ak bol pre váš účet spustený príkaz " +
+				"„loginctl enable-linger“."),
+	)
+	val jobs = listOf(RenewalJob(name = "nightly", globs = listOf("/archive/*.pdf")))
+
+	listOf("Windows 11", "Mac OS X").forEach { osName ->
+		test("on $osName the section says that renewal runs only while the user is logged in") {
+			notices.forEach { (tag, texts) ->
+				val (needsLogin, needsLingering) = texts
+				val hidden = listOf(needsLingering)
+				checkNoticeOn(osName, tag, GlobalConfigEditState(renewalJobs = jobs), needsLogin, hidden)
+				checkNoticeOn(
+					osName,
+					tag,
+					GlobalConfigEditState(renewalJobs = jobs, schedulerInstalled = true),
+					needsLogin,
+					hidden,
+				)
+				checkNoticeOn(osName, tag, GlobalConfigEditState(schedulerInstalled = true), needsLogin, hidden)
+			}
+		}
+	}
+
+	test("on Linux the section says what a job the next save installs needs to run after a logout") {
+		notices.forEach { (tag, texts) ->
+			val (needsLogin, needsLingering) = texts
+			checkNoticeOn("Linux", tag, GlobalConfigEditState(renewalJobs = jobs), needsLingering, listOf(needsLogin))
+			checkNoticeOn(
+				"Linux",
+				tag,
+				GlobalConfigEditState(renewalJobs = jobs, schedulerInstalled = true),
+				shown = null,
+				hidden = listOf(needsLogin, needsLingering),
+			)
+		}
+	}
+
+	test("without renewal jobs and an installed job, the section says nothing about logging in") {
+		val (needsLogin, needsLingering) = notices.getValue("en")
+		listOf("Windows 11", "Mac OS X", "Linux").forEach { osName ->
+			checkNoticeOn(osName, "en", GlobalConfigEditState(), null, listOf(needsLogin, needsLingering))
 		}
 	}
 

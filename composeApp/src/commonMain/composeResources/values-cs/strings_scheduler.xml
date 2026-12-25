@@ -2,6 +2,8 @@
 	<string name="scheduler_installed">Plánovač je nainstalován</string>
 	<string name="scheduler_not_installed">Plánovač není nainstalován</string>
 	<string name="scheduler_needs_lingering">Obnova běží jen tehdy, když jste přihlášeni, takže běh zmeškaný v době, kdy jste odhlášeni, počká na vaše další přihlášení. Aby běžela i po odhlášení, spusťte v terminálu příkaz „loginctl enable-linger“.</string>
+	<string name="scheduler_runs_while_logged_in">Obnova běží jen tehdy, když jste přihlášeni k tomuto počítači.</string>
+	<string name="scheduler_runs_with_lingering">Když jste odhlášeni, obnova běží jen tehdy, pokud byl pro váš účet spuštěn příkaz „loginctl enable-linger“.</string>
 	<string name="scheduler_auto_install_tooltip">Plánovač se nainstaluje automaticky při konfiguraci úloh obnovení a odebere se při odstranění všech úloh obnovení.</string>
 	<string name="scheduler_executable_label">Spustitelný soubor:</string>
 	<string name="scheduler_cli_path_label">Cesta ke spustitelnému souboru OmniSign</string>

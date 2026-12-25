@@ -16,6 +16,7 @@ import cz.pizavo.omnisign.lumo.components.*
 import cz.pizavo.omnisign.lumo.components.textfield.UnderlinedTextField
 import cz.pizavo.omnisign.ui.model.GlobalConfigEditState
 import cz.pizavo.omnisign.ui.platform.formattedDateTime
+import cz.pizavo.omnisign.ui.platform.isLinuxPlatform
 import cz.pizavo.omnisign.ui.platform.isWindowsPlatform
 import cz.pizavo.omnisign.ui.platform.platformFilePath
 import io.github.vinceglb.filekit.PlatformFile
@@ -35,16 +36,21 @@ import org.jetbrains.compose.resources.stringResource
  * configure anything. When auto-detection is unavailable (e.g. launched via
  * `java -jar`), a manual text field with a file picker is shown as a fallback.
  *
- * Below the installation status, a warning says when the job stops running while the user is
- * logged out, as [GlobalConfigEditState.schedulerNeedsLingering] tells, and how to keep it running.
+ * Below the installation status, a line says that the job runs only while the user is logged in, as
+ * [loggedOutNotice] words it for the operating system. On Linux a warning takes its place once the job is
+ * installed and stops running while the user is logged out, as
+ * [GlobalConfigEditState.schedulerNeedsLingering] tells, and says how to keep it running.
  *
  * @param state Current global config edit state containing scheduler fields.
  * @param onFieldChange Called with a transform to update the edit state.
+ * @param isLinux Whether the app runs on Linux, and so hands the job to systemd rather than to Task
+ *   Scheduler or launchd.
  */
 @Composable
 fun SchedulerSection(
 	state: GlobalConfigEditState,
 	onFieldChange: ((GlobalConfigEditState) -> GlobalConfigEditState) -> Unit,
+	isLinux: Boolean = isLinuxPlatform(),
 ) {
 	Row(
 		verticalAlignment = Alignment.CenterVertically,
@@ -66,6 +72,15 @@ fun SchedulerSection(
 		)
 		InfoTooltip(
 			text = stringResource(Res.string.scheduler_auto_install_tooltip),
+		)
+	}
+
+	loggedOutNotice(state, isLinux)?.let { notice ->
+		Spacer(modifier = Modifier.height(8.dp))
+		Text(
+			text = stringResource(notice),
+			style = LumoTheme.typography.body2,
+			color = LumoTheme.colors.textSecondary,
 		)
 	}
 
@@ -383,6 +398,25 @@ fun SchedulerSection(
 			color = LumoTheme.colors.warning,
 		)
 	}
+}
+
+/**
+ * What the scheduler section says about renewal while the user is logged out, or `null` where there is
+ * nothing to say: without renewal jobs, as long as no job is installed either.
+ *
+ * Task Scheduler and launchd start the job only while the user is logged in. A systemd user timer also runs
+ * while they are logged out when lingering is enabled for their account, which is asked only about an
+ * installed job; [GlobalConfigEditState.schedulerNeedsLingering] then tells the answer, so on Linux the
+ * notice is for a job the next save installs.
+ *
+ * @param state Current global config edit state containing scheduler fields.
+ * @param isLinux Whether the app runs on Linux.
+ */
+internal fun loggedOutNotice(state: GlobalConfigEditState, isLinux: Boolean): StringResource? = when {
+	state.renewalJobs.isEmpty() && !state.schedulerInstalled -> null
+	!isLinux -> Res.string.scheduler_runs_while_logged_in
+	state.schedulerInstalled -> null
+	else -> Res.string.scheduler_runs_with_lingering
 }
 
 /**

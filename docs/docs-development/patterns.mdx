@@ -60,6 +60,16 @@ rather than a port itself.
 `OsSchedulerService` — one of `WindowsTaskSchedulerService`, `SystemdSchedulerService`, or
 `LaunchdSchedulerService`. The domain schedules a job; it never learns which one ran.
 
+On every system the job belongs to the user who set it up, so it can read their configuration,
+documents and stored passwords. The price is that Windows and macOS run it only while that user is
+logged in, and so does Linux unless lingering is enabled for the account; `SchedulerSection` says so
+in the desktop app's settings. `WindowsTaskSchedulerService` registers its task without a principal on
+purpose. A task that also runs while nobody is logged in needs the user's password, which OmniSign
+would have to ask for and hand to Windows, or administrator rights; without a stored password it
+reaches no network, and so no timestamp server; and it may not be able to read the passwords OmniSign
+keeps in Windows Credential Manager. Users who need such a task can change it themselves, as the
+[desktop app's guide](/desktop/guides/settings#scheduler) describes, until OmniSign registers it anew.
+
 Both patterns are visible at once below. Solid arrows are source dependencies and always point inward;
 dashed arrows are an adapter realizing a port. Note that the driven ring has **two** adapter sets —
 DSS-backed on the JVM, HTTP-backed on Wasm — realizing the same ports.
