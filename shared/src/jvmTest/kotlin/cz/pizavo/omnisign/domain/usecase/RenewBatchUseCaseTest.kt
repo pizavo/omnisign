@@ -82,8 +82,11 @@ import java.io.IOException
 import java.nio.file.AccessDeniedException
 import java.nio.file.FileSystemException
 import java.nio.file.FileSystems
+import java.nio.file.attribute.BasicFileAttributeView
+import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.DosFileAttributeView
 import java.nio.file.attribute.DosFileAttributes
+import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -100,7 +103,9 @@ import kotlin.io.path.readAttributes
 import kotlin.io.path.readText
 import kotlin.io.path.setPosixFilePermissions
 import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -153,6 +158,17 @@ class RenewBatchUseCaseTest : FunSpec({
     fun subDir(name: String) = File(tmpDir, name).also { it.mkdirs() }
 
     fun globDir(dir: File) = dir.absolutePath.replace('\\', '/') + "/*.pdf"
+
+    /** Give this file the times of one that was made and written [age] ago, where that can be done. */
+    fun File.aged(age: Duration): File = apply {
+        val time = FileTime.fromMillis((Clock.System.now() - age).toEpochMilliseconds())
+        toPath().fileAttributesView<BasicFileAttributeView>().setTimes(time, null, time)
+    }
+
+    /** Whether a file can be made to look old, as Windows and macOS let a program do, but Linux does not. */
+    val ageable = File(tmpDir, "probe-age").apply { createNewFile() }.aged(1.days).toPath()
+        .readAttributes<BasicFileAttributes>().creationTime().toMillis() <
+        (Clock.System.now() - 1.hours).toEpochMilliseconds()
 
     val baseGlobal = GlobalConfig(
         defaultHashAlgorithm = HashAlgorithm.SHA256,
@@ -2394,6 +2410,33 @@ class RenewBatchUseCaseTest : FunSpec({
         abandoned.exists() shouldBe true
     }
 
+    test("a run deletes the temporary files killed runs left beside the documents of a job, and a dry run none").config(
+        enabledIf = { ageable },
+    ) {
+        val dir = subDir("killed-temporary")
+        val number = "1234567890123456789"
+        val documents = listOf("a/one.pdf", "b/two.pdf").map { File(dir, it) }
+        documents.forEach { document ->
+            document.parentFile.mkdirs()
+            document.writeText("ORIGINAL")
+            coEvery { archivingRepository.needsArchivalRenewal(document.absolutePath, any(), any()) } returns
+                RenewalAssessment.notNeeded().right()
+        }
+        val abandoned = listOf(
+            "a/.one.pdf.verify.$number.tmp", "b/.two.pdf.backup.$number.tmp", "b/.omnisign-123456789abcdef0.tmp",
+        ).map { File(dir, it).apply { writeText("KILLED") }.aged(8.days) }
+        val others = listOf("b/.one.pdf.probe.$number.tmp" to 8.days, "a/.one.pdf.backup.$number.tmp" to 6.days)
+            .map { (name, age) -> File(dir, name).apply { writeText("RUNNING") }.aged(age) }
+        val job = RenewalJob(name = "j", globs = listOf(dir.absolutePath.replace('\\', '/') + "/**/*.pdf"))
+        val uc = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))
+
+        uc(dryRun = true).shouldNotBeNull().skipped shouldBe 2
+        abandoned.filterNot { it.exists() }.shouldBeEmpty()
+
+        uc().shouldNotBeNull().let { it.skipped to it.errors } shouldBe (2 to 0)
+        dir.walk().filter { it.isFile }.toList() shouldContainExactlyInAnyOrder documents + others
+    }
+
     test("the empty files of killed runs are deleted in every folder a job covers, for the documents there alone") {
         val dir = subDir("backup-abandoned-folders")
         val documents = listOf("a/one.pdf", "a/two.pdf", "b/three.pdf").map { File(dir, it) }
@@ -2401,7 +2444,7 @@ class RenewBatchUseCaseTest : FunSpec({
         val abandoned = documents.map { File("$it.20260613T000000Z.bak") }.onEach { it.createNewFile() }
         val elsewhere = File(dir, "b/one.pdf.20260613T000000Z.bak").also { it.createNewFile() }
 
-        useCaseWith(baseConfig, stoppedClock).deleteAbandonedReservations(documents)
+        useCaseWith(baseConfig, stoppedClock).deleteLeftovers(documents)
 
         abandoned.filter { it.exists() }.shouldBeEmpty()
         elsewhere.exists() shouldBe true
@@ -2418,7 +2461,7 @@ class RenewBatchUseCaseTest : FunSpec({
             dangling.toPath().createSymbolicLinkPointingTo(File(dir, "gone").toPath())
             val abandoned = File(dir, "doc.pdf.20260611T000000Z.bak").also { it.createNewFile() }
 
-            useCaseWith(baseConfig, stoppedClock).deleteAbandonedReservations(listOf(document))
+            useCaseWith(baseConfig, stoppedClock).deleteLeftovers(listOf(document))
 
             linked.toPath().isSymbolicLink() shouldBe true
             dangling.toPath().isSymbolicLink() shouldBe true

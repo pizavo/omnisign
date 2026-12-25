@@ -261,6 +261,12 @@ is taken, as when two jobs renew one document within the same second, a number f
 `contract.pdf.20260614T020000Z_2.bak`. After a renewal, the oldest backups beyond the number the job
 keeps are deleted, by the time in their names and then by that number.
 
+A run that is killed can leave its temporary files beside the document, most of them as large as the
+document itself, under names such as `.contract.pdf.verify.1234567890123456789.tmp` and
+`.omnisign-123456789abcdef0.tmp`. They hold nothing that is still needed. A later run deletes them once
+they are more than a week old, but only in the folders of the documents its jobs cover, and never in a
+dry run. Any other file stays, also one whose name is only similar.
+
 The backups belong to the document, not to the job that made them. Where two jobs renew one document,
 the job that keeps fewer deletes the older backups of the other too, so give both the same `--backups`.
 

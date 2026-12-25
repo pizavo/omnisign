@@ -685,7 +685,7 @@ class RenewBatchUseCase(
                 )
                 continue
             }
-            if (!dryRun) deleteAbandonedReservations(files)
+            if (!dryRun) deleteLeftovers(files)
 
             val resolvedConfigResult = resolveJobConfig(appConfig, job)
             if (resolvedConfigResult.isLeft()) {
@@ -1777,7 +1777,7 @@ class RenewBatchUseCase(
      *
      * The bytes are written and flushed to a temporary file in the same directory, which is then moved over
      * the empty file that holds the name, so no copy is ever cut short: a run killed just between the two
-     * leaves an empty file, which a later run deletes ([deleteAbandonedReservations]), while [file] is still
+     * leaves an empty file, which a later run deletes ([deleteLeftovers]), while [file] is still
      * as it was. The move is tried again for a moment while another program, such as a virus scanner, has one
      * of the two open ([moveOverRetrying]). Both are removed again when a step fails.
      *
@@ -1858,7 +1858,7 @@ class RenewBatchUseCase(
      *
      * An empty file is no backup, since no PDF is empty: it is a name that a run has reserved and has not moved
      * its copy to yet ([writeBackup]). So it is neither counted nor deleted here; a later run deletes the ones
-     * that were abandoned ([deleteAbandonedReservations]).
+     * that were abandoned ([deleteLeftovers]).
      *
      * @param file The renewed document whose sibling backups should be pruned.
      * @param retention The number of backups to keep, [fresh] among them; at least 1.
@@ -1877,29 +1877,32 @@ class RenewBatchUseCase(
     }
 
     /**
-     * Delete the empty files beside [documents] that hold the name of a backup nobody will write any more: a run
-     * that is killed between reserving the name and moving its copy there leaves one ([writeBackup]).
+     * Delete what killed runs left beside [documents]: their temporary files ([deleteRenewalLeftovers]), and the
+     * empty files that hold the name of a backup nobody will write any more, one of which a run leaves that is
+     * killed between reserving the name and moving its copy there ([writeBackup]).
      *
      * Each run does so for all the documents a job covers, before it checks them, and not only for the ones it
      * renews: a job that keeps no backups has none to prune, and where the document was renewed within the hour
      * after the killed run, when the file has to be left alone, its next renewal may be years away.
      *
-     * A run on another computer may be about to move its copy to such a name just now, so a file is left alone
-     * until [RESERVATION_LIFETIME] after the time in its name. A file with contents is a backup and is never
+     * A run on another computer may be about to move its copy to such a name just now, so an empty file is left
+     * alone until [RESERVATION_LIFETIME] after the time in its name. A file with contents is a backup and is never
      * deleted here, and neither is an empty one with a name [reserveBackupName] does not write, or that of a
      * document the job does not cover. A link is no reservation, whatever it points to ([isReservation]).
      *
      * @param documents The documents a job covers.
      */
-    internal fun deleteAbandonedReservations(documents: List<File>) {
+    internal fun deleteLeftovers(documents: List<File>) {
         documents.groupBy({ it.absoluteFile.parentFile }, { it.name }).forEach { (directory, names) ->
             val covered = names.toSet()
-            directory
-                ?.listFiles { candidate ->
+            val entries = directory?.listFiles()?.toList() ?: return@forEach
+            entries
+                .filter { candidate ->
                     val name = BACKUP_NAME.matchEntire(candidate.name)?.groupValues
                     name != null && name[1] in covered && isLongPast(name[2])
                 }
-                ?.forEach { candidate -> if (isReservation(candidate)) candidate.delete() }
+                .forEach { candidate -> if (isReservation(candidate)) candidate.delete() }
+            deleteRenewalLeftovers(directory, covered, entries)
         }
     }
 
