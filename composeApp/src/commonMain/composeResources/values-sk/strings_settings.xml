@@ -46,6 +46,7 @@
 	<string name="settings_error_refresh_failed">Obnovenie dôveryhodného zoznamu zlyhalo: %1$s</string>
 	<string name="settings_error_scheduler_install_failed">Nepodarilo sa nainštalovať plánovač operačného systému: %1$s</string>
 	<string name="settings_error_scheduler_removal_failed">Nepodarilo sa odinštalovať plánovač operačného systému, takže môže obnovu naďalej každý deň spúšťať: %1$s</string>
+	<string name="settings_error_title_bar_not_saved">Ostatné nastavenia sú uložené, ale voľbu záhlavia okna sa uložiť nepodarilo, takže záhlavie okna zostane bez zmeny. Skúste ju uložiť znova.</string>
 	<string name="settings_error_archive_not_saved">Konfiguráciu sa nepodarilo exportovať: %1$s</string>
 	<string name="settings_error_archive_not_read">Archív sa nepodarilo načítať: %1$s</string>
 	<string name="settings_error_pkcs11_probe_timeout_invalid">Časový limit sondovania PKCS#11 musí byť celý počet sekúnd od 1 do 120.</string>

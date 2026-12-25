@@ -455,8 +455,9 @@ class SettingsViewModel(
      * lost nor taken for saved. A scheduler job that could not be registered or removed is marked as
      * [GlobalConfigEditState.schedulerInstallPending] in the form, also when the certificate changes
      * fail too, which keeps Save enabled to try again, unless the OS scheduler cannot register the
-     * job at all, as on Linux without a systemd user instance. Whether the job, once registered,
-     * stops running while the user is logged out is read again, as
+     * job at all, as on Linux without a systemd user instance. A changed choice of the title bar that
+     * cannot be saved stays unsaved in the form too, and is the error unless the scheduler gave one.
+     * Whether the job, once registered, stops running while the user is logged out is read again, as
      * [GlobalConfigEditState.schedulerNeedsLingering] tells. When [session] has ended since, as
      * [updateStateWithin] tells, the form, its baseline and [onSuccess] are left alone, as [save] tells.
      */
@@ -466,7 +467,10 @@ class SettingsViewModel(
             err to schedulerInstalled()
         }
         val needsLingering = schedulerNeedsLingering(installed)
-        if (isLinuxDesktop) saveUseNativeTitleBar(saved.useNativeTitleBar)
+        val titleBarBefore = _initialState.value?.useNativeTitleBar ?: saved.useNativeTitleBar
+        val titleBarSaved = !isLinuxDesktop || saveUseNativeTitleBar(saved.useNativeTitleBar) ||
+            saved.useNativeTitleBar == titleBarBefore
+        val error = schedulerError ?: SettingsError.TitleBarNotSaved.takeUnless { titleBarSaved }
 
         val store = trustStore
         val certError = store?.let {
@@ -502,7 +506,8 @@ class SettingsViewModel(
         val proxyPasswordKept = credentialStore != null && saved.proxy.storesPassword
         val baseline = saved.copy(
             saving = false,
-            error = schedulerError,
+            error = error,
+            useNativeTitleBar = if (titleBarSaved) saved.useNativeTitleBar else titleBarBefore,
             schedulerInstalled = installed,
             schedulerNeedsLingering = needsLingering,
             hasStoredPassword = passwordStored,
@@ -517,7 +522,7 @@ class SettingsViewModel(
         val stillOpen = updateStateWithin(session) { live ->
             live.copy(
                 saving = false,
-                error = schedulerError,
+                error = error,
                 schedulerInstalled = installed,
                 schedulerInstallPending = schedulerInstallPending,
                 schedulerNeedsLingering = needsLingering,

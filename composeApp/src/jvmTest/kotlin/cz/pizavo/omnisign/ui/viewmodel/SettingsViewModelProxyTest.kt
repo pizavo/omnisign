@@ -67,7 +67,7 @@ class SettingsViewModelProxyTest : FunSpec({
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 		mockkStatic(::loadUseNativeTitleBar, ::saveUseNativeTitleBar)
 		every { loadUseNativeTitleBar() } returns null
-		every { saveUseNativeTitleBar(any()) } just Runs
+		every { saveUseNativeTitleBar(any()) } returns true
 		Dispatchers.setMain(testDispatcher)
 	}
 

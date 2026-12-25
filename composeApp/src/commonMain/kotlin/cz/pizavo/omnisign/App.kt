@@ -43,7 +43,8 @@ import cz.pizavo.omnisign.ui.viewmodel.SignOutViewModel
  * [saveFormatPreference] only when the user clicks its Save with either changed, whether or not the
  * other settings then save — reverting on cancel to the values last persisted — which is why the
  * dialog drives them through separate apply and persist callbacks. A `null` language tag follows
- * the system/browser locale.
+ * the system/browser locale. A choice that cannot be persisted stays in force until the app closes, and
+ * [IslandLayout], which is told, says so.
  *
  * Every ViewModel beneath it lives in a store remembered here with [rememberViewModelStoreOwner],
  * or in one nested inside it, rather than in the window's own store, so all of them are cleared,
@@ -92,8 +93,8 @@ fun App(organizationName: String? = null, onLogout: (suspend () -> Boolean)? = n
                 onLanguageChange = { tag -> languageTag = tag },
                 onFormatChange = { fmt -> dateFormat = fmt },
                 onPersistLocale = { tag, fmt ->
-                    saveLanguagePreference(tag)
-                    saveFormatPreference(fmt)
+                    val languageSaved = saveLanguagePreference(tag)
+                    saveFormatPreference(fmt) && languageSaved
                 },
                 onLogout = signOutViewModel?.let { it::start },
                 modifier = Modifier

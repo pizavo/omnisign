@@ -603,7 +603,8 @@ Choose how the window is framed. This category appears **only on Linux**.
   off (the default), the toolbar is merged into a custom header (client-side decoration) with
   custom window controls.
 
-Changing this setting requires an application restart to take effect.
+Changing this setting requires an application restart to take effect. When it cannot be saved, for
+instance because the disk is full, the dialog says so and stays open, so that you can save again.
 
 ### Language & Region
 
@@ -621,4 +622,7 @@ dialog without saving**; the saved choice is restored on the next launch. Clicki
 when saving another setting then fails, and a save that changes neither leaves them as stored, so a
 date format set with `config date-format` while OmniSign runs applies from its next launch. Switching
 the language also re-renders the signature validation report in that language.
+
+When the language, the date format or the theme cannot be saved, for instance because the disk is full,
+a message says so, and the choice lasts only until you close the application.
 

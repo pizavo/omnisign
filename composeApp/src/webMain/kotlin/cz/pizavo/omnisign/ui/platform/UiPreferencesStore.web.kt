@@ -30,8 +30,9 @@ internal actual fun readUiPreferences(): UiPreferences = withBrowserStorage(UiPr
  * nothing when the browser refuses the site its storage ([withBrowserStorage]). The
  * [UiPreferences.format] field is `@Transient`, so it is never serialized here.
  */
-internal actual fun writeUiPreferences(preferences: UiPreferences) = withBrowserStorage(Unit) {
+internal actual fun writeUiPreferences(preferences: UiPreferences): Boolean = withBrowserStorage(false) {
 	localStorage.setItem(UI_KEY, json.encodeToString(UiPreferences.serializer(), preferences))
+	true
 }
 
 /**
@@ -47,6 +48,7 @@ internal actual fun readFormatPreference(): DateFormat? = withBrowserStorage(nul
  * Wasm/JS implementation — writes the date format to the browser's `localStorage`, keeping nothing
  * when the browser refuses the site its storage ([withBrowserStorage]).
  */
-internal actual fun writeFormatPreference(dateFormat: DateFormat) = withBrowserStorage(Unit) {
+internal actual fun writeFormatPreference(dateFormat: DateFormat): Boolean = withBrowserStorage(false) {
 	localStorage.setItem(FORMAT_KEY, json.encodeToString(FormatPreferences.serializer(), FormatPreferences(dateFormat)))
+	true
 }

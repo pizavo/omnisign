@@ -2652,7 +2652,7 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.saveConfig(any()) } returns Unit.right()
             mockkStatic(::loadUseNativeTitleBar, ::saveUseNativeTitleBar)
             every { loadUseNativeTitleBar() } returns false
-            every { saveUseNativeTitleBar(any()) } returns Unit
+            every { saveUseNativeTitleBar(any()) } returns true
 
             try {
                 val vm = SettingsViewModel(
@@ -2674,13 +2674,56 @@ class SettingsViewModelTest : FunSpec({
         }
     }
 
+    test("a changed title bar choice that cannot be saved becomes the error and keeps the dialog open") {
+        runTest(testDispatcher) {
+            coEvery { configRepository.loadConfig() } returns baseConfig.right()
+            coEvery { configRepository.getCurrentConfig() } returns baseConfig
+            coEvery { configRepository.saveConfig(any()) } returns Unit.right()
+            mockkStatic(::loadUseNativeTitleBar, ::saveUseNativeTitleBar)
+            every { loadUseNativeTitleBar() } returns false
+            every { saveUseNativeTitleBar(any()) } returns false
+
+            try {
+                val vm = SettingsViewModel(
+                    getConfig, setGlobalConfig, configRepository, credentialStore,
+                    isLinuxDesktop = true, ioDispatcher = testDispatcher,
+                )
+                vm.load()
+                advanceUntilIdle()
+                var closed = 0
+
+                vm.updateState { it.copy(useNativeTitleBar = true) }
+                vm.save(onSuccess = { closed++ })
+                advanceUntilIdle()
+
+                vm.state.value.error shouldBe SettingsError.TitleBarNotSaved
+                vm.state.value.useNativeTitleBar shouldBe true
+                vm.state.value.saving shouldBe false
+                closed shouldBe 0
+
+                vm.save(onSuccess = { closed++ })
+                advanceUntilIdle()
+                vm.state.value.error shouldBe SettingsError.TitleBarNotSaved
+
+                vm.updateState { it.copy(useNativeTitleBar = false) }
+                vm.save(onSuccess = { closed++ })
+                advanceUntilIdle()
+
+                vm.state.value.error shouldBe null
+                closed shouldBe 1
+            } finally {
+                unmockkStatic(::loadUseNativeTitleBar, ::saveUseNativeTitleBar)
+            }
+        }
+    }
+
     test("save does not persist native title bar preference when isLinuxDesktop is false") {
         runTest(testDispatcher) {
             coEvery { configRepository.loadConfig() } returns baseConfig.right()
             coEvery { configRepository.getCurrentConfig() } returns baseConfig
             coEvery { configRepository.saveConfig(any()) } returns Unit.right()
             mockkStatic(::saveUseNativeTitleBar)
-            every { saveUseNativeTitleBar(any()) } returns Unit
+            every { saveUseNativeTitleBar(any()) } returns true
 
             try {
                 val vm = SettingsViewModel(
