@@ -302,6 +302,33 @@ class ConfigSerializerTest : FunSpec({
 		}
 	}
 
+	listOf("xsi:type", "").forEach { key ->
+		test("every format round-trips the key '$key' in each map that takes a name of the user's") {
+			val dates = mapOf("RSA:1900" to "2030-12-31", key to "2030-01-01")
+			val constraints = AlgorithmConstraintsConfig(expirationDateOverrides = dates)
+			val config = AppConfig(
+				global = GlobalConfig(validation = ValidationConfig(algorithmConstraints = constraints)),
+				profiles = mapOf(key to ProfileConfig(name = key), "other" to ProfileConfig(name = "other")),
+				tlDrafts = mapOf(key to CustomTrustedListDraft(name = key)),
+				renewalJobs = mapOf(key to RenewalJob(name = key, globs = listOf("/srv/*.pdf"))),
+			)
+			for (serializer in serializers) {
+				withClue(serializer.format) {
+					val text = serializer.serializeApp(config).shouldBeRight()
+					serializer.deserializeApp(text).shouldBeRight() shouldBe config
+				}
+			}
+		}
+	}
+
+	test("an XML export in which an older build wrote a profile named xsi:type as it stood still reads") {
+		val instance = "http://www.w3.org/2001/XMLSchema-instance"
+		val profile = "<xsi:type xmlns:xsi=\"$instance\"><name>xsi:type</name></xsi:type>"
+		val text = "<AppConfig><profiles>$profile</profiles></AppConfig>"
+		XmlConfigSerializer().deserializeApp(text).shouldBeRight() shouldBe
+			AppConfig(profiles = mapOf("xsi:type" to ProfileConfig(name = "xsi:type")))
+	}
+
 	test("every format round-trips the start of a service's status, and reads a draft exported without one") {
 		fun configWith(start: TrustServiceStatusStart?) = AppConfig(
 			tlDrafts = mapOf(
