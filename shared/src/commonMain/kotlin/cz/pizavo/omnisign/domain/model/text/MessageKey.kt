@@ -344,7 +344,7 @@ enum class MessageKey {
 	/** The document would take up more memory than one document may, unpacked or as objects. */
 	DOCUMENT_UNPACKS_TOO_LARGE,
 
-	/** The PDF opens, but would not any more, or would lose pages, once a signature or a timestamp is added to it. */
+	/** The PDF opens, but would not any more, or would lose a part, once a signature or a timestamp is added to it. */
 	DOCUMENT_BREAKS_WHEN_CHANGED,
 
 	/** Something else comes before the PDF in the file, so no signature or timestamp can be added to it. */

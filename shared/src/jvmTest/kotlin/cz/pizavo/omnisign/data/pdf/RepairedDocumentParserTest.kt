@@ -5,6 +5,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.cos.COSName
+import org.apache.pdfbox.pdfwriter.compress.CompressParameters
 import org.apache.pdfbox.pdmodel.encryption.AccessPermission
 import org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException
 import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy
@@ -13,8 +14,9 @@ import java.io.IOException
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * Verifies that [RepairedDocumentParser] tells the damaged documents that lose objects to an incremental update from
- * those that PDFBox repairs again once they are updated, each time against what an update really does to the document.
+ * Verifies that [RepairedDocumentParser] tells the damaged documents that lose something to an incremental update,
+ * because it hides what PDFBox shows of them or because PDFBox does not show all there is, from those that PDFBox
+ * repairs again once they are updated.
  */
 class RepairedDocumentParserTest : FunSpec({
 
@@ -44,6 +46,10 @@ class RepairedDocumentParserTest : FunSpec({
 		updated.toByteArray().pages()
 	}.getOrNull()
 
+	/** The outline of [bytes], for which their objects have been counted as an operation counts them. */
+	fun outlineOf(bytes: ByteArray): DocumentOutline =
+		RepairedDocumentParser(bytes, CountingParser(bytes, ObjectMeter(Long.MAX_VALUE)).count()).outline()
+
 	val plain = HandwrittenPdf().plain()
 	val packed = HandwrittenPdf().packed()
 
@@ -64,7 +70,7 @@ class RepairedDocumentParserTest : FunSpec({
 			bytes.pages() shouldBe 1
 			bytes.pagesOnceUpdated() shouldBe pages
 
-			RepairedDocumentParser(bytes).outline().losesObjectsInUpdate shouldBe true
+			outlineOf(bytes).losesObjectsInUpdate shouldBe true
 		}
 	}
 
@@ -82,7 +88,7 @@ class RepairedDocumentParserTest : FunSpec({
 			test("a document with $kind objects and $name loses nothing to an update") {
 				bytes.pagesOnceUpdated() shouldBe 1
 
-				RepairedDocumentParser(bytes).outline().losesObjectsInUpdate shouldBe false
+				outlineOf(bytes).losesObjectsInUpdate shouldBe false
 			}
 		}
 	}
@@ -92,9 +98,110 @@ class RepairedDocumentParserTest : FunSpec({
 			test("a document with plain objects and $name loses nothing to an update") {
 				bytes.pagesOnceUpdated() shouldBe 1
 
-				RepairedDocumentParser(bytes).outline().losesObjectsInUpdate shouldBe false
+				outlineOf(bytes).losesObjectsInUpdate shouldBe false
 			}
 		}
+
+	/** This document with [place] as the one where it says that its cross-reference is. */
+	fun ByteArray.startingAt(place: Int): ByteArray =
+		changed { it.substringBeforeLast("startxref") + "startxref\n$place\n%%EOF\n" }
+
+	/** Where this document says that its cross-reference is. */
+	fun ByteArray.start(): Int = decodeToString().substringAfterLast("startxref\n").substringBefore('\n').toInt()
+
+	/** This document with [text] at its end. */
+	fun ByteArray.then(text: String): ByteArray = this + text.encodeToByteArray()
+
+	val anotherPage = "3 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]>>\nendobj\n"
+
+	mapOf(
+		"a later state, but names the place of an earlier one" to
+			HandwrittenPdf.rewritten(plain.then(anotherPage), emptySet()).startingAt(plain.start()),
+		"a later table, but names the place of an earlier one" to
+			HandwrittenPdf.rewritten(plain, emptySet()).startingAt(plain.start()),
+		"a later object that is in no table" to plain.then(anotherPage),
+	).forEach { (what, document) ->
+		test("a document that has $what would lose it to an update") {
+			outlineOf(document).losesObjectsInUpdate shouldBe true
+		}
+	}
+
+	test("a document with a table before its last objects loses nothing to an update, whatever leads to them") {
+		val end = "\nstartxref\n%d\n%%%%EOF\n"
+		val stream = "7 0 obj\n<</Type/XRef/Size 8/Root 1 0 R/W[1 1 1]/Index[0 0]/Length 0>>" +
+			"stream\n\nendstream\nendobj\n"
+		val table = plain.start()
+		val beforeEnd = plain.decodeToString().substringBeforeLast("\nstartxref")
+		val trailer = "/Root 1 0 R/XRefStm %010d>>\n"
+		val place = beforeEnd.replace("/Root 1 0 R>>", trailer.format(0)).length
+		val hybrid = beforeEnd.replace("/Root 1 0 R>>", trailer.format(place)) + stream + end.format(table)
+		val head = "%PDF-1.7\n"
+		val pageAt = "xref\n3 1\n%010d 00000 n \ntrailer\n<</Size 4/Root 1 0 R/Prev %010d>>" + end.format(0) + "\n"
+		val shift = pageAt.format(0, 0).length
+		val moved = Regex("""(\d{10}) 00000 n""")
+			.replace(plain.decodeToString()) { "%010d 00000 n".format(it.groupValues[1].toInt() + shift) }
+		val page = moved.indexOf("3 0 obj") + shift
+		val inFront = head + pageAt.format(page, table + shift) + moved.removePrefix(head)
+
+		listOf(hybrid, inFront).map { it.encodeToByteArray() }.forEach { document ->
+			document.pagesOnceUpdated() shouldBe 1
+			outlineOf(if (document.decodeToString() == inFront) document.startingAt(head.length) else document)
+				.losesObjectsInUpdate shouldBe false
+		}
+	}
+
+	test("a document with an object after its only table loses nothing, even if its place is the blank before it") {
+		val body = "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n"
+		val pages = "2 0 obj\n<</Type/Pages/Kids[3 0 R]/Count 1>>\nendobj\n"
+		val table = body.length + pages.length
+		val listed = "xref\n1 3\n0000000009 00000 n \n%010d 00000 n \n%010d 00000 n \n" +
+			"trailer\n<</Size 4/Root 1 0 R>>\n"
+		val page = table + listed.format(0, 0).length
+
+		listOf(page, page - 1).forEach { place ->
+			val document = (body + pages + listed.format(body.length, place) + anotherPage).encodeToByteArray()
+				.then("startxref\n$table\n%%EOF\n")
+
+			document.pagesOnceUpdated() shouldBe 1
+			outlineOf(document).losesObjectsInUpdate shouldBe false
+		}
+	}
+
+	mapOf(6 to true, 1 to false).forEach { (last, isLost) ->
+		val what = if (isLost) "its last" else "no"
+		test("a document without an end loses $what catalog when the last trailer names object $last") {
+			val document = HandwrittenPdf(4 to "<</Title(A)>>", 6 to "<</Type/Catalog/Pages 2 0 R>>").plain()
+				.changed { it.replace("/Root 1 0 R", "/Root 1 0 R/Info 4 0 R") }
+				.then("trailer\n<</Size 7/Root $last 0 R/Info 4 0 R>>\n")
+				.withLongTail()
+
+			Loader.loadPDF(document).use { it.document.trailer.getCOSObject(COSName.ROOT).objectNumber } shouldBe 1
+			outlineOf(document).losesObjectsInUpdate shouldBe isLost
+		}
+	}
+
+	test("an encrypted document that PDFBox takes for an open one, as it finds no trailer, would lose its encryption") {
+		val encrypted = Loader.loadPDF(plain).use { document ->
+			document.protect(
+				StandardProtectionPolicy("owner", "", AccessPermission()).apply { encryptionKeyLength = 128 },
+			)
+			ByteArrayOutputStream().also { document.save(it, CompressParameters.NO_COMPRESSION) }.toByteArray()
+		}
+
+		outlineOf(encrypted).losesObjectsInUpdate shouldBe false
+		Loader.loadPDF(encrypted.withLongTail()).use { it.isEncrypted } shouldBe false
+		outlineOf(encrypted.withLongTail()).losesObjectsInUpdate shouldBe true
+	}
+
+	test("an object that no table lists is lost when an update would give its number to another") {
+		val page = 3 to "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/X 5 0 R/Y 20 0 R>>"
+		val document = HandwrittenPdf(page, 4 to "<<>>", 5 to "<</T(a)>>", 6 to "<<>>")
+
+		outlineOf(document.plain(unlisted = setOf(5, 6))).losesObjectsInUpdate shouldBe true
+		outlineOf(document.packed(apart = setOf(5, 6), renamed = 6 to 20)).losesObjectsInUpdate shouldBe true
+		outlineOf(document.plain(unlisted = setOf(5))).losesObjectsInUpdate shouldBe false
+		outlineOf(document.plain()).losesObjectsInUpdate shouldBe false
+	}
 
 	mapOf(
 		"no form" to (null to false),
@@ -113,7 +220,7 @@ class RepairedDocumentParserTest : FunSpec({
 			)
 
 			listOf(document.plain(), document.packed(), document.plain().cutShort()).forEach { bytes ->
-				RepairedDocumentParser(bytes).outline().isSigned shouldBe isSigned
+				outlineOf(bytes).isSigned shouldBe isSigned
 			}
 		}
 	}
@@ -128,7 +235,7 @@ class RepairedDocumentParserTest : FunSpec({
 			}
 		}.toByteArray()
 
-		shouldThrow<InvalidPasswordException> { RepairedDocumentParser(locked).outline() }
-		shouldThrow<IOException> { RepairedDocumentParser("%PDF-1.7".encodeToByteArray()).outline() }
+		shouldThrow<InvalidPasswordException> { outlineOf(locked) }
+		shouldThrow<IOException> { outlineOf("%PDF-1.7".encodeToByteArray()) }
 	}
 })

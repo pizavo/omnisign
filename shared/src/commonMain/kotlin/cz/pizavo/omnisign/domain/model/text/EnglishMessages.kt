@@ -286,8 +286,8 @@ internal object EnglishMessages {
 			"The document would take up too much memory, so it was not processed"
 		MessageKey.DOCUMENT_BREAKS_WHEN_CHANGED ->
 			"The PDF is damaged, usually because its end is cut off. It opens, but it would not open any more, or " +
-				"would lose pages, once a signature or a timestamp is added to it. Use an undamaged copy of the " +
-				"document"
+				"would lose pages, attachments or earlier signatures, once a signature or a timestamp is added to it. " +
+				"Use an undamaged copy of the document"
 		MessageKey.DOCUMENT_HAS_BYTES_BEFORE_PDF ->
 			"The file does not begin with the PDF: something else comes before it, such as text that a mail or a " +
 				"web server added. The document opens, but no signature or timestamp can be added to it. Use a copy " +

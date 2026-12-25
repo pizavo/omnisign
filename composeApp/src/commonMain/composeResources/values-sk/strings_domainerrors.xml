@@ -92,7 +92,7 @@
 	<string name="err_validation_remote_validation_failed">Vzdialená validácia zlyhala</string>
 	<string name="err_validation_invalid_document">Súbor sa nepodarilo prečítať: nie je to platný dokument PDF, je poškodený alebo je na jeho otvorenie potrebné heslo</string>
 	<string name="err_document_unpacks_too_large">Dokument by zabral príliš veľa pamäte, preto nebol spracovaný</string>
-	<string name="err_document_breaks_when_changed">Súbor PDF je poškodený, zvyčajne preto, že mu chýba koniec. Dá sa otvoriť, ale po pridaní podpisu alebo časovej pečiatky by sa už otvoriť nedal, alebo by prišiel o strany. Použite nepoškodenú kópiu dokumentu</string>
+	<string name="err_document_breaks_when_changed">Súbor PDF je poškodený, zvyčajne preto, že mu chýba koniec. Dá sa otvoriť, ale po pridaní podpisu alebo časovej pečiatky by sa už otvoriť nedal, alebo by prišiel o strany, prílohy alebo skoršie podpisy. Použite nepoškodenú kópiu dokumentu</string>
 	<string name="err_document_has_bytes_before_pdf">Súbor sa nezačína dokumentom PDF: predchádza mu niečo iné, napríklad text, ktorý pridal poštový alebo webový server. Dokument sa dá otvoriť, ale nemožno k nemu pridať podpis ani časovú pečiatku. Použite kópiu bez týchto údajov</string>
 	<string name="err_validation_policy_file_not_set">Je vybraná vlastná politika validácie, ale súbor politiky nie je nastavený</string>
 	<string name="err_validation_policy_file_unreadable">Súbor politiky '%1$s' neexistuje alebo ho nemožno prečítať</string>

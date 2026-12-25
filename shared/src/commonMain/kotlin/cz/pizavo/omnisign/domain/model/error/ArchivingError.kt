@@ -109,7 +109,7 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 	/**
 	 * The input is not a PDF: it carries no `%PDF-` header, so it is rejected before DSS is invoked
 	 * (`DocumentInputErrorDetector.looksLikePdf`), or it carries one and is too damaged to open
-	 * (`DocumentInputErrorDetector.isDamaged`), or it opens but would not any more, or would lose pages, once an
+	 * (`DocumentInputErrorDetector.isDamaged`), or it opens but would not any more, or would lose a part, once an
 	 * extension adds to it ([breaksWhenChanged]), or it has something else before that header, to which DSS adds
 	 * nothing ([bytesBeforePdf]). A document that opens and is unextendable for another reason surfaces as the
 	 * generic [ExtensionFailed] instead.
@@ -179,7 +179,7 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 		fun malformedPdf(details: String? = null, cause: Throwable? = null): MalformedDocument =
 			MalformedDocument(LocalizableText.of(MessageKey.ARCHIVING_MALFORMED_PDF), details, cause)
 
-		/** The input is a damaged PDF that opens, but would not any more, or would lose pages, once it is extended. */
+		/** The input is a damaged PDF that opens, but would not any more, or would lose a part, once it is extended. */
 		fun breaksWhenChanged(): MalformedDocument =
 			MalformedDocument(LocalizableText.of(MessageKey.DOCUMENT_BREAKS_WHEN_CHANGED))
 

@@ -38,7 +38,7 @@ private val logger = KotlinLogging.logger {}
  * A failure here is logged and gives `null`, which lets callers tell "did not reach the level" from "could
  * not be established". It does not tell whether the document is sound: DSS can fail on one that PDFBox
  * opens, but it also fails on one that nothing opens any more, so an operation that produced the document
- * has to ask [DocumentInputErrorDetector.opens] before it hands it out.
+ * has to ask [DocumentInputErrorDetector.keepsAll] before it hands it out.
  *
  * @param pdfBytes The document to inspect.
  * @param verifier The operation's certificate verifier, for its trust anchors; reduced to an offline

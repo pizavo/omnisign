@@ -200,9 +200,9 @@ class DssSigningRepository(
 	 *
 	 * Fails with [SigningError.MalformedDocument] before any key is looked up when the document has no PDF header,
 	 * when something else comes before that header ([DocumentInputErrorDetector.hasBytesBeforeHeader]), or when it
-	 * opens only because PDFBox repairs it and would not survive a signature
-	 * ([DocumentInputErrorDetector.losesObjectsInUpdate]). A signed document that does not open all the same is never
-	 * returned: signing fails with that error then too.
+	 * is damaged and would lose something to a signature ([DocumentInputErrorDetector.losesObjectsInUpdate]). A signed
+	 * document that lacks something of the original all the same is never returned
+	 * ([DocumentInputErrorDetector.keepsAll]): signing fails with that error then too.
 	 *
 	 * At B-LT and above, DSS covers the signatures the document already holds along with the new one, so these are
 	 * looked at before any key is looked up. Signing fails with [SigningError.EarlierCertificateExpired] then when DSS
@@ -385,11 +385,11 @@ class DssSigningRepository(
 						signedDocument.openStream().use { it.readAllBytes() }
 					}
 					
-					val created =
-						readCreatedSignature(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
-					if (created == null && !documentInputErrorDetector.opens(outputBytes)) {
+					if (!documentInputErrorDetector.keepsAll(parameters.inputBytes, outputBytes)) {
 						return SigningError.breaksWhenChanged().left()
 					}
+					val created =
+						readCreatedSignature(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
 					val reachedLevel = created?.level
 					val fallsShort = reachedLevel == null || reachedLevel < effectiveLevel
 					val sanitized = warningSanitizer.sanitize(

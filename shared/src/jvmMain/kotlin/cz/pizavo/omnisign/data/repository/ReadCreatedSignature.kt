@@ -29,7 +29,7 @@ private val logger = KotlinLogging.logger {}
  * the signature alone, so a validation report of the document lists the signature under it.
  *
  * A failure here is logged, and `null` is returned. It does not tell whether the document is sound, so a
- * signing operation has to ask [DocumentInputErrorDetector.opens] before it hands the document out.
+ * signing operation has to ask [DocumentInputErrorDetector.keepsAll] before it hands the document out.
  *
  * @param pdfBytes The signed document.
  * @param verifier The signing operation's certificate verifier, for its trust anchors.

@@ -42,6 +42,22 @@ policy leaves EdDSA out, so such a key has no date and still makes a signature t
 user's own policy file, or else of the default policy, and `DssSigningRepository` adds the warning it
 gives.
 
+### What a damaged document would lose
+
+Signing and extending only append to a file, but what they append builds on what PDFBox makes of the
+file, and PDFBox repairs a damaged one silently. `DocumentInputErrorDetector` therefore looks twice.
+
+- Before the key or the timestamp server is asked, `RepairedDocumentParser` tells whether the document
+  would lose something. That is so when the file has a later state than the cross-reference PDFBox goes
+  by, when PDFBox found none and so missed the encryption or the last catalog, and when an object that
+  no cross-reference lists would have to share its number with a new one.
+- Afterwards `UpdateComparison` compares the result with the original, object by object. It does not
+  read one that is where it was. One that the update wrote anew has to have all its entries still, apart
+  from the few DSS and PDFBox set anew. When you make DSS set another entry of such an object, add it to
+  that list.
+
+The comparison sees the original as PDFBox does, so only the first look tells of what PDFBox misses.
+
 ## Validating, end to end
 
 <Diagram source={validationFlow} />

@@ -116,7 +116,7 @@ sealed interface SigningError : OperationError, LocalizableError {
 	/**
 	 * The input is not a PDF: it carries no `%PDF-` header, so it is rejected before DSS is invoked
 	 * (`DocumentInputErrorDetector.looksLikePdf`), or it carries one and is too damaged to open
-	 * (`DocumentInputErrorDetector.isDamaged`), or it opens but would not any more, or would lose pages, once a
+	 * (`DocumentInputErrorDetector.isDamaged`), or it opens but would not any more, or would lose a part, once a
 	 * signature is added to it ([breaksWhenChanged]), or it has something else before that header, to which DSS adds
 	 * nothing ([bytesBeforePdf]). A document that opens and is unsignable for another reason surfaces as the generic
 	 * [SigningFailed] instead.
@@ -335,7 +335,7 @@ sealed interface SigningError : OperationError, LocalizableError {
 		fun malformedDocument(details: String? = null, cause: Throwable? = null): MalformedDocument =
 			MalformedDocument(LocalizableText.of(MessageKey.SIGNING_MALFORMED_PDF), details, cause)
 
-		/** The input is a damaged PDF that opens, but would not any more, or would lose pages, once it is signed. */
+		/** The input is a damaged PDF that opens, but would not any more, or would lose a part, once it is signed. */
 		fun breaksWhenChanged(): MalformedDocument =
 			MalformedDocument(LocalizableText.of(MessageKey.DOCUMENT_BREAKS_WHEN_CHANGED))
 

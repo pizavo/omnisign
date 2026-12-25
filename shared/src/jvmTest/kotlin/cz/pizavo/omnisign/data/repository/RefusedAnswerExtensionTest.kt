@@ -78,14 +78,22 @@ class RefusedAnswerExtensionTest : FunSpec({
 	fun lists(case: Case, age: Int, until: Date = lab.day(30)): List<ByteArray> =
 		listOf(case.issuer, root, tsaRoot).map { lab.revocationList(it, age, until = until) }
 
-	/** The parameters to extend the only document there is to [level]. */
-	fun parameters(level: SignatureLevel, tsa: LocalTestTsa, vararg inputs: ByteArray): ArchivingParameters {
+	/**
+	 * The parameters to extend [document] to [level], which give [judgedAs] instead when an extension reads its input
+	 * for the last time.
+	 */
+	fun parameters(
+		level: SignatureLevel,
+		tsa: LocalTestTsa,
+		document: ByteArray,
+		judgedAs: ByteArray,
+	): ArchivingParameters {
 		val config = GlobalConfig(
 			validation = ValidationConfig(useEuLotl = false),
 			timestampServer = TimestampServerConfig(url = tsa.url),
 		)
 		return mockk {
-			every { inputBytes } returnsMany inputs.toList()
+			every { inputBytes } returnsMany List(7) { document } + judgedAs
 			every { inputName } returns "document.pdf"
 			every { targetLevel } returns level
 			every { resolvedConfig } returns ResolvedConfig.resolve(config, null, null).shouldBeRight()
@@ -104,7 +112,7 @@ class RefusedAnswerExtensionTest : FunSpec({
 		judgedAs: ByteArray = document,
 	): ArchivingResult = LocalTestTsa.start(stamper.p12, lab.password).use { tsa ->
 		lab.archiving(*trusted, services = services)
-			.extendDocument(parameters(level, tsa, document, document, judgedAs)).shouldBeRight()
+			.extendDocument(parameters(level, tsa, document, judgedAs)).shouldBeRight()
 	}
 
 	/** The certificates this result says no revocation data could be retrieved for. */

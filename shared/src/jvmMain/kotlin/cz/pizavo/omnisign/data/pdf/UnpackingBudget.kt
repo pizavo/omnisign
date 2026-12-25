@@ -7,6 +7,7 @@ import eu.europa.esig.dss.spi.DSSUtils
 import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.withContext
 import org.apache.pdfbox.cos.COSName
+import org.apache.pdfbox.cos.COSObjectKey
 
 /**
  * Holds what one document takes up in memory to [limits]: what PDFBox unpacks, the objects it builds, and what DSS
@@ -26,6 +27,7 @@ import org.apache.pdfbox.cos.COSName
 class UnpackingBudget(private val limits: UnpackingLimits) {
 
 	private val counted = mutableSetOf<String>()
+	private val unlistedByState = mutableMapOf<String, Set<COSObjectKey>>()
 	private var unpacked = 0L
 	private var copied = 0L
 	private var lastCopies: Any? = null
@@ -87,15 +89,17 @@ class UnpackingBudget(private val limits: UnpackingLimits) {
 	 * Refuse [document], which is about to be opened, if its objects take more memory than they may, unless they have
 	 * been counted. Once anything went over a limit, every document is refused.
 	 *
+	 * @return The objects that the document refers to and has, but that no cross-reference lists
+	 *   ([CountingParser.count]).
 	 * @throws ObjectsTooLargeException When it is refused.
 	 */
-	fun countObjects(document: DSSDocument) {
+	fun countObjects(document: DSSDocument): Set<COSObjectKey> {
 		if (exceeded) throw ObjectsTooLargeException()
 		val state = document.getDigestValue(DigestAlgorithm.SHA256).toHexString()
-		if (state in counted) return
-		val pdf = (document as? InMemoryDocument)?.bytes ?: DSSUtils.toByteArray(document)
-		countAlone { CountingParser(pdf, it).count() }
-		counted += state
+		return unlistedByState.getOrPut(state) {
+			val pdf = (document as? InMemoryDocument)?.bytes ?: DSSUtils.toByteArray(document)
+			countAlone { CountingParser(pdf, it).count() }
+		}
 	}
 
 	/**

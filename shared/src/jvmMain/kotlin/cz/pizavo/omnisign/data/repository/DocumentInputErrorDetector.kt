@@ -1,8 +1,11 @@
 package cz.pizavo.omnisign.data.repository
 
+import cz.pizavo.omnisign.data.pdf.CountingParser
 import cz.pizavo.omnisign.data.pdf.DocumentOutline
+import cz.pizavo.omnisign.data.pdf.ObjectMeter
 import cz.pizavo.omnisign.data.pdf.RepairedDocumentParser
 import cz.pizavo.omnisign.data.pdf.UnpackingBudget
+import cz.pizavo.omnisign.data.pdf.UpdateComparison
 import cz.pizavo.omnisign.data.pdf.WorkCheckingBytes
 import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.pades.exception.InvalidPasswordException
@@ -10,11 +13,13 @@ import eu.europa.esig.dss.pades.exception.ProtectedDocumentException
 import eu.europa.esig.dss.spi.exception.IllegalInputException
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.cos.COSName
+import org.apache.pdfbox.cos.COSObjectKey
 import org.apache.pdfbox.io.RandomAccessRead
 import org.apache.pdfbox.pdfparser.PDFParser
 import org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException as PdfBoxInvalidPasswordException
 import org.apache.pdfbox.pdmodel.encryption.StandardSecurityHandler
 import java.io.IOException
+import java.util.Arrays
 
 /**
  * Classifies input-document failures that arise during a PAdES operation (signing, extension or
@@ -128,9 +133,9 @@ class DocumentInputErrorDetector {
 		hasInputOutputError(exception) && openingFailure(bytes) is IOException
 
 	/**
-	 * Whether the PDF [bytes] opens only because PDFBox repairs it, and would lose objects to what signing or
-	 * extending appends to it, so that the result would not open or would lack pages (see [RepairedDocumentParser]).
-	 * Ask before anything is spent on such an operation.
+	 * Whether the PDF [bytes] is damaged in such a way that it opens, but would lose something of what it has once
+	 * signing or extending appends to it: pages, attachments, earlier signatures or its encryption (see
+	 * [RepairedDocumentParser]). Ask before anything is spent on such an operation, and [keepsAll] once it is done.
 	 *
 	 * It is `false` for a document that cannot be opened at all. The operation then fails, and [isEncrypted] and
 	 * [isDamaged] tell why.
@@ -145,19 +150,40 @@ class DocumentInputErrorDetector {
 	 * would throw once it goes over one of them.
 	 */
 	internal fun outline(bytes: ByteArray): DocumentOutline {
-		UnpackingBudget.current?.countObjects(InMemoryDocument(bytes))
+		val unlisted = unlistedObjectsIn(bytes)
 		return try {
-			RepairedDocumentParser(bytes).outline()
+			RepairedDocumentParser(bytes, unlisted).outline()
 		} catch (_: IOException) {
 			DocumentOutline(losesObjectsInUpdate = false, isSigned = false)
 		}
 	}
 
 	/**
-	 * Whether PDFBox can open [bytes], a document that signing or extending has made. DSS writes one without reading it
-	 * back, so an operation that cannot tell what is in it has to ask this before it hands it out.
+	 * Whether [changed], which signing or extending has made of the PDF [original] by appending to it, opens and still
+	 * has all that the original has ([UpdateComparison]). DSS writes such a document without reading it back, so ask
+	 * this before one is handed out or takes the place of the original, whatever [losesObjectsInUpdate] has said.
+	 *
+	 * This counts towards the limits of the operation, as [outline] does.
 	 */
-	fun opens(bytes: ByteArray): Boolean = openingFailure(bytes) == null
+	fun keepsAll(original: ByteArray, changed: ByteArray): Boolean {
+		if (Arrays.mismatch(original, changed) in original.indices) return false
+		val unlisted = unlistedObjectsIn(original)
+		UnpackingBudget.current?.countObjects(InMemoryDocument(changed))
+		return try {
+			PDFParser(WorkCheckingBytes(original)).parse().use { before ->
+				PDFParser(WorkCheckingBytes(changed)).parse().use { after ->
+					UpdateComparison(before.document, after.document, unlisted).keepsAll()
+				}
+			}
+		} catch (_: IOException) {
+			false
+		}
+	}
+
+	/** The objects that the PDF [bytes] refers to and has, but that no cross-reference lists ([CountingParser]). */
+	private fun unlistedObjectsIn(bytes: ByteArray): Set<COSObjectKey> =
+		UnpackingBudget.current?.countObjects(InMemoryDocument(bytes))
+			?: CountingParser(bytes, ObjectMeter(Long.MAX_VALUE)).count()
 
 	/** Whether [exception], or any exception in its cause chain, is an `IOException`. */
 	private fun hasInputOutputError(exception: Throwable): Boolean =

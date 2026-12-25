@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.repository
 
+import cz.pizavo.omnisign.data.pdf.HandwrittenPdf
 import cz.pizavo.omnisign.data.pdf.UnpackingBudget
 import cz.pizavo.omnisign.data.pdf.UnpackingLimits
 import eu.europa.esig.dss.model.DSSException
@@ -186,11 +187,56 @@ class DocumentInputErrorDetectorTest : FunSpec({
 		budget.exceeded.shouldBeTrue()
 	}
 
-	test("a document opens when PDFBox can read it without a password") {
-		detector.opens(soundPdf).shouldBeTrue()
-		listOf(damagedPdf, text, ByteArray(0), forPassword, forCertificate).forEach { bytes ->
-			detector.opens(bytes).shouldBeFalse()
+	/** [document] with an update to its catalog at its end. */
+	fun updated(document: ByteArray): ByteArray = ByteArrayOutputStream().also { out ->
+		Loader.loadPDF(document).use {
+			it.documentCatalog.language = "en"
+			it.documentCatalog.cosObject.isNeedToBeUpdated = true
+			it.saveIncremental(out)
 		}
+	}.toByteArray()
+
+	test("a document keeps all it has when something is only added to it, and it still opens") {
+		val cutShort = soundPdf.copyOf(soundPdf.toString(Charsets.ISO_8859_1).lastIndexOf("startxref"))
+
+		detector.keepsAll(soundPdf, updated(soundPdf)).shouldBeTrue()
+		detector.keepsAll(cutShort, updated(cutShort)).shouldBeFalse()
+		detector.keepsAll(soundPdf, soundPdf.copyOf(soundPdf.size - 7)).shouldBeFalse()
+		listOf(0, 8).forEach { place ->
+			detector.keepsAll(soundPdf, updated(soundPdf).also { it[place] = 'x'.code.toByte() }).shouldBeFalse()
+		}
+		listOf(damagedPdf, text, ByteArray(0), forPassword, forCertificate).forEach { bytes ->
+			detector.keepsAll(bytes, bytes).shouldBeFalse()
+		}
+	}
+
+	test("an object that no cross-reference lists counts in an operation and outside of one") {
+		val lacking = HandwrittenPdf(3 to "<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]/X 5 0 R>>", 5 to "<</T(a)>>")
+			.plain(unlisted = setOf(5))
+		val taken = HandwrittenPdf.rewritten(
+			lacking + "5 0 obj\n<</T(b)>>\nendobj\n".encodeToByteArray(), forgotten = emptySet(),
+		)
+		val budget = UnpackingBudget(UnpackingLimits(stream = 1_000_000, together = 1_000_000, objects = 1_000_000))
+
+		detector.losesObjectsInUpdate(lacking).shouldBeTrue()
+		detector.keepsAll(lacking, taken).shouldBeFalse()
+		budget.during { detector.losesObjectsInUpdate(lacking) }.shouldBeTrue()
+		budget.during { detector.keepsAll(lacking, taken) }.shouldBeFalse()
+	}
+
+	test("looking whether a document keeps all takes from the limits of its operation") {
+		val long = PDDocument().use { document ->
+			repeat(500) { document.addPage(PDPage()) }
+			ByteArrayOutputStream().also { document.save(it) }.toByteArray()
+		}
+		shouldThrow<DocumentTooCostlyError> {
+			DocumentWork(DocumentWorkLimits(Duration.ZERO), WorkClock()).run { detector.keepsAll(long, updated(long)) }
+		}
+		val counted = UnpackingBudget(UnpackingLimits(stream = 1_000_000, together = 1_000_000, objects = 1_000_000))
+		counted.during { detector.keepsAll(soundPdf, updated(soundPdf)) }.shouldBeTrue()
+		val budget = UnpackingBudget(UnpackingLimits(stream = 1_000_000, together = 1_000_000, objects = 100))
+		runCatching { budget.during { detector.keepsAll(soundPdf, updated(soundPdf)) } }
+		budget.exceeded.shouldBeTrue()
 	}
 
 	test("looking at a document again takes computing time from the limit of its operation") {

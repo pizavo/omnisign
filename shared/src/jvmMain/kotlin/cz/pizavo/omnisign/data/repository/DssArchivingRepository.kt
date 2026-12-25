@@ -153,9 +153,9 @@ class DssArchivingRepository(
 	 * signature that verifies is refused before the timestamp server is asked for anything, too.
 	 *
 	 * So is one with something else before its PDF header ([DocumentInputErrorDetector.hasBytesBeforeHeader]), and one
-	 * that opens only because PDFBox repairs it and would not survive the extension
-	 * ([DocumentInputErrorDetector.losesObjectsInUpdate]). An extended document that does not open all the same is
-	 * never returned, as renewal puts what it gets in the place of the user's file.
+	 * that is damaged and would lose something to the extension ([DocumentInputErrorDetector.losesObjectsInUpdate]).
+	 * An extended document that lacks something of the original all the same is never returned
+	 * ([DocumentInputErrorDetector.keepsAll]), as renewal puts what it gets in the place of the user's file.
 	 *
 	 * The trust anchors are read before the document is parsed or the timestamp server is asked for
 	 * anything. An extension without the certificates the user trusts would leave out the revocation data
@@ -228,12 +228,12 @@ class DssArchivingRepository(
 				val outputBytes = withContext(Dispatchers.IO) {
 					extendedDocument.openStream().use { it.readAllBytes() }
 				}
+				if (!documentInputErrorDetector.keepsAll(parameters.inputBytes, outputBytes)) {
+					return ArchivingError.breaksWhenChanged().left()
+				}
 				val achieved = readPadesLevel(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory(), broken)
 				val reached = achieved
 					?: readLevelOfAdditions(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory(), broken)
-				if (reached == null && !documentInputErrorDetector.opens(outputBytes)) {
-					return ArchivingError.breaksWhenChanged().left()
-				}
 				if (parameters.targetLevel == SignatureLevel.PADES_BASELINE_T &&
 					losesLongTermData(held, outputBytes, verifier)
 				) {

@@ -194,6 +194,10 @@ itself ages. In a document with several signatures, one that is lost, or that ca
 today, does not stand in the way of the others: the output is kept when it helped them, took nothing
 from any signature, and hides no gap that a later run could still close.
 
+The output must also still hold everything the original does: its pages, its attachments, all of its
+signatures and its encryption. A damaged file that would lose something is reported as an error and
+stays as it was. Put an undamaged copy in its place.
+
 Terminal files are counted separately from errors, and do not make a run unsuccessful. Nothing
 failed, and treating them as failures would leave the run permanently reporting itself as broken over
 something no run can fix — including the staleness warning, which would then never clear.

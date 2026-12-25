@@ -1,0 +1,324 @@
+package cz.pizavo.omnisign.data.repository
+
+import cz.pizavo.omnisign.data.pdf.DocumentOutline
+import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
+import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
+import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel.PADES_BASELINE_B
+import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel.PADES_BASELINE_LT
+import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel.PADES_BASELINE_LTA
+import cz.pizavo.omnisign.domain.model.error.ArchivingError
+import cz.pizavo.omnisign.domain.model.error.SigningError
+import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
+import cz.pizavo.omnisign.domain.model.parameters.VisibleSignatureParameters
+import cz.pizavo.omnisign.domain.model.result.ArchivingResult
+import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.result.RenewFileStatus
+import cz.pizavo.omnisign.domain.model.result.SigningResult
+import cz.pizavo.omnisign.e2e.TestPki
+import io.kotest.assertions.arrow.core.shouldBeLeft
+import io.kotest.assertions.arrow.core.shouldBeRight
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.engine.spec.tempdir
+import io.kotest.inspectors.forAll
+import io.kotest.matchers.collections.shouldContainAll
+import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.spyk
+import org.apache.pdfbox.Loader
+import org.apache.pdfbox.pdfwriter.compress.CompressParameters
+import org.apache.pdfbox.pdmodel.PDDocument
+import org.apache.pdfbox.pdmodel.PDDocumentNameDictionary
+import org.apache.pdfbox.pdmodel.PDEmbeddedFilesNameTreeNode
+import org.apache.pdfbox.pdmodel.PDPage
+import org.apache.pdfbox.pdmodel.PDPageContentStream
+import org.apache.pdfbox.pdmodel.common.filespecification.PDComplexFileSpecification
+import org.apache.pdfbox.pdmodel.common.filespecification.PDEmbeddedFile
+import org.apache.pdfbox.pdmodel.encryption.AccessPermission
+import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy
+import org.apache.pdfbox.pdmodel.font.PDType1Font
+import org.apache.pdfbox.pdmodel.font.Standard14Fonts
+import org.apache.pdfbox.text.PDFTextStripper
+import java.io.ByteArrayOutputStream
+import java.io.File
+import kotlin.time.Duration.Companion.minutes
+
+/**
+ * Verifies that signing, extending and renewing keep all that a damaged document holds: its pages, its attachments,
+ * its earlier signatures and its encryption. A document that opens whole and would lose a part to the operation is
+ * refused before the key is used and before the timestamp server is asked for anything, and its file stays as it is.
+ */
+class LosingDocumentTest : FunSpec({
+
+	timeout = 5.minutes.inWholeMilliseconds
+
+	val scene = autoClose(LoopbackSigning(tempdir()))
+	val first = scene.signer("A First")
+	val second = scene.signer("B Second")
+	val config = ResolvedConfig.resolve(scene.global(), null, null).shouldBeRight()
+
+	/** This document as [change] leaves it, written with its objects packed as [how] says. */
+	fun PDDocument.written(how: CompressParameters = CompressParameters.NO_COMPRESSION): ByteArray =
+		use { ByteArrayOutputStream().also { out -> it.save(out, how) }.toByteArray() }
+
+	/** A document of two pages with a text each and two attachments, with its objects packed as [how] says. */
+	fun document(how: CompressParameters = CompressParameters.NO_COMPRESSION): ByteArray = PDDocument().run {
+		listOf("first", "second").forEach { text ->
+			val page = PDPage().also(::addPage)
+			PDPageContentStream(this, page).use {
+				it.beginText()
+				it.setFont(PDType1Font(Standard14Fonts.FontName.HELVETICA), 12f)
+				it.showText("The $text page")
+				it.endText()
+			}
+		}
+		val files = listOf("a.txt", "b.txt").associateWith { name ->
+			PDComplexFileSpecification().apply {
+				file = name
+				embeddedFile = PDEmbeddedFile(this@run, "What is in $name".byteInputStream())
+			}
+		}
+		documentCatalog.names = PDDocumentNameDictionary(documentCatalog).apply {
+			embeddedFiles = PDEmbeddedFilesNameTreeNode().apply { names = files }
+		}
+		written(how)
+	}
+
+	/** What somebody who opens this document finds in it, one line for each part. */
+	fun ByteArray.parts(): List<String> = Loader.loadPDF(this).use { document ->
+		val texts = (1..document.numberOfPages).map { page ->
+			PDFTextStripper().apply { startPage = page; endPage = page }.getText(document).trim()
+		}
+		val files = document.documentCatalog.names?.embeddedFiles?.names.orEmpty().map { (name, file) ->
+			"$name: ${file?.embeddedFile?.toByteArray()?.decodeToString()}"
+		}
+		val signatures = document.signatureDictionaries
+			.map { "${it.byteRange.toList()} ${it.contents.toHexString()}" }
+		listOf(texts, files, signatures, listOf("encrypted: ${document.isEncrypted}")).flatten()
+	}
+
+	/** This document with [change] made to its text, each byte of which is one character. */
+	fun ByteArray.changed(change: (String) -> String): ByteArray =
+		change(toString(Charsets.ISO_8859_1)).toByteArray(Charsets.ISO_8859_1)
+
+	/** Where this document says that its cross-reference is. */
+	fun ByteArray.start(): Int =
+		toString(Charsets.ISO_8859_1).substringAfterLast("startxref").trim().substringBefore('\n').trim().toInt()
+
+	/** This document with [place] as the one where it says that its cross-reference is. */
+	fun ByteArray.startingAt(place: Int): ByteArray = changed { text ->
+		text.substringBeforeLast("startxref") + "startxref\n$place\n%%EOF\n"
+	}
+
+	/** This document without the last [count] rows of its last cross-reference table. */
+	fun ByteArray.withoutLastRows(count: Int): ByteArray = changed { text ->
+		val place = text.lastIndexOf("\nxref\n") + 1
+		val trailer = text.indexOf("trailer", place)
+		val rows = text.substring(place, trailer)
+		val head = Regex("""(?m)^(\d+) (\d+)\r?\n(?=\d{10} )""").findAll(rows).last()
+		val (number, listed) = head.destructured
+		text.substring(0, place) + rows.substring(0, head.range.first) + "$number ${listed.toInt() - count}\n" +
+			rows.substring(head.range.last + 1).dropLast(20 * count) + text.substring(trailer)
+	}
+
+	/** This document with so much after its end that the end is not found. */
+	fun ByteArray.withLongTail(): ByteArray = this + ByteArray(3_000) { 'x'.code.toByte() }
+
+	/** This document as only its owner may change it, although anybody can open it. */
+	fun ByteArray.ofOwner(): ByteArray = Loader.loadPDF(this).run {
+		protect(StandardProtectionPolicy("owner", "", AccessPermission()).apply { encryptionKeyLength = 128 })
+		written()
+	}
+
+	/** What [signer] signing [document] at [level] gives, with a [look] if any, when [detector] is asked about it. */
+	suspend fun sign(
+		document: ByteArray,
+		signer: TestPki.Leaf = first,
+		level: SignatureLevel = PADES_BASELINE_B,
+		detector: DocumentInputErrorDetector = DocumentInputErrorDetector(),
+		look: VisibleSignatureParameters? = null,
+	): OperationResult<SigningResult> =
+		scene.signing(signer, scene.trusting(scene.signerCa, scene.timestampCa), detector = detector)
+			.signDocument(scene.parameters(signer, level, document, config).copy(visibleSignature = look))
+
+	/** This document once [signer] has signed it at [level]. */
+	suspend fun ByteArray.signedBy(signer: TestPki.Leaf, level: SignatureLevel = PADES_BASELINE_B): ByteArray =
+		sign(this, signer, level).shouldBeRight().outputBytes
+
+	/** What extending [document] to [level] gives when [detector] is asked about it. */
+	suspend fun extend(
+		document: ByteArray,
+		level: SignatureLevel,
+		detector: DocumentInputErrorDetector = DocumentInputErrorDetector(),
+	): OperationResult<ArchivingResult> =
+		scene.archiving(scene.trusting(scene.signerCa, scene.timestampCa), detector = detector)
+			.extendDocument(ArchivingParameters(document, "contract.pdf", level, config))
+
+	/** Check that [operation] opens no token and asks for no timestamp. */
+	suspend fun spendingNothing(operation: suspend () -> Unit) {
+		val before = scene.tokensOpened.get() to scene.tsa.requestedDigests.size
+		operation()
+		scene.tokensOpened.get() to scene.tsa.requestedDigests.size shouldBe before
+	}
+
+	val plain = document()
+
+	/** What becomes of a document whose last table lists all but its last objects, which are attachments. */
+	val withoutRows = listOf(3, 4).associate { "a table that lacks its last $it rows" to plain.withoutLastRows(it) }
+
+	/** A signed document whose last table does not list all of its validation data. */
+	val withoutData: suspend () -> ByteArray = { plain.signedBy(first, PADES_BASELINE_LT).withoutLastRows(2) }
+
+	/**
+	 * Documents that were signed and damaged since, all of which open as if nothing were missing, and what a renewal
+	 * says of each. It sees no signature in the state before the first, and a broken one where its bytes are damaged.
+	 */
+	val damaged = mapOf<String, Pair<RenewFileStatus.Status, suspend () -> ByteArray>>(
+		"an encryption that a long tail hides" to
+			(RenewFileStatus.Status.ERROR to { plain.ofOwner().signedBy(first).withLongTail() }),
+		"an older revision named near its place" to (
+			RenewFileStatus.Status.ERROR to {
+				val older = plain.signedBy(first)
+				older.signedBy(second, PADES_BASELINE_LT).startingAt(older.start() + 3)
+			}
+		),
+		"an older revision named in its place" to (
+			RenewFileStatus.Status.ERROR to {
+				val older = plain.signedBy(first)
+				older.signedBy(second, PADES_BASELINE_LT).startingAt(older.start())
+			}
+		),
+		"a wrong place that is nearest to the first revision" to (
+			RenewFileStatus.Status.SKIPPED to
+				{ plain.signedBy(first).signedBy(second, PADES_BASELINE_LT).startingAt(17) }
+		),
+		"a table that lacks the last rows of the signature" to
+			(RenewFileStatus.Status.UNRECOVERABLE to { plain.signedBy(first).withoutLastRows(2) }),
+		"a table that lacks the last rows of its validation data" to
+			(RenewFileStatus.Status.ERROR to withoutData),
+	)
+
+	/** A detector that says of no document that it would lose something, for one that nobody foresaw. */
+	val unaware = spyk<DocumentInputErrorDetector>().also {
+		every { it.outline(any()) } returns DocumentOutline(losesObjectsInUpdate = false, isSigned = true)
+	}
+
+	/** What renewing the file of [document] gives when [detector] is asked about it, and what is in the file then. */
+	suspend fun renewed(
+		document: ByteArray,
+		detector: DocumentInputErrorDetector = DocumentInputErrorDetector(),
+	): Pair<RenewFileStatus, ByteArray> {
+		val file = File(tempdir(), "contract.pdf").apply { writeBytes(document) }
+		val trust = scene.trusting(scene.signerCa, scene.timestampCa)
+		val outcome = scene.renewing(file) { scene.archiving(trust, configuration = it, detector = detector) }()
+			.shouldNotBeNull().jobs.single().files.single()
+		return outcome to file.readBytes()
+	}
+
+	withoutRows.forEach { (name, document) ->
+		test("a document with $name opens whole and is signed at no level") {
+			document.parts() shouldBe plain.parts()
+
+			spendingNothing {
+				SignatureLevel.entries.forAll { level ->
+					sign(document, level = level).shouldBeLeft() shouldBe SigningError.breaksWhenChanged()
+				}
+			}
+		}
+	}
+
+	damaged.forEach { (name, expected) ->
+		val (status, documentWithIt) = expected
+
+		test("a signed document with $name is not signed again, nor extended") {
+			val document = documentWithIt()
+
+			spendingNothing {
+				SignatureLevel.entries.forAll { level ->
+					sign(document, second, level).shouldBeLeft() shouldBe SigningError.breaksWhenChanged()
+				}
+				SignatureLevel.entries.drop(1).forAll { level ->
+					extend(document, level).shouldBeLeft() shouldBe ArchivingError.breaksWhenChanged()
+				}
+			}
+		}
+
+		test("a renewal leaves the file of a document with $name as it is") {
+			val document = documentWithIt()
+
+			spendingNothing {
+				val (outcome, left) = renewed(document)
+
+				outcome.status shouldBe status
+				if (status == RenewFileStatus.Status.ERROR) {
+					outcome.message shouldBe ArchivingError.breaksWhenChanged().message
+				}
+				left shouldBe document
+			}
+		}
+	}
+
+	test("a document that lacks a part once it is signed or extended is not handed out, though nobody foresaw it") {
+		withoutRows.values.forAll { document ->
+			listOf(PADES_BASELINE_B, PADES_BASELINE_LT).forAll { level ->
+				sign(document, level = level, detector = unaware).shouldBeLeft() shouldBe
+					SigningError.breaksWhenChanged()
+			}
+		}
+		val extended = withoutData()
+		extend(extended, PADES_BASELINE_LTA, unaware).shouldBeLeft() shouldBe ArchivingError.breaksWhenChanged()
+
+		val (outcome, left) = renewed(extended, unaware)
+		outcome.status shouldBe RenewFileStatus.Status.ERROR
+		outcome.message shouldBe ArchivingError.breaksWhenChanged().message
+		left shouldBe extended
+	}
+
+	/** This document with a comment after its first line, so that every place it names is a few bytes off. */
+	fun ByteArray.withOffsetsOff(): ByteArray = changed { it.replaceFirst("\n", "\n%moved\n") }
+
+	/** This document with a row in the middle of its table that says its object is gone. */
+	fun ByteArray.withoutRow(number: Int): ByteArray = changed { text ->
+		val rows = Regex("""\d{10} \d{5} n""").findAll(text).toList()
+		text.replaceRange(rows[number].range, "0000000000 65535 f")
+	}
+
+	val packed = document(CompressParameters.DEFAULT_COMPRESSION)
+
+	mapOf(
+		"nothing wrong" to plain,
+		"packed objects" to packed,
+		"places that are a few bytes off" to plain.withOffsetsOff(),
+		"packed objects and places that are a few bytes off" to packed.withOffsetsOff(),
+		"a wrong number of objects" to plain.changed { it.replace(Regex("/Size \\d+"), "/Size 3") },
+		"a few bytes after its end" to plain + "more".encodeToByteArray(),
+		"packed objects and a few bytes after its end" to packed + "more".encodeToByteArray(),
+		"a wrong place for its only table" to plain.startingAt(17),
+		"packed objects and a wrong place for its only table" to packed.startingAt(17),
+		"no end" to plain.changed { it.substringBeforeLast("startxref") },
+		"a table that lacks a row in the middle" to plain.withoutRow(8),
+		"an encryption" to plain.ofOwner(),
+	).forEach { (name, document) ->
+		test("a document with $name keeps all its parts while it is signed twice, once visibly, and extended") {
+			val look = VisibleSignatureParameters(x = 20f, y = 20f, width = 200f, height = 60f)
+			document.parts().take(4) shouldBe plain.parts().take(4)
+
+			val signed = sign(document, first, PADES_BASELINE_LT, look = look).shouldBeRight().outputBytes
+			signed.parts() shouldContainAll document.parts()
+			val signedTwice = signed.signedBy(second)
+			signedTwice.parts() shouldContainAll signed.parts()
+			val extended = extend(signedTwice, PADES_BASELINE_LTA).shouldBeRight().outputBytes
+
+			extended.parts() shouldContainAll signedTwice.parts()
+		}
+	}
+
+	test("a renewal keeps all parts of a document whose places are a few bytes off") {
+		val document = plain.withOffsetsOff().signedBy(first)
+
+		val (outcome, renewed) = renewed(document)
+
+		outcome.status shouldBe RenewFileStatus.Status.RENEWED
+		renewed.parts() shouldContainAll document.parts()
+	}
+})
