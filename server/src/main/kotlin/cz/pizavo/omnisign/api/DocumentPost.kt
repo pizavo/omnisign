@@ -12,7 +12,8 @@ import org.koin.ktor.ext.inject
  * Before the body is read, a request is refused when [operation] is disabled ([requireOperation]), when it names a
  * profile in its query string ([requireNoQueryProfile]), and when its client, or all clients together, already have as
  * many documents at the server as they may. Only that last check gives it one of the [DocumentRequestPlaces], so a
- * request refused by another, or for want of a sign-in, never takes one. The place is given back when [handler] ends.
+ * request refused by another, or for want of a sign-in, never takes one. The place is given back when [handler] has
+ * ended and the answer has gone out to the client ([AnswerDelivery]).
  *
  * @param path The route's path.
  * @param operation The operation the route belongs to.
@@ -26,6 +27,6 @@ fun Route.documentPost(path: String, operation: AllowedOperation, handler: suspe
 	post(path) {
 		if (!call.requireOperation(operation, serverConfig)) return@post
 		if (!call.requireNoQueryProfile()) return@post
-		places.hold(call.clientKey()) { handler() }
+		places.hold(call.clientKey(), answer = AnswerDelivery.of(call)?.ended) { handler() }
 	}
 }

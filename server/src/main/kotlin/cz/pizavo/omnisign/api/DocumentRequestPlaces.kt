@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.api
 import cz.pizavo.omnisign.api.exception.ServerBusyException
 import cz.pizavo.omnisign.api.exception.TooManyDocumentRequestsException
 import cz.pizavo.omnisign.config.DocumentRequestsConfig
+import kotlinx.coroutines.Job
 
 /**
  * Admits the requests that carry a document, so many of one client and so many in all at a time, and refuses the rest
@@ -10,8 +11,9 @@ import cz.pizavo.omnisign.config.DocumentRequestsConfig
  *
  * An upload is written to the disk before its request gets its turn in the [DocumentOperationLimiter], which bounds
  * how many documents are worked on but not how many wait. A client that kept uploading faster than the server works
- * would fill the disk. A request therefore holds a place from before its upload is read until it is answered and its
- * file is deleted.
+ * would fill the disk. The answer in turn, which may be the signed document, stays in memory until the client has
+ * taken it. A request therefore holds a place from before its upload is read until its file is deleted and its answer
+ * has gone out.
  *
  * @param limits How many places there are, and how many of them one client may hold.
  */
@@ -23,20 +25,23 @@ class DocumentRequestPlaces(private val limits: DocumentRequestsConfig) {
 	private val places = HashMap<ClientKey, Int>()
 
 	/**
-	 * Run [request] in a place of [client]'s, and give the place back when it ends, however it ends.
+	 * Run [request] in a place of [client]'s, and give the place back once both it and [answer] have ended, however
+	 * they end. The caller does not wait for [answer].
 	 *
 	 * @param client Whom the place counts against (see [clientKey]).
+	 * @param answer Completes once the answer to the client has gone out or been given up. Without it, the place is
+	 *   given back when [request] ends.
 	 * @param request Reads the upload, handles it, answers and deletes it.
 	 * @return What [request] returns.
 	 * @throws TooManyDocumentRequestsException If [client] holds as many places as one client may.
 	 * @throws ServerBusyException If all clients together hold every place.
 	 */
-	suspend fun <T> hold(client: ClientKey, request: suspend () -> T): T {
+	suspend fun <T> hold(client: ClientKey, answer: Job? = null, request: suspend () -> T): T {
 		take(client)
 		try {
 			return request()
 		} finally {
-			giveBack(client)
+			if (answer == null) giveBack(client) else answer.invokeOnCompletion { giveBack(client) }
 		}
 	}
 

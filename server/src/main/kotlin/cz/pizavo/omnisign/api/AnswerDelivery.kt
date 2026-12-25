@@ -1,6 +1,8 @@
 package cz.pizavo.omnisign.api
 
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.netty.NettyApplicationCall
+import io.ktor.util.AttributeKey
 import io.netty.channel.ChannelHandlerContext
 import io.netty.channel.ChannelOutboundHandlerAdapter
 import io.netty.channel.ChannelPromise
@@ -60,9 +62,15 @@ internal class AnswerDelivery private constructor(
 
 	companion object {
 
+		private val KEY = AttributeKey<AnswerDelivery>("AnswerDelivery")
+
+		/** The one that follows the answer to [call], or `null` when none does. */
+		fun of(call: ApplicationCall): AnswerDelivery? = call.attributes.getOrNull(KEY)
+
 		/** Follow the answer to [call], which must not have been answered yet. */
 		fun watch(call: NettyApplicationCall): AnswerDelivery {
 			val delivery = AnswerDelivery(call)
+			call.attributes.put(KEY, delivery)
 			val context = call.context
 			context.executor().execute {
 				if (context.isRemoved) {

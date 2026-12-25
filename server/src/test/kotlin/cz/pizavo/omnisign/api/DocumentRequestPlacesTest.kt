@@ -87,6 +87,30 @@ class DocumentRequestPlacesTest : FunSpec({
 		places.placesByClient() shouldBe emptyMap()
 	}
 
+	test("a place whose answer is still on its way to the client comes back once that has ended too") {
+		val places = DocumentRequestPlaces(DocumentRequestsConfig(total = 3))
+		val held = mapOf(alice to 1)
+
+		val answer = Job()
+		places.hold(alice, answer) { "answered" } shouldBe "answered"
+		places.placesByClient() shouldBe held
+		answer.complete()
+		places.placesByClient() shouldBe emptyMap()
+
+		val refusal = Job()
+		shouldThrow<IllegalStateException> { places.hold(alice, refusal) { error("failed") } }
+		places.placesByClient() shouldBe held
+		refusal.complete()
+		places.placesByClient() shouldBe emptyMap()
+
+		val early = Job()
+		places.hold(alice, early) {
+			early.complete()
+			places.placesByClient()
+		} shouldBe held
+		places.placesByClient() shouldBe emptyMap()
+	}
+
 	test("a client gets a place again as soon as one of its others comes back") {
 		val places = DocumentRequestPlaces(DocumentRequestsConfig(total = 4, perClient = 2))
 		coroutineScope {

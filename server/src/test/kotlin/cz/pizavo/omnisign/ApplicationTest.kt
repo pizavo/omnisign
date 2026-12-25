@@ -23,7 +23,8 @@ import io.ktor.server.testing.*
 import kotlinx.serialization.json.Json
 
 /**
- * Verifies the Ktor application module bootstraps correctly and system routes respond, and that it
+ * Verifies the Ktor application module bootstraps correctly and system routes respond, that the plugins
+ * which free the server of what a client leaves unread stand around all others, and that the module
  * refuses to start with a `tls` block whose protocol versions the server cannot offer, or with a
  * `rateLimiting` zone that would refuse every request or limit none, or with a `documentRequests` limit
  * that would refuse every document, or with an `outboundProxy` block it cannot use.
@@ -50,6 +51,24 @@ class ApplicationTest : FunSpec({
 			}
 			val response = client.get("/api/v1/nonexistent")
 			response.status shouldBe HttpStatusCode.NotFound
+		}
+	}
+
+	test("unread answers are given up and unread bodies discarded around everything else a request goes through") {
+		testApplication {
+			lateinit var phases: List<String>
+			application {
+				module(
+					ServerConfig(
+						listen = ListenConfig(host = "127.0.0.1"),
+						cors = CorsConfig(allowedOrigins = listOf("*")),
+					),
+				)
+				phases = items.map { it.name }
+			}
+			startApplication()
+
+			phases.take(2) shouldBe listOf("UnreadAnswers", "UnreadBodies")
 		}
 	}
 

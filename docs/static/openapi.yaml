@@ -1454,10 +1454,11 @@ components:
       description: >
         Either the client has as many requests with a document under way as one client may have at once
         (`TOO_MANY_DOCUMENT_REQUESTS`; `documentRequests.perClient` in the server config, 50 by default),
-        counting those that are uploaded, that wait for their turn and that are worked on. The document was
-        not read. A client is the signed-in user or, without sign-in, an address as for the rate limit. Or
-        the rate limit is exceeded (`RATE_LIMIT_EXCEEDED`): 200 requests / 60 s by default, on a server whose
-        config has a `rateLimiting` block. `Retry-After` says when to send the request again.
+        counting those that are uploaded, that wait for their turn, that are worked on and whose answer is
+        still being sent. The document was not read. A client is the signed-in user or, without sign-in, an
+        address as for the rate limit. Or the rate limit is exceeded (`RATE_LIMIT_EXCEEDED`): 200 requests /
+        60 s by default, on a server whose config has a `rateLimiting` block. `Retry-After` says when to send
+        the request again.
       headers:
         Retry-After:
           schema:

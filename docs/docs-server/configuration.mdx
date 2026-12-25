@@ -303,9 +303,9 @@ turn rate limiting off, remove the block.
 ### `documentRequests`
 
 How many requests that carry a document the server handles at once: to validate, sign or timestamp one,
-or to inspect its timestamps. A request counts from the moment it arrives until it is answered, so while
-its document is uploaded, waits for its turn and is worked on. The limits always apply, with these
-values when the block is left out:
+or to inspect its timestamps. A request counts from the moment it arrives until its answer has gone out
+to the client, so while its document is uploaded, waits for its turn and is worked on, and while the
+answer is sent. The limits always apply, with these values when the block is left out:
 
 ```yaml
 documentRequests:
@@ -336,9 +336,10 @@ and `perClient` to at least that number, or some processors stay idle.
 Both values must be 1 or more, and `perClient` no larger than `total`. Any other value stops the server
 at startup with an error that names the key.
 
-**Slow uploads.** An upload may pause for a minute, and has to bring at least 1 KiB a second on average,
-or the server gives it up and answers `408` with `UPLOAD_TOO_SLOW`. The next request can then have its
-place.
+**Slow clients.** An upload may pause for a minute, and has to bring at least 1 KiB a second on average,
+or the server gives it up and answers `408` with `UPLOAD_TOO_SLOW`. The answer is given up in the same
+way when the client does not take it: each 64 KiB of it have to go out within a minute, or the server
+closes the connection, over HTTP/2 only the request's stream. The next request can then have the place.
 
 ### `auth`
 

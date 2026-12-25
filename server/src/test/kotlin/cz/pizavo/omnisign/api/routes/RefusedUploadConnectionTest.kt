@@ -79,7 +79,8 @@ import java.net.http.HttpResponse as JdkHttpResponse
  * Verifies on Netty what a document the server has no place for does to its connection: over HTTP/1.1 the refusal comes
  * while the document is still being sent, nothing of it is stored, and the connection serves the next request once the
  * rest has arrived; over HTTP/2 the rest of the document is not kept either, and the connection goes on serving. The
- * place of a client that hangs up in the middle of its upload comes back.
+ * place of a client that hangs up in the middle of its upload comes back, and that of an answer nobody reads yet stays
+ * taken.
  *
  * The same holds for every other answer that leaves some of the body unread: behind the server's own TLS connector, a
  * client may send the whole body before it looks at the answer, and the server keeps none of it. Nor does the server
@@ -112,14 +113,14 @@ class RefusedUploadConnectionTest : FunSpec({
 	beforeTest { bodies.clear() }
 
 	/**
-	 * Install the server with [config], the [places] and nothing that works on documents but [validate], and beside it
-	 * a route `/too-slow` that gives its upload up.
+	 * Install the server with [config], the [places] and nothing that works on documents but [validate], which gets the
+	 * name of a document and returns the one to report, and beside it a route `/too-slow` that gives its upload up.
 	 */
 	fun Application.documentServer(
 		config: ServerConfig,
 		places: DocumentRequestPlaces,
 		httpClientEngine: HttpClientEngine? = null,
-		validate: suspend () -> Unit = {},
+		validate: suspend (documentName: String) -> String = { it },
 	) {
 		intercept(ApplicationCallPipeline.Setup) {
 			if (call.request.local.method == HttpMethod.Post) bodies += call.request.receiveChannel()
@@ -127,9 +128,8 @@ class RefusedUploadConnectionTest : FunSpec({
 		module(config, secrets, httpClientEngine)
 		val validation = object : ValidationRepository {
 			override suspend fun validateDocument(parameters: ValidationParameters): OperationResult<ValidationReport> {
-				validate()
 				return ValidationReport(
-					documentName = parameters.inputName,
+					documentName = validate(parameters.inputName),
 					validationTime = Instant.parse("2026-01-01T00:00:00Z"),
 					overallResult = ValidationResult.NO_SIGNATURES,
 					signatures = emptyList(),
@@ -370,9 +370,10 @@ class RefusedUploadConnectionTest : FunSpec({
 		val mayAnswer = CompletableDeferred<Unit>()
 		withTlsTestServer(
 			application = {
-				documentServer(tlsConfig, DocumentRequestPlaces(tlsConfig.documentRequests)) {
+				documentServer(tlsConfig, DocumentRequestPlaces(tlsConfig.documentRequests)) { name ->
 					validating.complete(Unit)
 					mayAnswer.await()
+					name
 				}
 			},
 			configure = { configureBootstrap = { childOption(ChannelOption.ALLOCATOR, memory) } },
@@ -393,6 +394,37 @@ class RefusedUploadConnectionTest : FunSpec({
 				eventually(timeout) {
 					stream.sent shouldBe document.size + REST_BYTES
 					memory.usedBytes() shouldBeLessThan KEPT_BYTES
+				}
+			}
+		}
+	}
+
+	test("a document keeps its place until its client has taken the answer or is gone, but its file goes at once") {
+		val places = DocumentRequestPlaces(tlsConfig.documentRequests)
+		withTlsTestServer(
+			application = { documentServer(tlsConfig, places) { "x".repeat(LARGE_ANSWER_BYTES) } },
+		) { port ->
+			for (takesAnswer in listOf(true, false)) {
+				Http2TestClient(port).use { client ->
+					val unread = client.post("/api/v1/validate", MULTIPART, takesAnswer = false)
+					unread.send(document(1_000), last = true)
+					eventually(timeout) { places.placesByClient() shouldHaveSize 1 }
+					delay(1.seconds)
+					places.placesByClient() shouldBe mapOf(addressKeyOf("127.0.0.1") to 1)
+					storedUploads(DOCUMENT_START) shouldHaveSize 0
+
+					val next = client.post("/api/v1/validate", MULTIPART)
+					next.send(document(1_000), last = true)
+					next.status.await() shouldBe HttpStatusCode.TooManyRequests
+
+					if (takesAnswer) {
+						unread.takeAnswer()
+						unread.status.await() shouldBe HttpStatusCode.OK
+						unread.body.await().decodeToString() shouldContain "x".repeat(LARGE_ANSWER_BYTES)
+					} else {
+						client.close()
+					}
+					eventually(timeout) { places.placesByClient() shouldBe emptyMap() }
 				}
 			}
 		}
@@ -439,6 +471,9 @@ class RefusedUploadConnectionTest : FunSpec({
 
 		/** More than the mebibyte that a ktor-io channel buffers and the windows of 64 KiB beside it. */
 		private const val READ_AHEAD_BYTES = 3 * 1024 * 1024 / 2
+
+		/** Size of an answer that no HTTP/2 client's window lets through before the client reads some of it. */
+		private const val LARGE_ANSWER_BYTES = 1024 * 1024
 
 		/** How the documents of this spec begin, by which it tells its own uploads from others. */
 		private val DOCUMENT_START = "%PDF-${Uuid.random()}"

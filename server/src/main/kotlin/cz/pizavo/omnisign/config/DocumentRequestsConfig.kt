@@ -2,8 +2,8 @@ package cz.pizavo.omnisign.config
 
 /**
  * How many requests that carry a document the server takes at a time: the requests to validate, sign, timestamp or
- * inspect one, counted from before their upload is read until they are answered, so while they are uploaded, wait for
- * their turn and run.
+ * inspect one, counted from before their upload is read until their answer has gone out, so while they are uploaded,
+ * wait for their turn, run and are answered.
  *
  * The upload of each of them lies in the system's temporary directory in the meantime, so the directory's disk needs
  * room for [total] times [ServerConfig.maxFileSize], 9.8 GiB by default. A request over a limit is refused before its

@@ -370,6 +370,10 @@ server shares the turns among its clients is described under [Other hardening](#
   client that does send, only slowly, keeps it. On a server that anyone can reach, let a reverse proxy
   take the uploads in first, as nginx does by default (`proxy_request_buffering on`), or require
   sign-in.
+- An answer that its client does not take is given up too, so that it does not stay in memory: each
+  64 KiB of it have to go out within a minute, or the client loses its HTTP/2 stream or its HTTP/1.1
+  connection. A client that is only slow gets all of it, a large signed document included. A request
+  with a document counts against its limit until its answer has gone out.
 - Every response carries `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
   `Referrer-Policy: strict-origin-when-cross-origin`, and
   `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`. No `X-Powered-By` is sent,
