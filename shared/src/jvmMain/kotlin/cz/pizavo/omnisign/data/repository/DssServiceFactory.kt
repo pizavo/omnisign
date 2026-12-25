@@ -709,10 +709,14 @@ class DssServiceFactory(
 	 *
 	 * [useEuLotl] and [customTls] must name every source the configuration uses, its profiles'
 	 * included, because the sources retained for anything else are let go of (see
-	 * [TrustedSourceRegistry.warmUp]).
+	 * [TrustedSourceRegistry.warmUp]). [beforeHardRefresh] tells that a manual hard refresh follows.
 	 */
-	fun warmUpTrustedSources(useEuLotl: Boolean, customTls: List<CustomTrustedListConfig>) {
-		trustedSources.warmUp(useEuLotl, customTls)
+	fun warmUpTrustedSources(
+		useEuLotl: Boolean,
+		customTls: List<CustomTrustedListConfig>,
+		beforeHardRefresh: Boolean = false,
+	) {
+		trustedSources.warmUp(useEuLotl, customTls, beforeHardRefresh)
 	}
 	
 	/**

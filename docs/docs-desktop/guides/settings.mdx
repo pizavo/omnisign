@@ -250,6 +250,10 @@ requests without one, which a proxy that asks for one refuses.
   runs, a **Loading trusted lists…** progress bar appears below the row — indeterminate until the
   member-state and custom lists are known, then a determinate *"loaded of N"* count.
 
+When the EU LOTL or a custom list could not be refreshed, the application's log says why in a warning
+that starts with *Could not refresh*: the answer of the list's server, for instance, or a signature
+that could not be verified. [Troubleshooting](../troubleshooting.mdx) describes how to export the log.
+
 :::note
 While a trusted list the active configuration depends on is being refreshed, the validation
 panel's refresh action is temporarily disabled until it completes.

@@ -5,9 +5,11 @@ import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedSourceId
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.domain.model.text.shownUrl
 import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
 import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
+import cz.pizavo.omnisign.domain.model.trust.UnrefreshedTrustedList
 import eu.europa.esig.dss.service.http.commons.CommonsDataLoader
 import eu.europa.esig.dss.service.http.proxy.ProxyConfig
 import eu.europa.esig.dss.service.http.commons.FileCacheDataLoader
@@ -25,6 +27,7 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlin.time.Clock
@@ -94,11 +97,8 @@ class TrustedSourceRegistry(
 	 * bundled, and for a custom list configured without one).
 	 *
 	 * The registry reads [signingCertPath] itself and hands the certificate to [buildJob] (see
-	 * [buildJobFor]), so [job] stays `null` while the file cannot be read, and
-	 * [signingCertificateFailure] holds the reason it last could not, so that reason is logged
-	 * once rather than on every attempt. [unusableWarnings] does the same for the warnings about
-	 * lists whose signature could not be verified or whose content could not be read (see
-	 * [recordWarnings]).
+	 * [buildJobFor]), so [job] stays `null` while the file cannot be read. [failureReason] then says so,
+	 * as it says of any other refresh that failed why it did.
 	 */
 	private class RetainedTl(
 		val id: TrustedSourceId,
@@ -182,9 +182,18 @@ class TrustedSourceRegistry(
 		@Volatile
 		var undownloadedWhenRefreshed: List<String> = emptyList()
 
+		/**
+		 * Why the last attempt to load or refresh this source failed, for the log and the CLI, as
+		 * [recordWarnings] or [recordUnreadableSigningCertificate] noted it. `null` when the source's list was
+		 * downloaded, verified and read, even if it supplied no certificate.
+		 */
 		@Volatile
-		var signingCertificateFailure: String? = null
+		var failureReason: String? = null
 
+		/**
+		 * The warnings of the last refresh that refreshed this source about lists that supply no trust (see
+		 * [recordRefreshed]), so that each is logged at WARN once rather than at every refresh.
+		 */
 		@Volatile
 		var unusableWarnings: List<LocalizableText> = emptyList()
 	}
@@ -249,12 +258,12 @@ class TrustedSourceRegistry(
 	 * Failures accumulated during the current refresh session, flushed as one aggregate
 	 * [TrustedListRefreshFailure] when the outermost session ends — so a whole cycle (startup
 	 * warmup or a refresh) yields a single notification rather than one per failed source.
-	 * [sessionLotlFailed] is the EU LOTL flag (prioritised on flush); [sessionFailedCustomNames]
-	 * collects the names of the custom lists that failed. Both are thread-safe because concurrent
-	 * operations share one process-global session.
+	 * [sessionLotlReason] is why the EU LOTL failed, if it did (prioritised on flush);
+	 * [sessionFailedCustomLists] collects the custom lists that failed. Both are thread-safe because
+	 * concurrent operations share one process-global session.
 	 */
-	private val sessionLotlFailed = java.util.concurrent.atomic.AtomicBoolean(false)
-	private val sessionFailedCustomNames = java.util.concurrent.ConcurrentLinkedQueue<String>()
+	private val sessionLotlReason = AtomicReference<String?>(null)
+	private val sessionFailedCustomLists = java.util.concurrent.ConcurrentLinkedQueue<UnrefreshedTrustedList>()
 
 	/**
 	 * Run [block] as one progress session: zero the shared [countingExecutor] counters and the
@@ -267,8 +276,8 @@ class TrustedSourceRegistry(
 	private fun <T> withProgressSession(block: () -> T): T {
 		if (progressSessionDepth.getAndIncrement() == 0) {
 			countingExecutor.reset()
-			sessionLotlFailed.set(false)
-			sessionFailedCustomNames.clear()
+			sessionLotlReason.set(null)
+			sessionFailedCustomLists.clear()
 		}
 		try {
 			return block()
@@ -277,8 +286,8 @@ class TrustedSourceRegistry(
 				signal.resetTrustedListProgress()
 				signal.reportUndownloadedLists(entries.values.flatMap { it.undownloadedWhenRefreshed }.distinct())
 				TrustedListRefreshFailure.of(
-					lotlFailed = sessionLotlFailed.get(),
-					failedCustomNames = sessionFailedCustomNames.toList(),
+					lotlReason = sessionLotlReason.get(),
+					failedCustomLists = sessionFailedCustomLists.toList(),
 					at = Clock.System.now(),
 				)?.let { signal.reportFailure(it) }
 			}
@@ -286,11 +295,23 @@ class TrustedSourceRegistry(
 	}
 
 	/**
-	 * Record, within the current refresh session, that the source named [displayName]
-	 * (`null` = the EU LOTL) failed to load. Flushed as one aggregate by [withProgressSession].
+	 * Record, within the current refresh session, that [entry] failed to load, and log why in one line:
+	 * [RetainedTl.failureReason], or that it supplied no certificate when the source has no other. Flushed as
+	 * one aggregate by [withProgressSession].
+	 *
+	 * The line is logged at WARN, so once for each refresh that fails, or at DEBUG [beforeHardRefresh]: the
+	 * hard refresh that follows the warm-up logs why the source fails then, so that neither the log nor
+	 * `config tl refresh` says it twice.
+	 *
+	 * @return The reason.
 	 */
-	private fun accumulateFailure(displayName: String?) {
-		if (displayName == null) sessionLotlFailed.set(true) else sessionFailedCustomNames.add(displayName)
+	private fun accumulateFailure(entry: RetainedTl, beforeHardRefresh: Boolean = false): String {
+		val reason = entry.failureReason ?: "it supplied no certificate"
+		val message = "Could not refresh ${entry.label}: $reason"
+		if (beforeHardRefresh) logger.debug { message } else logger.warn { message }
+		if (entry.displayName == null) sessionLotlReason.set(reason)
+		else sessionFailedCustomLists.add(UnrefreshedTrustedList(entry.displayName, reason))
+		return reason
 	}
 
 	/**
@@ -298,9 +319,19 @@ class TrustedSourceRegistry(
 	 * [recordWarnings] noted, become those the source reports, until another refresh refreshes it.
 	 * A member-state list the EU LOTL points to that could not be downloaded is reported so, as one
 	 * not refreshed, rather than as a failure of its source, which would notify the user.
+	 *
+	 * The warning about those of its lists that were downloaded but supply no trust, because their signature
+	 * could not be verified or their content could not be read as a trusted list, is logged, at WARN
+	 * when it is new and at DEBUG while it stays the same.
 	 */
 	private fun recordRefreshed(entry: RetainedTl) {
 		entry.undownloadedWhenRefreshed = entry.undownloadedHosts
+		val unusable = entry.warnings.filter { (it as? LocalizableText.Keyed)?.key in UNUSABLE_LIST_KEYS }
+		unusable.forEach { warning ->
+			if (warning in entry.unusableWarnings) logger.debug { warning.english() }
+			else logger.warn { warning.english() }
+		}
+		entry.unusableWarnings = unusable
 	}
 
 	/**
@@ -360,8 +391,14 @@ class TrustedSourceRegistry(
 	 * entry is let go of, so that the refreshes neither download it nor report it as failed, and
 	 * an empty one no longer makes the scheduler retry soon (see [hasIncompleteTrust]). An entry
 	 * that is still used is kept as it is, without being loaded again.
+	 *
+	 * @param beforeHardRefresh Whether [forceRefreshAll] follows, which then logs why a source fails.
 	 */
-	fun warmUp(useEuLotl: Boolean, customTls: List<CustomTrustedListConfig>) = withProgressSession {
+	fun warmUp(
+		useEuLotl: Boolean,
+		customTls: List<CustomTrustedListConfig>,
+		beforeHardRefresh: Boolean = false,
+	) = withProgressSession {
 		val configured = buildSet {
 			if (useEuLotl) add(TrustedSourceId.EuLotl)
 			customTls.forEach { add(customListId(it)) }
@@ -372,8 +409,8 @@ class TrustedSourceRegistry(
 			val labels = unused.values.joinToString { it.label }
 			logger.info { "Let go of ${unused.size} trusted source(s) the configuration no longer uses: $labels" }
 		}
-		if (useEuLotl) acquireLotl()
-		customTls.forEach { acquireCustom(it) }
+		if (useEuLotl) acquireLotl(beforeHardRefresh)
+		customTls.forEach { acquireCustom(it, beforeHardRefresh) }
 	}
 
 	/**
@@ -408,7 +445,7 @@ class TrustedSourceRegistry(
 						loadedAny = true
 						recordRefreshed(entry)
 					} else {
-						accumulateFailure(entry.displayName)
+						accumulateFailure(entry)
 					}
 				} finally {
 					signal.end(entry.id)
@@ -460,13 +497,14 @@ class TrustedSourceRegistry(
 	 * its download fails, but not when the list it downloads cannot be verified; either
 	 * way it is among the failed ones.
 	 *
-	 * @return The sources this refresh could not refresh, or `null` when it refreshed
-	 *   every one of them or none is retained.
+	 * @return The sources this refresh could not refresh, each with the reason, or `null` when it
+	 *   refreshed every one of them or none is retained.
 	 */
 	fun forceRefreshAll(): TrustedListRefreshFailure? = withProgressSession {
 		logger.info { "Hard refresh: ${entries.size} retained trusted source(s) to re-download" }
 		var loadedAny = false
-		val failed = mutableListOf<RetainedTl>()
+		var lotlReason: String? = null
+		val failedCustomLists = mutableListOf<UnrefreshedTrustedList>()
 		entries.values.forEach { entry ->
 			entry.lock.withLock {
 				signal.begin(entry.id)
@@ -485,8 +523,9 @@ class TrustedSourceRegistry(
 						loadedAny = true
 						recordRefreshed(entry)
 					} else {
-						accumulateFailure(entry.displayName)
-						failed += entry
+						val reason = accumulateFailure(entry)
+						if (entry.displayName == null) lotlReason = reason
+						else failedCustomLists += UnrefreshedTrustedList(entry.displayName, reason)
 					}
 				} finally {
 					signal.end(entry.id)
@@ -495,11 +534,7 @@ class TrustedSourceRegistry(
 		}
 		val now = Clock.System.now()
 		if (loadedAny) signal.markRefreshed(now)
-		TrustedListRefreshFailure.of(
-			lotlFailed = failed.any { it.displayName == null },
-			failedCustomNames = failed.mapNotNull { it.displayName },
-			at = now,
-		)
+		TrustedListRefreshFailure.of(lotlReason, failedCustomLists, at = now)
 	}
 
 	/**
@@ -534,9 +569,14 @@ class TrustedSourceRegistry(
 		if (lazyExecutor.isInitialized()) executor.shutdownNow()
 	}
 
-	/** Acquire the shared EU LOTL entry, building + offline-first warming once. */
-	private fun acquireLotl(): RetainedTl =
-		acquire(TrustedSourceId.EuLotl, displayName = null, signingCertPath = null) { source, onlineLoader, _ ->
+	/** Acquire the shared EU LOTL entry, building + offline-first warming once, as [acquire] does. */
+	private fun acquireLotl(beforeHardRefresh: Boolean = false): RetainedTl =
+		acquire(
+			TrustedSourceId.EuLotl,
+			displayName = null,
+			signingCertPath = null,
+			beforeHardRefresh = beforeHardRefresh,
+		) { source, onlineLoader, _ ->
 			newJob(source, onlineLoader, countingExecutor).apply(euLotlLists)
 		}
 
@@ -549,11 +589,12 @@ class TrustedSourceRegistry(
 	 * called by its source as [shownUrl] shows it, because the name ends in warnings that the server
 	 * sends to its clients.
 	 */
-	private fun acquireCustom(config: CustomTrustedListConfig): RetainedTl =
+	private fun acquireCustom(config: CustomTrustedListConfig, beforeHardRefresh: Boolean = false): RetainedTl =
 		acquire(
 			customListId(config),
 			displayName = config.name.ifBlank { shownUrl(config.source) },
 			signingCertPath = config.signingCertPath,
+			beforeHardRefresh = beforeHardRefresh,
 		) { source, onlineLoader, signingCertificate ->
 			newJob(source, onlineLoader, countingExecutor).apply {
 				setTrustedListSources(
@@ -582,11 +623,13 @@ class TrustedSourceRegistry(
 	 * [initialized][RetainedTl.initialized] on failure: re-attempting on every
 	 * subsequent validation would stall each one up to the fetch timeout while
 	 * offline; recovery is via the scheduled cycle or a manual refresh.
+	 * [beforeHardRefresh] is as in [warmUp].
 	 */
 	private fun acquire(
 		id: TrustedSourceId,
 		displayName: String?,
 		signingCertPath: String?,
+		beforeHardRefresh: Boolean,
 		buildJob: (TrustedListsCertificateSource, FileCacheDataLoader, CertificateSource?) -> TLValidationJob,
 	): RetainedTl {
 		entries[id]?.let { if (it.initialized) return it }
@@ -606,7 +649,7 @@ class TrustedSourceRegistry(
 					signal.markRefreshed(Clock.System.now())
 					recordRefreshed(entry)
 				} else {
-					accumulateFailure(entry.displayName)
+					accumulateFailure(entry, beforeHardRefresh)
 				}
 			}
 		}
@@ -647,7 +690,6 @@ class TrustedSourceRegistry(
 				return null
 			}
 		}
-		entry.signingCertificateFailure = null
 		return entry.buildJob(entry.source, onlineLoader(), signingCertificate).apply {
 			setSynchronizationStrategy(entry.synchronizationStrategy)
 		}
@@ -655,23 +697,17 @@ class TrustedSourceRegistry(
 
 	/**
 	 * Record that the signing certificate of [entry] at [path] cannot be read, for the reason
-	 * [cause] gives. Only custom lists have a [RetainedTl.signingCertPath], and each of them
-	 * has a [RetainedTl.displayName].
+	 * [cause] gives, as why the refresh fails ([RetainedTl.failureReason]). Only custom lists have a
+	 * [RetainedTl.signingCertPath], and each of them has a [RetainedTl.displayName].
 	 *
-	 * The reason is logged in one line, at WARN the first time and at DEBUG while it stays the
-	 * same, so neither the warm-up and hard refresh of one `config tl refresh` nor the
-	 * scheduler's retries repeat it. An entry without a retained job holds no trust from the
-	 * list, so its warnings become
+	 * An entry without a retained job holds no trust from the list, so its warnings become
 	 * [MessageKey.WARNING_TRUSTED_LIST_SIGNING_CERTIFICATE_UNREADABLE], which reaches the
 	 * report of every validation that uses the list. An entry with a retained job keeps
 	 * serving the trust it loaded before, and its warnings with it.
 	 */
 	private fun recordUnreadableSigningCertificate(entry: RetainedTl, path: String, cause: Exception) {
-		val reason = cause.toString()
-		val message = "Trusted list '${entry.displayName}' is not loaded because its signing certificate " +
-				"$path cannot be read: $reason"
-		if (reason == entry.signingCertificateFailure) logger.debug { message } else logger.warn { message }
-		entry.signingCertificateFailure = reason
+		entry.failureReason =
+			shownInReport("its signing certificate $path cannot be read: ${cause.message ?: cause::class.simpleName}")
 		if (entry.job == null) {
 			entry.warnings = listOf(
 				LocalizableText.of(
@@ -774,12 +810,12 @@ class TrustedSourceRegistry(
 		val job = retainedJob(entry) ?: return false
 		runCatching { job.offlineRefresh() }
 			.onFailure { logger.debug(it) { "Offline TL refresh failed; trying online" } }
-		val completed = runCatching { job.onlineRefresh() }
-			.onFailure { logger.warn(it) { "Online TL refresh failed; trust may be incomplete" } }
-			.isSuccess
-		recordWarnings(entry, job)
+		val failure = runCatching { job.onlineRefresh() }
+			.onFailure { logger.debug(it) { "Online TL refresh failed; trust may be incomplete" } }
+			.exceptionOrNull()
+		recordWarnings(entry, job, failure)
 		retainUnlessEmpty(entry, job)
-		return completed && DssServiceFactory.downloadedAnySource(job.summary) &&
+		return failure == null && DssServiceFactory.downloadedAnySource(job.summary) &&
 				entry.source.certificates.isNotEmpty()
 	}
 
@@ -797,15 +833,16 @@ class TrustedSourceRegistry(
 	 *   not download it or threw, in which case the last good trust is still served.
 	 */
 	private fun refreshOnline(entry: RetainedTl, job: TLValidationJob): Boolean {
-		var completed = false
+		var failure: Throwable? = null
 		val elapsed = kotlin.system.measureTimeMillis {
-			runCatching { job.onlineRefresh() }
-				.onSuccess { completed = true }
-				.onFailure { logger.warn(it) { "Online TL refresh of ${entry.label} failed; serving last good trust" } }
+			runCatching { job.onlineRefresh() }.onFailure {
+				failure = it
+				logger.debug(it) { "Online TL refresh of ${entry.label} failed; serving last good trust" }
+			}
 		}
 		logger.info { "onlineRefresh of ${entry.label} took ${elapsed}ms" }
-		recordWarnings(entry, job)
-		return completed && DssServiceFactory.downloadedAnySource(job.summary)
+		recordWarnings(entry, job, failure)
+		return failure == null && DssServiceFactory.downloadedAnySource(job.summary)
 	}
 
 	/**
@@ -844,26 +881,18 @@ class TrustedSourceRegistry(
 	}
 
 	/**
-	 * Replace the warnings of [entry] with those of [job]'s last refresh, and its
-	 * [RetainedTl.undownloadedHosts] with the lists that refresh could not download.
-	 *
-	 * A warning about lists left out because their signature could not be verified, or their
-	 * content could not be read as a trusted list, is logged too, so that `config tl refresh`,
-	 * which reports such a list only as not refreshed, says why. Like
-	 * [recordUnreadableSigningCertificate], it is logged at WARN when it is new and at DEBUG while it
-	 * stays the same.
+	 * Replace the warnings of [entry] with those of [job]'s last refresh, its
+	 * [RetainedTl.undownloadedHosts] with the lists that refresh could not download, and its
+	 * [RetainedTl.failureReason] with why the refresh failed: [failure] when it threw one, or what
+	 * the summary of [job] says ([trustedListFailureReason]).
 	 */
-	private fun recordWarnings(entry: RetainedTl, job: TLValidationJob) {
+	private fun recordWarnings(entry: RetainedTl, job: TLValidationJob, failure: Throwable?) {
 		val summary = job.summary
+		val address = (entry.id as? TrustedSourceId.CustomList)?.url.orEmpty()
 		entry.undownloadedHosts = DssServiceFactory.undownloadedListHosts(summary, entry.synchronizationStrategy)
-		val warnings = DssServiceFactory.collectTlWarnings(summary, entry.synchronizationStrategy)
-		val unusable = warnings.filter { (it as? LocalizableText.Keyed)?.key in UNUSABLE_LIST_KEYS }
-		unusable.forEach { warning ->
-			if (warning in entry.unusableWarnings) logger.debug { warning.english() }
-			else logger.warn { warning.english() }
-		}
-		entry.unusableWarnings = unusable
-		entry.warnings = warnings
+		entry.warnings = DssServiceFactory.collectTlWarnings(summary, entry.synchronizationStrategy)
+		entry.failureReason = failure?.let { "the refresh stopped with ${shownFailure(it.toString(), address)}" }
+			?: trustedListFailureReason(summary, entry.synchronizationStrategy)
 	}
 
 	/** Registry constants, the lists the EU LOTL's source loads, and the addresses read from local files. */

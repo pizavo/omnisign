@@ -118,13 +118,13 @@ class TrustedListRefreshSchedulerTest : FunSpec({
 
 	test("refreshNow primes the sources and returns the ones the hard refresh could not load") {
 		val factory = mockk<DssServiceFactory>(relaxed = true)
-		val failure = TrustedListRefreshFailure.CustomList("Company TL", Clock.System.now())
+		val failure = TrustedListRefreshFailure.CustomList("Company TL", "refused", Clock.System.now())
 		every { factory.forceRefreshTrustedSources() } returns failure
 
 		schedulerOver(factory).refreshNow() shouldBe failure
 
 		verifyOrder {
-			factory.warmUpTrustedSources(any(), any())
+			factory.warmUpTrustedSources(any(), any(), beforeHardRefresh = true)
 			factory.forceRefreshTrustedSources()
 		}
 	}
@@ -138,14 +138,14 @@ class TrustedListRefreshSchedulerTest : FunSpec({
 
 	test("refreshNow passes on an error that keeps the refresh from running") {
 		val factory = mockk<DssServiceFactory>(relaxed = true)
-		every { factory.warmUpTrustedSources(any(), any()) } throws FileNotFoundException("signer.cer")
+		every { factory.warmUpTrustedSources(any(), any(), any()) } throws FileNotFoundException("signer.cer")
 
 		shouldThrow<FileNotFoundException> { schedulerOver(factory).refreshNow() }
 	}
 
 	test("refreshNow logs that error in one line and keeps its stack trace for DEBUG") {
 		val factory = mockk<DssServiceFactory>(relaxed = true)
-		every { factory.warmUpTrustedSources(any(), any()) } throws FileNotFoundException("signer.cer")
+		every { factory.warmUpTrustedSources(any(), any(), any()) } throws FileNotFoundException("signer.cer")
 
 		val events = eventsLoggedDuring {
 			shouldThrow<FileNotFoundException> { schedulerOver(factory).refreshNow() }

@@ -54,6 +54,24 @@ fun shownUrl(url: String): String {
 }
 
 /**
+ * [message] with [url] written as [shownUrl] writes it wherever the message names it, whatever the case, as
+ * DSS's data loader does for every request it could not complete.
+ *
+ * Where [shownUrl] cannot tell what in [url] is secret and shows its scheme alone, the message ends with it: the
+ * reason DSS writes after the URL may name the host the request went to, which is then a part of the user
+ * information.
+ */
+fun withShownUrl(message: String, url: String): String {
+	val shown = shownUrl(url)
+	return when {
+		shown == url -> message
+		shown.substringAfter("://") == LEFT_OUT_OF_URL && message.contains(url, ignoreCase = true) ->
+			message.take(message.indexOf(url, ignoreCase = true)) + shown
+		else -> message.replace(url, shown, ignoreCase = true)
+	}
+}
+
+/**
  * Whether an `@` in [tail], which follows what reads like the host of a URL without user information,
  * may end user information after all, whose password holds a `/`, `?` or `#`.
  *
