@@ -1,6 +1,5 @@
 package cz.pizavo.omnisign.data.pdf
 
-import cz.pizavo.omnisign.data.repository.DocumentWork
 import org.apache.pdfbox.cos.COSBase
 import org.apache.pdfbox.cos.COSDictionary
 import org.apache.pdfbox.cos.COSDocument
@@ -8,7 +7,6 @@ import org.apache.pdfbox.cos.COSName
 import org.apache.pdfbox.cos.COSObject
 import org.apache.pdfbox.cos.COSObjectKey
 import org.apache.pdfbox.cos.COSStream
-import org.apache.pdfbox.io.RandomAccessReadBuffer
 import org.apache.pdfbox.pdfparser.PDFObjectStreamParser
 import org.apache.pdfbox.pdfparser.PDFParser
 import org.apache.pdfbox.pdfparser.XrefTrailerResolver
@@ -25,7 +23,8 @@ import org.apache.pdfbox.pdfparser.XrefTrailerResolver
  * What this parser cannot read, PDFBox cannot read either when it opens the document, and says so then. Objects that
  * are nested so deep that the stack overflows are an error here too, as the rest of them would not be counted.
  */
-internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) : PDFParser(Source(pdf), null) {
+internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
+	PDFParser(WorkCheckingBytes(pdf), null) {
 
 	private val names = mutableSetOf<COSName>()
 	private val objectStreams = mutableSetOf<Long>()
@@ -153,31 +152,6 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) : 
 			this@CountingParser.document.getObjectFromPool(key)
 	}
 
-	/**
-	 * The bytes of the document. They ask for the computing time too, as PDFBox can read the same ones over and over
-	 * without coming to an object.
-	 */
-	private class Source(pdf: ByteArray) : RandomAccessReadBuffer(pdf) {
-
-		private val work = DocumentWork.current()
-		private var reads = 0
-
-		override fun read(): Int {
-			count()
-			return super.read()
-		}
-
-		override fun read(target: ByteArray, offset: Int, length: Int): Int {
-			count()
-			return super.read(target, offset, length)
-		}
-
-		/** Ask for the time once in a while. */
-		private fun count() {
-			if (++reads % READS_PER_CHECK == 0) work?.check()
-		}
-	}
-
 	private companion object {
 		/** What PDFBox takes for an entry while it reads the table it is in. */
 		const val ENTRY = 90L
@@ -199,7 +173,5 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) : 
 
 		/** What it takes for a name, besides its bytes. */
 		const val NAME = 140L
-
-		const val READS_PER_CHECK = 4096
 	}
 }

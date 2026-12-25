@@ -1,9 +1,13 @@
 package cz.pizavo.omnisign.data.repository
 
+import cz.pizavo.omnisign.data.pdf.UnpackingBudget
+import cz.pizavo.omnisign.data.pdf.WorkCheckingBytes
+import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.pades.exception.InvalidPasswordException
 import eu.europa.esig.dss.pades.exception.ProtectedDocumentException
 import eu.europa.esig.dss.spi.exception.IllegalInputException
 import org.apache.pdfbox.Loader
+import org.apache.pdfbox.io.RandomAccessRead
 import org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException as PdfBoxInvalidPasswordException
 import java.io.IOException
 
@@ -109,7 +113,18 @@ class DocumentInputErrorDetector {
 
 	/** Whether PDFBox can parse the PDF [bytes] without a file to work in, so that only they can fail it. */
 	private fun opensInMemory(bytes: ByteArray): Boolean =
-		runCatching { Loader.loadPDF(bytes).close() }.exceptionOrNull() !is IOException
+		reading(bytes) { Loader.loadPDF(it).close() }.exceptionOrNull() !is IOException
+
+	/**
+	 * What [read] makes of the PDF [bytes], which an operation has failed on. This counts towards the limits of that
+	 * operation on computing time and memory. Once it goes over one of them, that decides how the operation ends,
+	 * whatever is returned here.
+	 */
+	private fun <T> reading(bytes: ByteArray, read: (RandomAccessRead) -> T): Result<T> =
+		runCatching {
+			UnpackingBudget.current?.countObjects(InMemoryDocument(bytes))
+			read(WorkCheckingBytes(bytes))
+		}
 
 	companion object {
 		/** The header every PDF starts with. */
