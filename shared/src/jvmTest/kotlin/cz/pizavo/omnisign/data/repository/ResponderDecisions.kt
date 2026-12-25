@@ -37,7 +37,7 @@ internal class ResponderDecisions(private val stored: List<Pair<CertificateToken
 				callOriginal().also { said[signer.dssIdAsString to certificate.dssIdAsString] = it }
 			}
 		}
-		verifier.revocationDataVerifier = OcspResponderVerifier(rule) { verifier.trustedCertSources }
+		verifier.revocationDataVerifier = OcspResponderVerifier(rule, verifier) { verifier.trustedCertSources }
 	}
 
 	/**

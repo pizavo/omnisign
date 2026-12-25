@@ -5,6 +5,7 @@ import eu.europa.esig.dss.enumerations.RevocationReason
 import eu.europa.esig.dss.enumerations.RevocationType
 import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.model.x509.X500PrincipalHelper
+import eu.europa.esig.dss.spi.validation.CertificateVerifier
 import eu.europa.esig.dss.spi.validation.ValidationContext
 import eu.europa.esig.dss.spi.x509.ListCertificateSource
 import eu.europa.esig.dss.spi.x509.TokenIssuerSelector
@@ -29,24 +30,49 @@ import java.util.Date
  *
  * For the same reason an answer counts for nothing here when the certificate of its signer was revoked, unless a
  * timestamp proves that the answer is older (see [withAnswersOfRevokedResponders]). DSS asks only whether the
- * certificate was good when it is first known to exist, which an older answer of the same signer may prove.
+ * certificate was good when it is first known to exist, which an older answer of the same signer may prove. It is
+ * content with data on the signer from that time as well, so a revocation list in the document could hide that the
+ * signer was revoked since. Therefore newer data is downloaded here when the document's is older than the answer.
  *
  * Everything else is checked as a [WorkCheckingRevocationDataVerifier] does, which is how DSS checks it by
  * default, within the computing time a document may take.
  *
+ * An offline copy of a verifier shares its check. Such a copy downloads nothing here either, as DSS asks about an
+ * answer only where it could download something in its place.
+ *
  * @param rule Decides who may answer for a certificate.
+ * @param online Has the sources that newer data on the signer of an answer is downloaded from, those of the
+ *   verifier this check belongs to; `null` for a check that downloads nothing itself.
  * @param trusted Gives the certificates of the trusted lists and of the user's trust settings.
  */
 internal class OcspResponderVerifier(
 	private val rule: OcspResponderRule,
+	private val online: CertificateVerifier? = null,
 	private val trusted: () -> ListCertificateSource,
 ) : WorkCheckingRevocationDataVerifier() {
 
 	private var validation: ValidationContext? = null
 
+	/** The signers of answers that newer data was asked for in this validation. */
+	private val askedAbout = mutableSetOf<CertificateToken>()
+
 	public override fun setValidationContext(validationContext: ValidationContext?) {
 		super.setValidationContext(validationContext)
+		if (validationContext !== validation) askedAbout.clear()
 		validation = validationContext
+	}
+
+	/**
+	 * Have the signers of all OCSP answers in [context] checked with data as new as [askForNewerData] wants it.
+	 * DSS asks only about the answers it needs while it looks for revocation data, but the verdict chooses among all.
+	 */
+	fun checkAllResponders(context: ValidationContext) {
+		setValidationContext(context)
+		do {
+			val answers = context.processedRevocations.toList()
+			answers.forEach { mayCount(it, signerOf(it)) }
+			context.validate()
+		} while (context.processedRevocations.size > answers.size)
 	}
 
 	/** Whether DSS may rely on [revocationToken]. DSS's other overloads end here too. */
@@ -100,25 +126,75 @@ internal class OcspResponderVerifier(
 		val context = validation ?: return false
 		if (answer.revocationType != RevocationType.OCSP || isRevocationDataSkip(signer)) return false
 		context.addCertificateTokenForVerification(signer)
-		val revoked = context.getRevocationData(signer)
+		val proofs by lazy {
+			context.processedTimestamps.filter { timestamp ->
+				timestamp.timestampedReferences.any { it.objectId == answer.dssIdAsString } &&
+					timestamp.isValid && authorityOf(timestamp)?.let { anchorOf(it) } != null
+			}
+		}
+		askForNewerData(signer, context) {
+			proofs.filterNot { isRevokedAuthority(it, context) }.minOfOrNull { it.generationTime }
+				?: context.currentTime
+		}
+		val revoked = revokedSince(signer, context) ?: return false
+		return proofs.none { it.generationTime.before(revoked) }
+	}
+
+	/**
+	 * Have newer data on the certificate of [signer] downloaded, unless [context] holds some that is as new as its
+	 * answer, which is known to exist since [age], or some that was downloaded in this validation.
+	 *
+	 * Of the data in the document only a revocation list can be new enough: the time in an OCSP answer is written by
+	 * its signer, who may have lost its key as well. No data has to be newer than the answer, since a list is issued
+	 * once a day or a week, so that there is none for a fresh answer. When nothing newer can be had, what there is
+	 * decides.
+	 *
+	 * DSS would refuse a list that is newer than the expiry of the certificate and does not say that it reports on
+	 * expired ones. One that names the certificate all the same tells the truth, so it is taken.
+	 */
+	private fun askForNewerData(signer: CertificateToken, context: ValidationContext, age: () -> Date) {
+		if (online == null || signer in askedAbout) return
+		val held = context.getRevocationData(signer)
+		if (held.any { !it.isInternal }) return
+		val lists = held.filter { it.revocationType == RevocationType.CRL && it.isValid }
+		if (lists.maxOfOrNull { it.productionDate }?.before(age()) == false) return
+		askedAbout += signer
+		val issuer = rule.issuerOf(signer, knownBeside(signer)) ?: return
+		val anchor = anchorOf(signer) ?: return
+		online.onlineRevocationData(signer, issuer, anchor).firstOrNull { isAcceptable(it, Date()) || revokes(it) }
+			?.let { context.addRevocationTokenForVerification(it) }
+	}
+
+	/** Whether [data] says that its certificate is revoked, and whoever signed it may say so. */
+	private fun revokes(data: RevocationToken<*>): Boolean =
+		data.status?.isRevoked == true && data.isValid && isAuthorised(data, signerOf(data))
+
+	/** Since when [certificate] is revoked by the data in [context], or `null` when nothing says that it is. */
+	private fun revokedSince(certificate: CertificateToken, context: ValidationContext): Date? =
+		context.getRevocationData(certificate)
 			.filter { it.status?.isKnown == true && it.isValid && isAuthorised(it, signerOf(it)) }
 			.map {
 				val since = if (it.status.isRevoked) it.revocationDate else null
 				RevocationStatement(it.productionDate, since, it.reason == RevocationReason.CERTIFICATE_HOLD)
-			}.revokedSince() ?: return false
-		return context.processedTimestamps.none { timestamp ->
-			timestamp.generationTime.before(revoked) && timestamp.isValid && isTrusted(timestamp) &&
-				timestamp.timestampedReferences.any { it.objectId == answer.dssIdAsString }
-		}
-	}
+			}.revokedSince()
 
-	/** Whether the certificate that signed [timestamp], or one above it, is trusted. */
-	private fun isTrusted(timestamp: TimestampToken): Boolean {
+	/** The certificate that signed [timestamp], once DSS has processed it. */
+	private fun authorityOf(timestamp: TimestampToken): CertificateToken? =
+		TokenIssuerSelector(timestamp, processed()).issuer
+
+	/**
+	 * Whether the authority behind [timestamp] was revoked at some time. Whoever has its key can date a timestamp back,
+	 * so such a timestamp does not spare an answer the question for newer data.
+	 */
+	private fun isRevokedAuthority(timestamp: TimestampToken, context: ValidationContext): Boolean =
+		authorityOf(timestamp)?.let { revokedSince(it, context) } != null
+
+	/** The first trusted certificate from [certificate] upwards, or `null` when its chain has none. */
+	private fun anchorOf(certificate: CertificateToken): CertificateToken? {
 		val seen = mutableSetOf<CertificateToken>()
-		val signer = TokenIssuerSelector(timestamp, processed()).issuer
-		return generateSequence(signer) { rule.issuerOf(it, knownBeside(it)) }
+		return generateSequence(certificate) { rule.issuerOf(it, knownBeside(it)) }
 			.takeWhile { seen.add(it) }
-			.any { trusted().isKnown(it) }
+			.firstOrNull { trusted().isKnown(it) }
 	}
 
 	/** The certificates known by now, [signer] among them, which DSS processes when it takes its answer. */

@@ -171,11 +171,16 @@ class DssValidationRepository(
 	 * signing certificate found" when there are none, so an unsigned document would fail to
 	 * validate instead of being reported as [ValidationResult.NO_SIGNATURES]. Without a
 	 * certificate there is no revocation data for the alerts to judge.
+	 *
+	 * Before the alerts, the check of [verifier] looks at the signers of all OCSP answers
+	 * ([OcspResponderVerifier.checkAllResponders]).
 	 */
-	private val validationContextExecutor = ValidationContextExecutor { context ->
+	private fun validationContextExecutor(verifier: CertificateVerifier) = ValidationContextExecutor { context ->
 		if (context.processedCertificates.isEmpty()) {
 			DefaultValidationContextExecutor.INSTANCE.validate(context)
 		} else {
+			context.validate()
+			(verifier.revocationDataVerifier as? OcspResponderVerifier)?.checkAllResponders(context)
 			CompleteValidationContextExecutor.INSTANCE.validate(context)
 		}
 	}
@@ -238,7 +243,7 @@ class DssValidationRepository(
 			val validator = validatorFor(document, policy)
 				.apply {
 					setCertificateVerifier(cv)
-					setValidationContextExecutor(validationContextExecutor)
+					setValidationContextExecutor(validationContextExecutor(cv))
 					setProcessExecutor(WorkCheckingProcessExecutor())
 					setTokenExtractionStrategy(TokenExtractionStrategy.EXTRACT_CERTIFICATES_ONLY)
 					val requested = parameters.language?.let { Locale.forLanguageTag(it) } ?: Locale.getDefault()

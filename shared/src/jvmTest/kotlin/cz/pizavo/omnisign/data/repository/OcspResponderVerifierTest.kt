@@ -10,11 +10,14 @@ import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.model.x509.X500PrincipalHelper
 import eu.europa.esig.dss.spi.DSSUtils
+import eu.europa.esig.dss.spi.exception.DSSExternalResourceException
+import eu.europa.esig.dss.spi.validation.CertificateVerifier
 import eu.europa.esig.dss.spi.validation.RevocationDataVerifier
 import eu.europa.esig.dss.spi.validation.ValidationContext
 import eu.europa.esig.dss.spi.x509.CommonCertificateSource
 import eu.europa.esig.dss.spi.x509.ListCertificateSource
 import eu.europa.esig.dss.spi.x509.revocation.RevocationToken
+import eu.europa.esig.dss.spi.x509.revocation.crl.CRLToken
 import eu.europa.esig.dss.spi.x509.revocation.crl.ExternalResourcesCRLSource
 import eu.europa.esig.dss.spi.x509.revocation.ocsp.OCSPToken
 import eu.europa.esig.dss.spi.x509.tsp.TimestampToken
@@ -22,6 +25,7 @@ import eu.europa.esig.dss.spi.x509.tsp.TimestampedReference
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
@@ -83,9 +87,10 @@ class OcspResponderVerifierTest : FunSpec({
 		rule: OcspResponderRule,
 		validation: ValidationContext? = null,
 		vararg trusted: TestPki.Leaf,
+		online: CertificateVerifier? = null,
 	): OcspResponderVerifier {
 		val source = sourceOf(*trusted)
-		return OcspResponderVerifier(rule) { source }.apply { validation?.let { setValidationContext(it) } }
+		return OcspResponderVerifier(rule, online) { source }.apply { validation?.let { setValidationContext(it) } }
 	}
 
 	val answer = lab.ocspResponse(signer, issuing, responder)
@@ -241,7 +246,9 @@ class OcspResponderVerifierTest : FunSpec({
 			valid: Boolean = true,
 			what: CertificateStatus = if (revoked == null) CertificateStatus.GOOD else CertificateStatus.REVOKED,
 			answerer: TestPki.Leaf? = null,
+			inDocument: Boolean = true,
 		): RevocationToken<*> = mockk<OCSPToken> {
+			every { isInternal } returns inDocument
 			every { isValid } returns valid
 			every { status } returns what
 			every { reason } returns why.takeIf { revoked != null }
@@ -324,6 +331,220 @@ class OcspResponderVerifierTest : FunSpec({
 			taken(revoked, timestamp(authority = null)) shouldBe false
 			taken(revoked, timestamp(authority = stranger)) shouldBe false
 			taken(revoked, timestamp(authority = tsaRoot)) shouldBe true
+		}
+	}
+
+	context("newer data on the signer") {
+		val asking = lab.certificate("Asking responder", issuing, ocspSigning = true, noCheck = false)
+		val tsaRoot = lab.authority("TSA root")
+		val stamper = lab.certificate("Stamper", tsaRoot, timeStamping = true)
+		val revokedStamper = lab.certificate("Revoked stamper", tsaRoot, timeStamping = true)
+
+		/**
+		 * What the list of [issuer] from the day [made], which names the [revoked] certificates, says of [about]. When
+		 * it is [silent], it does not say whether it reports on certificates that expired.
+		 */
+		fun list(
+			made: Int,
+			vararg revoked: Pair<TestPki.Leaf, Date>,
+			about: TestPki.Leaf = asking,
+			issuer: TestPki.Leaf = issuing,
+			inDocument: Boolean = true,
+			silent: Boolean = false,
+		): CRLToken {
+			val list = ExternalResourcesCRLSource(InMemoryDocument(lab.revocationList(issuer, -made, *revoked)))
+			return spyk(list.getRevocationToken(token(about), token(issuer)) as CRLToken) {
+				every { isInternal } returns inDocument
+				if (silent) every { expiredCertsOnCRL } returns null
+			}
+		}
+
+		/**
+		 * An operation that finds a [list] online, and an [ocspAnswer] before it, which tell of [about].
+		 *
+		 * @property about The signer of [ofSigner].
+		 * @property ofSigner The answer whose signer is in question.
+		 */
+		class Operation(
+			val about: TestPki.Leaf = asking,
+			val ofSigner: OCSPToken = read(lab.ocspResponse(signer, issuing, about)),
+			ocspAnswer: () -> OCSPToken? = { null },
+			list: () -> CRLToken?,
+		) {
+			/** What was asked for, in order. */
+			val asked = mutableListOf<String>()
+
+			private val sources: CertificateVerifier = mockk {
+				every { trustedCertSources } returns ListCertificateSource()
+				every { ocspSource } returns mockk {
+					every { getRevocationToken(token(about), token(issuing)) } answers {
+						asked += "OCSP"
+						ocspAnswer()
+					}
+				}
+				every { crlSource } returns mockk {
+					every { getRevocationToken(token(about), token(issuing)) } answers {
+						asked += "CRL"
+						list()
+					}
+				}
+			}
+
+			/**
+			 * Whether the answer counts, asked twice, in a validation that holds [statements] and [timestamps]. It
+			 * tells of the signer once it was given it, as DSS leaves out what it was not given.
+			 */
+			fun counts(statements: List<RevocationToken<*>>, vararg timestamps: TimestampToken): Boolean {
+				val held = statements.toMutableList()
+				var given = false
+				val validation = validation(issuing, stamper, revokedStamper, tsaRoot)
+				every { validation.addCertificateTokenForVerification(token(about)) } answers { given = true }
+				every { validation.currentTime } returns Date()
+				every { validation.processedTimestamps } returns timestamps.toSet()
+				every { validation.getRevocationData(token(about)) } answers {
+					if (given) held.toList() else emptyList()
+				}
+				every { validation.getRevocationData(token(revokedStamper)) } returns
+					listOf(list(0, revokedStamper to lab.day(-1), about = revokedStamper, issuer = tsaRoot))
+				every { validation.addRevocationTokenForVerification(any()) } answers {
+					held += firstArg<RevocationToken<*>>()
+				}
+				val verifier = verifierWith(rule(about, responder), validation, issuing, tsaRoot, online = sources)
+				return List(2) { verifier.isRevocationDataFresh(ofSigner, lab.day(-9), Context.SIGNATURE) }
+					.distinct().single()
+			}
+
+			/** A timestamp of [authority] from the time [made] that covers the answer. */
+			fun timestamp(made: Date, authority: TestPki.Leaf = stamper): TimestampToken = mockk {
+				every { generationTime } returns made
+				every { isValid } returns true
+				every { creationDate } returns made
+				every { issuerX500Principal } returns null
+				every { isSignedBy(any<CertificateToken>()) } answers {
+					firstArg<CertificateToken>() == token(authority)
+				}
+				every { timestampedReferences } returns
+					listOf(TimestampedReference(ofSigner.dssIdAsString, TimestampedObjectType.REVOCATION))
+			}
+		}
+
+		test("it is asked for once when the lists in the document are older than the answer") {
+			val list = list(-2)
+			val forged = read(lab.ocspResponse(signer, issuing, responder))
+			listOf<(Operation) -> Pair<List<RevocationToken<*>>, List<TimestampToken>>>(
+				{ listOf(list) to emptyList() },
+				{ emptyList<RevocationToken<*>>() to emptyList() },
+				{ listOf(list, forged) to emptyList() },
+				{ listOf(list) to listOf(it.timestamp(Date(list.productionDate.time + 1))) },
+				{ listOf(list) to listOf(it.timestamp(Date(list.productionDate.time - 1), revokedStamper)) },
+			).forEachIndexed { number, held ->
+				val operation = Operation { list(0, asking to lab.day(-3)) }
+				val (statements, timestamps) = held(operation)
+				withClue(number) {
+					operation.counts(statements, *timestamps.toTypedArray()) shouldBe false
+					operation.asked shouldBe listOf("OCSP", "CRL")
+				}
+			}
+		}
+
+		test("it is not asked for when a list is as new as the answer or was downloaded before") {
+			val list = list(-2)
+			listOf<(Operation) -> Pair<List<RevocationToken<*>>, List<TimestampToken>>>(
+				{ listOf(list(-4), list) to listOf(it.timestamp(lab.day(0)), it.timestamp(list.productionDate)) },
+				{ listOf(list(-2, inDocument = false)) to emptyList() },
+			).forEachIndexed { number, held ->
+				val operation = Operation { list(0, asking to lab.day(-3)) }
+				val (statements, timestamps) = held(operation)
+				withClue(number) {
+					operation.counts(statements, *timestamps.toTypedArray()) shouldBe true
+					operation.asked.shouldBeEmpty()
+				}
+			}
+		}
+
+		test("the answer counts as before when nothing newer, or nothing that may be relied on, can be had") {
+			val ofStranger = read(lab.ocspResponse(signer, issuing, signer))
+			listOf(
+				Operation { null },
+				Operation(ocspAnswer = { throw DSSExternalResourceException("Not now") }) {
+					throw DSSExternalResourceException("Not now either")
+				},
+				Operation(ocspAnswer = { ofStranger }) { list(-1) },
+			).forEachIndexed { number, operation ->
+				withClue(number) {
+					operation.counts(listOf(list(-2))) shouldBe true
+					operation.asked shouldBe listOf("OCSP", "CRL")
+				}
+			}
+		}
+
+		test("a list that DSS would refuse because the signer expired tells of its revocation all the same") {
+			val expired = lab.certificate("Expired", issuing, ocspSigning = true, noCheck = false, until = lab.day(-1))
+			val answer = read(lab.ocspResponse(signer, issuing, expired, made = lab.day(-2), asOf = lab.day(-2)))
+			val before = listOf(list(-3, about = expired))
+
+			Operation(expired, answer) { list(0, about = expired, silent = true) }.counts(before) shouldBe true
+			Operation(expired, answer) { list(0, expired to lab.day(-4), about = expired, silent = true) }
+				.counts(before) shouldBe false
+		}
+	}
+
+	context("the signers of all answers") {
+		val signers = listOf("First", "Second").map {
+			lab.certificate("$it responder", issuing, ocspSigning = true, noCheck = false)
+		}
+		val (first, second) = signers.map { read(lab.ocspResponse(signer, issuing, it)) }
+
+		/** A validation that holds the answer [first], and [late] once it was run again. */
+		fun holding(late: OCSPToken? = null): ValidationContext {
+			val processed = linkedSetOf<RevocationToken<*>>(first)
+			return validation(issuing).also { validation ->
+				every { validation.currentTime } returns Date()
+				every { validation.processedRevocations } answers { processed.toSet() }
+				every { validation.getRevocationData(any()) } answers {
+					processed.filter { it.relatedCertificate == firstArg<CertificateToken>() }
+				}
+				every { validation.addRevocationTokenForVerification(any()) } answers {
+					processed += firstArg<RevocationToken<*>>()
+				}
+				every { validation.validate() } answers { late?.let { processed += it } }
+			}
+		}
+
+		/** The verifier when the revocation list online, if it is [published], names no certificate. */
+		fun verifierFor(asked: MutableList<CertificateToken>, published: Boolean): OcspResponderVerifier {
+			val sources = mockk<CertificateVerifier> {
+				every { trustedCertSources } returns ListCertificateSource()
+				every { ocspSource } returns null
+				every { crlSource } returns mockk {
+					every { getRevocationToken(any(), token(issuing)) } answers {
+						asked += firstArg<CertificateToken>()
+						val list = InMemoryDocument(lab.revocationList(issuing))
+						if (!published) null
+						else ExternalResourcesCRLSource(list).getRevocationToken(firstArg(), token(issuing)) as CRLToken
+					}
+				}
+			}
+			return verifierWith(rule(*signers.toTypedArray()), null, issuing, online = sources)
+		}
+
+		test("those of answers that turn up on the way are checked too") {
+			val asked = mutableListOf<CertificateToken>()
+
+			verifierFor(asked, published = true).checkAllResponders(holding(late = second))
+
+			asked shouldBe signers.map { token(it) }
+		}
+
+		test("newer data is asked for once in a validation, and again in the next one") {
+			val asked = mutableListOf<CertificateToken>()
+			val verifier = verifierFor(asked, published = false)
+			val validation = holding()
+
+			repeat(2) { verifier.checkAllResponders(validation) }
+			asked shouldBe listOf(token(signers.first()))
+			verifier.checkAllResponders(holding())
+			asked shouldBe List(2) { token(signers.first()) }
 		}
 	}
 

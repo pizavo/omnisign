@@ -511,7 +511,7 @@ class DssServiceFactory(
 		directAnchors: List<cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor>,
 	): List<LocalizableText> {
 		val stored = directAnchors.map { DSSUtils.loadCertificate(it.der) to it.type }
-		cv.revocationDataVerifier = OcspResponderVerifier(cv.ocspResponderRule(stored)) { cv.trustedCertSources }
+		cv.revocationDataVerifier = OcspResponderVerifier(cv.ocspResponderRule(stored), cv) { cv.trustedCertSources }
 		if (config != null) return trustedSources.composeInto(cv, config, directAnchors)
 		buildTrustedCertSource(directAnchors)?.let { cv.setTrustedCertSources(it) }
 		return emptyList()
