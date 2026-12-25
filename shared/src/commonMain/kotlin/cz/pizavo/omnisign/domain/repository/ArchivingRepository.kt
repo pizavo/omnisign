@@ -54,9 +54,9 @@ interface ArchivingRepository {
 	 * something different and each gap has its own deadline:
 	 *
 	 * - **Below B-LT** — no usable revocation data. It must be embedded before the *signing*
-	 *   certificate expires, after which no acceptable revocation data for it can be obtained ever
-	 *   again. Reported as [RenewalReason.BELOW_LT] straight away rather than at some timestamp's
-	 *   expiry, or as [RenewalNeed.UNRECOVERABLE] when that deadline has already passed.
+	 *   certificate expires, after which most authorities issue no acceptable revocation data for it
+	 *   any more. Reported as [RenewalReason.BELOW_LT] straight away rather than at some timestamp's
+	 *   expiry, or as [RenewalNeed.UNRECOVERABLE] when that deadline has passed and none can be had.
 	 * - **B-LT** — revocation data is present but nothing proves when it existed. It is sealed with
 	 *   an archival timestamp ([RenewalReason.LT_NOT_SEALED]) before the earlier of its `nextUpdate`
 	 *   and its issuer's expiry, or refreshed first ([RenewalReason.LT_REFRESH_NEEDED]) when it
@@ -74,11 +74,13 @@ interface ArchivingRepository {
 	 * A document is at the level of its lowest signature, and below B-LTA only the signatures that lack
 	 * what the step brings decide on it and on its deadline: the signing certificate of one that is
 	 * archived already may have expired long ago. An archive timestamp that is due comes before a
-	 * signature below B-LT, though, as the protection it gives the others would run out.
+	 * signature below B-LT, though, as the protection it gives the others would run out, and before one whose
+	 * revocation data should be refreshed when there is no newer data to be had.
 	 *
 	 * A signature below B-LTA is lost ([RenewalAssessment.lostSignatures]) when its signing certificate has
-	 * expired and the document holds no revocation data that counts for that certificate. The document is
-	 * then assessed as if it were not there, and only one whose signatures are all lost is
+	 * expired, the document holds no revocation data that counts for that certificate, and its authority has
+	 * none either. It is asked for some, online, each time a signature would be given up, until it has answered.
+	 * The document is then assessed as if it were not there, and only one whose signatures are all lost is
 	 * [RenewalNeed.UNRECOVERABLE], or due for one more attempt when some are at B-LT. The exception is a
 	 * document DSS extends no more, for any of its signatures: one with a signature whose certificate expired
 	 * before any timestamp covered it, while a signature still lacks a timestamp, unless the configuration

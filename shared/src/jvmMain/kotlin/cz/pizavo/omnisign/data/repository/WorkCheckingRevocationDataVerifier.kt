@@ -26,6 +26,9 @@ import java.util.Date
  *
  * DSS builds the default verifier anew for each validation and lets it judge trust as that validation does. One
  * instance serves several here, so it takes the judge of trust from the validation that asks, each time.
+ *
+ * It also remembers for which certificates it was shown data ([hasSeenDataFor]), which DSS keeps to itself when the
+ * data cannot count.
  */
 open class WorkCheckingRevocationDataVerifier : RevocationDataVerifier() {
 
@@ -33,6 +36,7 @@ open class WorkCheckingRevocationDataVerifier : RevocationDataVerifier() {
 	private var context: ValidationContext? = null
 	private var preparedContext: ValidationContext? = null
 	private var preparedSources = 0
+	private val certificatesWithData = mutableSetOf<String>()
 
 	private val ocspCheck = object : OfflineOCSPSource() {
 		override fun getRevocationTokens(
@@ -60,6 +64,21 @@ open class WorkCheckingRevocationDataVerifier : RevocationDataVerifier() {
 	public override fun setValidationContext(validationContext: ValidationContext?) {
 		super.setValidationContext(validationContext)
 		context = validationContext
+	}
+
+	/**
+	 * Whether any validation came across revocation data for the certificate with the DSS identifier [certificateId]
+	 * that its authority signed, even if the data cannot count, as when it was issued after the certificate expired.
+	 */
+	fun hasSeenDataFor(certificateId: String): Boolean = certificateId in certificatesWithData
+
+	/**
+	 * Whether the time of [revocation] fits its certificate. DSS asks only once all else about the data is in order,
+	 * so its authority has answered.
+	 */
+	override fun isConsistent(revocation: RevocationToken<*>): Boolean {
+		certificatesWithData += revocation.relatedCertificate.dssIdAsString
+		return super.isConsistent(revocation)
 	}
 
 	override fun isTrustedAtTime(certificateToken: CertificateToken, controlTime: Date?): Boolean =

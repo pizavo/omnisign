@@ -41,10 +41,12 @@ A signature that is at none of the four levels, such as the plain PKCS#7 ones ma
 as if it were at the one whose timestamps and revocation data it has, and goes through the same steps.
 
 A signature is **lost** when its certificate expired before revocation data that counts for it was
-embedded. Data its authority issued after that says nothing about it any more. `renew` then sets it
-aside: the document is still renewed for the other signatures, on the dates that apply to them. The run
-that finds it says so once, naming the signer and the date, on stderr, in the job's log and with a
-notification.
+embedded, and none can be had any more. Data its authority issued after that says nothing about it,
+unless the authority states in it that it goes on reporting on expired certificates. `renew` looks for
+such data before it gives a signature up, and looks again in the next run as long as the authority
+gives no answer. A lost signature is then set aside: the document is still renewed for the other
+signatures, on the dates that apply to them. The run that finds it says so once, naming the signer and
+the date, on stderr, in the job's log and with a notification.
 
 Two kinds of document are terminal all the same. One holds nothing but lost signatures. The other holds
 a signature that never had a timestamp (B-B) and whose certificate has expired: no timestamp can be
@@ -79,12 +81,14 @@ signature was made, so it is refreshed before the document is sealed.
 An OCSP response whose signer may not answer for the certificate, as described under
 [`validate`](../commands/validate#certificate-chain), says nothing either and is replaced as well.
 
-:::warning[The signing certificate is the deadline that cannot be extended]
-Once a signing certificate expires, its issuer stops vouching for that certificate's revocation
-status, and no acceptable revocation data for it can be obtained again — the standards forbid using
-data issued after expiry, and DSS enforces that. A document still at B-T when its signing certificate
-expires can therefore **never** reach B-LT. `renew` reports such a file as terminal (`[TERMINAL]`)
-rather than retrying it, because no later run can succeed either.
+:::warning[The signing certificate is the deadline you cannot count on extending]
+Once a signing certificate expires, its issuer may stop vouching for that certificate's revocation
+status. The standards forbid using data issued after the expiry, and DSS enforces that, unless the data
+says that it covers expired certificates too (`expiredCertsOnCRL` in a CRL, `archiveCutoff` in an
+OCSP response), which not every authority does. A document still at B-T when its signing certificate
+expires can then **never** reach B-LT. `renew` asks the authority once more, and without data that
+counts it reports the file as terminal (`[TERMINAL]`) and stops retrying it, because no later run can
+succeed either.
 
 This is why enrolling a document in a renewal job while its certificate is still valid matters, and
 why a B-T document is reported as due on its first run rather than years later when some timestamp

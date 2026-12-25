@@ -92,7 +92,7 @@ import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
  * Renewal goes by the signatures that still lack something. One that is archived holds what the step brings, so
  * neither the end of its signing certificate nor revocation data that is doubted or older than its signature
  * keeps a later signature from being archived. One that is lost, as its certificate expired before revocation data
- * that counts for it came into the document, keeps nothing from the others either.
+ * that counts for it came into the document and none can be had any more, keeps nothing from the others either.
  *
  * The signers share one authority, so the CRL that a signature at B-LT brought into the document serves the later
  * ones too. Where a step to B-LT has to add a timestamp first, that timestamp covers the CRL, and every signature
@@ -117,6 +117,15 @@ class MixedSignatureLevelsTest : FunSpec({
 
 	/** An authority of timestamps beside that of the timestamp server of [scene], which every store trusts too. */
 	val otherAuthority = scene.authority("OmniSign Other Timestamp CA")
+
+	/** An authority of signers beside that of [signers], whose CRLs a spec publishes itself. */
+	val otherSigners = scene.authority("OmniSign Other Signer CA")
+
+	/** A signer whose certificate every store trusts itself, so that no revocation data is needed for it. */
+	val pinned = scene.signer(
+		"A Pinned", LoopbackSigning.MISSING_CRL, scene.unpublishedAuthority,
+		validTo = Date((scene.crlsIssued + 30.minutes).toEpochMilliseconds()),
+	)
 
 	/** [lenient] with a timestamp server that [otherAuthority] issued the certificate of. */
 	val withOtherServer = ResolvedConfig.resolve(
@@ -151,8 +160,12 @@ class MixedSignatureLevelsTest : FunSpec({
 	/** The end of the validity of [signer]'s certificate. */
 	fun endOf(signer: TestPki.Leaf): Instant = signer.certificate.notAfter.toKotlinInstant()
 
-	/** A store that trusts the authority of the signers for them, and those of the timestamp servers for timestamps. */
-	suspend fun authorities(): TrustStore = scene.trusting(scene.signerCa).also { store ->
+	/**
+	 * A store that trusts the authorities of the signers for them, those of the timestamp servers for timestamps, and
+	 * the certificate of [pinned].
+	 */
+	suspend fun authorities(): TrustStore = scene.trusting(scene.signerCa, otherSigners.certificate).also { store ->
+		store.add(TrustScope.Global, pinned.certificate.encoded, TrustedCertificateType.ANY).shouldBeRight()
 		listOf(scene.timestampCa, otherAuthority.certificate).forEach {
 			store.add(TrustScope.Global, it.encoded, TrustedCertificateType.TSA).shouldBeRight()
 		}
@@ -202,11 +215,10 @@ class MixedSignatureLevelsTest : FunSpec({
 	}
 
 	/**
-	 * A document that [signer] signed at [beforeCrls], as the signature states too, and that was archived at
-	 * [afterCrls] by the timestamp server of the configuration [archiving]. OmniSign signs at the time it is asked,
-	 * so DSS makes this signature.
+	 * A document that [signer] signed at [beforeCrls], as the signature and its timestamp state too. OmniSign signs
+	 * at the time it is asked, so DSS makes this signature.
 	 */
-	suspend fun archivedInTime(signer: TestPki.Leaf, archiving: ResolvedConfig = lenient): ByteArray {
+	suspend fun timestampedInTime(signer: TestPki.Leaf): ByteArray {
 		val service = PAdESService(CommonCertificateVerifier(true).apply { alertOnExpiredCertificate = null })
 			.apply { setPdfObjFactory(PdfBoxNativeObjectFactory()) }
 		val document = InMemoryDocument(scene.plainPdf())
@@ -222,8 +234,19 @@ class MixedSignatureLevelsTest : FunSpec({
 			val signature = token.sign(service.getDataToSign(document, parameters), parameters.signatureAlgorithm, key)
 			service.signDocument(document, parameters, signature).openStream().use { it.readBytes() }
 		}
-		scene.timestampTimes += listOf(beforeCrls, afterCrls)
-		val withRevocationData = extend(signed, PADES_BASELINE_LT, lenient).shouldBeRight().outputBytes
+		scene.timestampTimes += beforeCrls
+		return extend(signed, PADES_BASELINE_T, lenient).shouldBeRight().outputBytes
+			.also { scene.timestampTimes.shouldBeEmpty() }
+	}
+
+	/**
+	 * A document that [signer] signed at [beforeCrls] ([timestampedInTime]) and that was archived at [afterCrls] by
+	 * the timestamp server of the configuration [archiving].
+	 */
+	suspend fun archivedInTime(signer: TestPki.Leaf, archiving: ResolvedConfig = lenient): ByteArray {
+		val withRevocationData =
+			extend(timestampedInTime(signer), PADES_BASELINE_LT, lenient).shouldBeRight().outputBytes
+		scene.timestampTimes += afterCrls
 		return extend(withRevocationData, PADES_BASELINE_LTA, archiving).shouldBeRight().outputBytes
 			.also { scene.timestampTimes.shouldBeEmpty() }
 	}
@@ -543,6 +566,65 @@ class MixedSignatureLevelsTest : FunSpec({
 
 		assess(both, cache = cache) shouldBe RenewalAssessment.unrecoverable(RenewalReason.BELOW_LT, endOf(first))
 		cache.get(both.absolutePath).shouldNotBeNull().terminal.shouldBeTrue()
+	}
+
+	test("a signature whose certificate has expired is not lost while revocation data from before can still be had") {
+		val end = Date((scene.crlsIssued + 30.minutes).toEpochMilliseconds())
+		val signer = scene.signer("B Expired", "/early.crl", otherSigners, validTo = end)
+		listOf(
+			timestampedInTime(signer),
+			signedThen(signer, PADES_BASELINE_T, beforeCrls, document = archivedInTime(signers[0])),
+		).forAll { document ->
+			val file = fileWith(document)
+			val cache = FileRenewalCheckCache(File(tempdir(), "cache.json").toPath())
+			val run = renewalOf(file)
+
+			scene.withdraw("/early.crl")
+			val unanswered = assess(file, cache = cache)
+			val keptWithoutAnswer = cache.get(file.absolutePath)
+			scene.publish("/early.crl", otherSigners)
+			val answered = assess(file, cache = cache)
+
+			(unanswered.need == RenewalNeed.UNRECOVERABLE || unanswered.lostSignatures.size == 1).shouldBeTrue()
+			keptWithoutAnswer.shouldBeNull()
+			answered.copy(signaturesBelowLt = emptySet()) shouldBe RenewalAssessment.needed(RenewalReason.BELOW_LT)
+			answered.signaturesBelowLt.size shouldBe 1
+			run().shouldNotBeNull().renewed shouldBe 1
+			val renewed = validated(file.readBytes())
+			levelsOf(renewed).toSet() shouldBe setOf(PADES_BASELINE_LTA)
+			renewed.signatures.first().indication shouldBe ValidationIndication.TOTAL_PASSED
+			run().shouldNotBeNull().skipped shouldBe 1
+		}
+	}
+
+	test("a signature whose expired certificate needs no revocation data is not lost") {
+		val file = fileWith(timestampedInTime(pinned))
+
+		assess(file.readBytes()) shouldBe RenewalAssessment.needed(RenewalReason.BELOW_LT)
+		renewalOf(file)().shouldNotBeNull().renewed shouldBe 1
+		validLevelsOf(file.readBytes()) shouldBe listOf(PADES_BASELINE_LTA)
+		renewalOf(file)().shouldNotBeNull().skipped shouldBe 1
+	}
+
+	test("an archive timestamp that is due is renewed at once when old data of another signature cannot be replaced") {
+		scene.publish("/old.crl", otherSigners)
+		val document = sign(
+			archivedInTime(signers[0], withShortServer), scene.signer("B Outdated", "/old.crl", otherSigners),
+			PADES_BASELINE_LT,
+		).outputBytes
+
+		scene.withdraw("/old.crl")
+		val withoutNewer = fileWith(document)
+		assess(document).reason shouldBe RenewalReason.TIMESTAMP_EXPIRING
+		renewalOf(withoutNewer)().shouldNotBeNull().renewed shouldBe 1
+		validLevelsOf(withoutNewer.readBytes()) shouldBe List(2) { PADES_BASELINE_LTA }
+
+		scene.publish("/old.crl", otherSigners, age = Duration.ZERO)
+		val withNewer = fileWith(document)
+		assess(document).reason shouldBe RenewalReason.LT_REFRESH_NEEDED
+		renewalOf(withNewer)().shouldNotBeNull().renewed shouldBe 1
+		validLevelsOf(withNewer.readBytes()) shouldBe List(2) { PADES_BASELINE_LTA }
+		assess(withNewer.readBytes()).need shouldBe RenewalNeed.NOT_NEEDED
 	}
 
 	test("a signature at B-B whose certificate has expired ends the renewal of its document, unless that is allowed") {

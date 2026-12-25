@@ -114,7 +114,8 @@ private val logger = KotlinLogging.logger {}
  *
  * A document with several signatures takes the step the lowest of them needs, with two exceptions. An
  * archive timestamp that is due comes first, whatever [RenewalJob.promoteBelowLt] says, since the
- * protection of the signatures it covers would end with it. And a signature that is lost
+ * protection of the signatures it covers would end with it; only revocation data that can be refreshed
+ * is refreshed before, in the same run. And a signature that is lost
  * ([LostSignature]) counts for nothing: the document is renewed for the others, and the run says once,
  * in the log, with a notification and in the document's row, whose signature it is.
  *
@@ -1396,8 +1397,9 @@ class RenewBatchUseCase(
      * An extension covers all signatures of a document, but it brings nothing to one that is lost
      * ([LostSignature]), and one whose revocation data cannot be had today has to wait. Neither may cost the
      * others their renewal, as long as two things hold. The step took no signature below B-LT that was not
-     * there before. And data a later run may still obtain is not missing from a signature that is sealed now,
-     * as no later run would look for it any more. [renewalShortfall] then judges whether the step moved the
+     * there before. And data a later run may still obtain is not missing from a signature below B-LT that is
+     * sealed now, as no later run would look for it any more. One that was at B-LT already may be sealed with
+     * the data it has when an archive timestamp of another is due. [renewalShortfall] then judges whether the step moved the
      * document on; where it was to obtain data, it did only when it no longer reports the same need.
      */
     private fun helpsOtherSignatures(

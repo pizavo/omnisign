@@ -16,7 +16,7 @@ import kotlin.time.Instant
  *   while it still can. `null` when no deadline applies or none could be determined, and when the
  *   validation policy does not accept an algorithm at all ([algorithmRefused]) and so gives no date.
  * @property deadlineIsFinal Whether passing [dueAt] closes the window **for good**. Only the signing
- *   certificate's expiry does that, because revocation data for it stops being obtainable at that
+ *   certificate's expiry does that, because revocation data for it need not be obtainable after that
  *   point and nothing brings it back. Every other deadline here is a horizon rather than a wall: a
  *   revocation response's `nextUpdate` lies in the past for any document that has been sitting for a
  *   while, and simply means newer data should be fetched. A caller deciding whether a failure is

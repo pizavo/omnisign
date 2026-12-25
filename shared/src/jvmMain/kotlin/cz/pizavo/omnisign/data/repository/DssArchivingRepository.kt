@@ -35,6 +35,7 @@ import eu.europa.esig.dss.enumerations.DigestAlgorithm
 import eu.europa.esig.dss.enumerations.RevocationReason
 import eu.europa.esig.dss.enumerations.TimestampType
 import eu.europa.esig.dss.enumerations.TokenExtractionStrategy
+import eu.europa.esig.dss.model.DSSException
 import eu.europa.esig.dss.model.FileDocument
 import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.model.policy.CryptographicSuite
@@ -418,10 +419,18 @@ class DssArchivingRepository(
 				validator.signatures.associate { it.id to it.levelOfAdditions() }
 			}
 			val hopeless = signatures.filter { isLost(it, levels.getValue(it), now, refused) }
-			val lost = if (hopeless.size < signatures.size) {
+			val doubted = if (hopeless.size < signatures.size) {
 				hopeless
 			} else {
 				hopeless.filter { levels.getValue(it) < SignatureLevel.PADES_BASELINE_LT }
+			}
+			val refreshed by lazy {
+				resolved?.takeUnless { SignatureLevel.PADES_BASELINE_B in levels.values }
+					?.let { withNewRevocationData(file, it, anchors.orEmpty(), now) }
+			}
+			val lost = if (doubted.isEmpty()) doubted else doubted.filter { refreshed?.lost?.contains(it.id) ?: true }
+			val settled = cacheable && lost.all {
+				levels.getValue(it) == SignatureLevel.PADES_BASELINE_B || refreshed?.answered?.contains(it.id) ?: false
 			}
 			val kept = signatures - lost.toSet()
 			val belowLt = kept.filter { levels.getValue(it) < SignatureLevel.PADES_BASELINE_LT }
@@ -433,27 +442,41 @@ class DssArchivingRepository(
 			val lostSignatures = lost.map(::lostSignature)
 			val archiveTimestamps =
 				timestampsOf(archived, besides = signatures - archived.toSet(), diagnosticData.timestampList)
+			val dueSeal = if (archived.size == kept.size) {
+				null
+			} else {
+				dueRenewal(archiveTimestamps, now, renewalThreshold, algorithmDates)
+			}
+
+			/** The renewal of an archive timestamp that is due, when no newer data can be had for one of [unsealed]. */
+			fun dueSealWithoutNewData(): RenewalAssessment? = dueSeal?.takeIf {
+				unsealed.any { signature -> refreshed?.outdated?.contains(signature.id) ?: true }
+			}
 
 			when {
-				kept.isEmpty() -> assessLost(filePath, file, lost, profile, algorithmDates, cacheable)
+				kept.isEmpty() -> assessLost(filePath, file, lost, profile, algorithmDates, settled)
 
 				barredSince != null -> {
 					renewalCheckCache.remove(filePath)
 					RenewalAssessment.unrecoverable(RenewalReason.BELOW_LT, barredSince).right()
 				}
 
-				belowLt.isNotEmpty() -> dueRenewal(archiveTimestamps, now, renewalThreshold, algorithmDates)
-					?.also { renewalCheckCache.remove(filePath) }
-					?.right()
+				belowLt.isNotEmpty() -> dueSeal?.also { renewalCheckCache.remove(filePath) }?.right()
 					?: assessBelowLt(filePath, belowLt, now, refused)
 
-				unusable.isNotEmpty() -> assessUnusableRevocation(filePath, unsealed)
+				unusable.isNotEmpty() || unsealed.any { isStale(it, refused) } ->
+					dueSealWithoutNewData()?.also { renewalCheckCache.remove(filePath) }?.right()
+						?: if (unusable.isNotEmpty()) {
+							assessUnusableRevocation(filePath, unsealed)
+						} else {
+							assessLt(filePath, unsealed, refused)
+						}
 
 				unsealed.isNotEmpty() -> assessLt(filePath, unsealed, refused)
 
 				else -> assessArchival(
 					filePath, file, archiveTimestamps, now, renewalThreshold,
-					profile, algorithmDates, cacheable, lostSignatures,
+					profile, algorithmDates, settled, lostSignatures,
 				)
 			}.map {
 				val judged = it.copy(unreadPolicyFile = algorithmDates.unreadPolicyFile)
@@ -540,9 +563,80 @@ class DssArchivingRepository(
 	}
 
 	/**
-	 * Whether [signature], which is at [level], can no longer be preserved: it is below B-LTA, its signing
-	 * certificate has expired by [now], and none of the revocation data in the document counts for that
-	 * certificate, without what is [refused] ([hasUsableSigningCertificateRevocation]).
+	 * What the document in [file] would hold once an extension to B-LT has brought it the revocation data that can
+	 * be had now, or `null` when it cannot be extended. The file stays as it is, and no timestamp is asked for, so
+	 * a document with a signature that has none yet cannot be extended here.
+	 *
+	 * What a document holds does not tell alone whether one of its signatures is lost ([isLost]) or its data can be
+	 * replaced. A revocation list from before the end of a certificate may still be published, an authority may go
+	 * on vouching for the certificates that have expired, and DSS may need no data at all for one. So this is asked
+	 * before a signature is given up, and before an archive timestamp that is due seals data that newer data should
+	 * replace.
+	 *
+	 * @param resolved The configuration whose revocation sources and trusted lists the extension uses.
+	 * @param anchors The certificates the [TrustStore] holds for the profile of [resolved].
+	 */
+	@Suppress("TooGenericExceptionCaught")
+	private fun withNewRevocationData(
+		file: File,
+		resolved: ResolvedConfig,
+		anchors: List<ResolvedTrustAnchor>,
+		now: Instant,
+	): RefreshedSignatures? = try {
+		val verifier = dssServiceFactory
+			.buildExtendCertificateVerifier(resolved, anchors) { CollectingStatusAlert() }
+			.verifier
+		val service = PAdESService(verifier).apply {
+			setPdfObjFactory(dssServiceFactory.buildPdfObjectFactory())
+			setTspSource { _, _ -> throw DSSException("No timestamp is asked for while a document is only looked at") }
+		}
+		val parameters = PAdESSignatureParameters().apply { setSignatureLevel(SignatureLevel.PADES_BASELINE_LT.toDss()) }
+		val extended = service.extendDocument(FileDocument(file), parameters).openStream().use { it.readAllBytes() }
+		val data = diagnosticDataOf(extended, CertificateVerifierBuilder(verifier).buildOfflineAndSilentCopy())
+		val refused = refusedAnswers(data, verifier, anchors)
+		val levels = renewalLevels(data.signatures) {
+			readLevelsOfAdditions(extended, verifier, dssServiceFactory.buildPdfObjectFactory())
+		}
+		RefreshedSignatures(
+			lost = data.signatures.idsOf { isLost(it, levels.getValue(it), now, refused) },
+			answered = data.signatures.idsOf { signature ->
+				val certificate = signature.signingCertificate
+				certificate != null && (certificate.certificateRevocationData.isNotEmpty() ||
+					(verifier.revocationDataVerifier as? WorkCheckingRevocationDataVerifier)
+						?.hasSeenDataFor(certificate.id) == true)
+			},
+			outdated = data.signatures.idsOf {
+				!hasUsableSigningCertificateRevocation(it, refused, levels.getValue(it)) || isStale(it, refused)
+			},
+		)
+	} catch (e: CancellationException) {
+		throw e
+	} catch (e: Exception) {
+		logger.info(e) { "Could not look for newer revocation data for '${file.name}'" }
+		null
+	}
+
+	/** The DSS identifiers of those of these signatures that [match]. */
+	private fun List<SignatureWrapper>.idsOf(match: (SignatureWrapper) -> Boolean): Set<String> =
+		filter(match).mapTo(mutableSetOf()) { it.id }
+
+	/**
+	 * What the signatures of a document would be with the revocation data that can be had now
+	 * ([withNewRevocationData]), by their DSS identifiers.
+	 *
+	 * @property lost Those that would be lost all the same ([isLost]).
+	 * @property answered Those whose authority has given revocation data for the signing certificate, whether it
+	 *   counts or not, and even if it cannot be embedded because it was issued after the certificate expired.
+	 * @property outdated Those whose data for it would still not count, or be older than the signature ([isStale]).
+	 */
+	private class RefreshedSignatures(val lost: Set<String>, val answered: Set<String>, val outdated: Set<String>)
+
+	/**
+	 * Whether [signature], which is at [level], can no longer be preserved with what its document holds: it is
+	 * below B-LTA, its signing certificate has expired by [now], and none of the revocation data in the document
+	 * counts for that certificate, without what is [refused] ([hasUsableSigningCertificateRevocation]). It is lost
+	 * when the data that can be had now changes nothing of that ([withNewRevocationData]). At B-B it is lost in any
+	 * case, since no timestamp can prove any more that it was made while its certificate was valid.
 	 *
 	 * Such a signature is set aside. DSS extends every signature of a document or none, so an extension the
 	 * others need goes on covering it, but it gains nothing by one, and neither its certificate nor its own
@@ -621,7 +715,8 @@ class DssArchivingRepository(
 	 * @param profile The profile whose trust anchors judged the level, recorded with the cached verdict.
 	 * @param algorithmDates The dates the configuration holds algorithms to, recorded with it too.
 	 * @param cacheable Whether the document was judged with every trust anchor and validation policy the
-	 *   configuration provides; a verdict reached short of some is not cached.
+	 *   configuration provides, and with what the authorities of the signers say today; a verdict reached short of
+	 *   some is not cached.
 	 */
 	private fun assessLost(
 		filePath: String,
@@ -852,17 +947,23 @@ class DssArchivingRepository(
 		refused: Map<String, Set<String>>,
 	): OperationResult<RenewalAssessment> {
 		renewalCheckCache.remove(filePath)
-		val stale = signatures.any { signature ->
-			val revocations = countingRevocations(signature, refused)
-			val bestSignatureTime = bestSignatureTime(signature)
-			val newest = revocations.mapNotNull { it.thisUpdate?.toKotlinInstant() }.maxOrNull()
-			bestSignatureTime != null && revocations.isNotEmpty() && (newest == null || newest < bestSignatureTime)
-		}
-		return if (stale) {
+		return if (signatures.any { isStale(it, refused) }) {
 			RenewalAssessment.needed(RenewalReason.LT_REFRESH_NEEDED, revocationHorizon(signatures, refused)).right()
 		} else {
 			RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED, revocationHorizon(signatures, refused)).right()
 		}
+	}
+
+	/**
+	 * Whether the revocation data embedded for the signing certificate of [signature], without what is [refused],
+	 * is older than the earliest proof that the signature existed ([bestSignatureTime]), and so says nothing of the
+	 * time it was made.
+	 */
+	private fun isStale(signature: SignatureWrapper, refused: Map<String, Set<String>>): Boolean {
+		val revocations = countingRevocations(signature, refused)
+		val bestSignatureTime = bestSignatureTime(signature)
+		val newest = revocations.mapNotNull { it.thisUpdate?.toKotlinInstant() }.maxOrNull()
+		return bestSignatureTime != null && revocations.isNotEmpty() && (newest == null || newest < bestSignatureTime)
 	}
 
 	/**
@@ -932,7 +1033,8 @@ class DssArchivingRepository(
 	 * @param algorithmDates The dates the timestamps' algorithms are held to, recorded with it too. The
 	 *   earliest date any of its policies gives counts.
 	 * @param cacheable Whether the document was judged with every trust anchor and validation policy the
-	 *   configuration provides; a verdict reached short of some is not cached.
+	 *   configuration provides, and with what the authorities of the lost signers say today; a verdict reached
+	 *   short of some is not cached.
 	 * @param lost The lost signatures beside them, recorded with a cached verdict.
 	 */
 	private fun assessArchival(
