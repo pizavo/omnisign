@@ -10,6 +10,7 @@ import eu.europa.esig.dss.pdf.PdfDocumentReader
 import eu.europa.esig.dss.pdf.PdfDssDict
 import eu.europa.esig.dss.pdf.PdfSigDictWrapper
 import eu.europa.esig.dss.pdf.SingleDssDict
+import java.io.IOException
 
 /**
  * Reads a PDF through [reader] and checks [work] on the way, with [WorkCheckingPdfDict]s and
@@ -45,11 +46,18 @@ class WorkCheckingPdfReader(
 	/**
 	 * The annotations of a [page], unless comparing each of them with every other, as DSS does next, takes longer
 	 * than the document may.
+	 *
+	 * @throws IOException When they cannot be read, for which PDFBox has several exceptions. DSS goes on with the next
+	 *   page after this one alone.
 	 */
 	override fun getPdfAnnotations(page: Int): List<PdfAnnotation> {
 		work.check()
-		return reader.getPdfAnnotations(page).also { annotations ->
-			work.checkBeforeComparing(annotations.size, annotations.sumOf { it.name.orEmpty().length.toLong() }, 10.0)
+		val annotations = try {
+			reader.getPdfAnnotations(page)
+		} catch (e: RuntimeException) {
+			throw IOException("The annotations of page $page cannot be read", e)
 		}
+		work.checkBeforeComparing(annotations.size, annotations.sumOf { it.name.orEmpty().length.toLong() }, 10.0)
+		return annotations
 	}
 }

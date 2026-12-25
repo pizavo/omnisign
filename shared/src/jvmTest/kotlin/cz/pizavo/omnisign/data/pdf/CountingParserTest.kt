@@ -115,15 +115,6 @@ class CountingParserTest : FunSpec({
 			.shouldBeBetween(10 * 4 * 5_000, 10 * 4 * 5_000 + 30_000)
 	}
 
-	test("the pages count that a document says it has, wherever that number is") {
-		listOf(
-			HandwrittenPdf(2 to "<</Type/Pages/Kids[3 0 R]/Count 10000>>"),
-			HandwrittenPdf(2 to "<</Type/Pages/Kids[3 0 R]/Count 5 0 R>>", 5 to "10000"),
-		).flatMap { listOf(it.plain(), it.packed()) }.forEach { document ->
-			sizeOf(document).shouldBeBetween(10_000 * 256, 10_000 * 256 + 10_000)
-		}
-	}
-
 	test("the objects of an encrypted document count as in one that is not, and its streams as copies") {
 		/** A document with arrays and [streams] streams of 10,000 bytes, which [password] opens. */
 		fun document(streams: Int, password: String? = null): ByteArray = PDDocument().use { document ->

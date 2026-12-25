@@ -57,6 +57,7 @@
 	<string name="validation_eu_lotl_unavailable">Nepodarilo sa stiahnuť zoznam dôveryhodných zoznamov EÚ (LOTL), takže podpis alebo časovú pečiatku nebolo možné overiť voči dôvere EÚ. Obnovte pripojenie, aktualizujte dôveryhodné zoznamy a overte znova.</string>
 	<string name="validation_trust_store_unreadable">Úložisko dôvery nemožno prečítať, preto táto správa vznikla bez dôveryhodných certifikátov, ktoré sú v ňom uložené. Podpis alebo časová pečiatka, ktorá sa o niektorý z nich opiera, sa tu považuje za nedôveryhodnú.</string>
 	<string name="validation_trusted_certificate_unreadable">Dôveryhodný certifikát %1$s nemožno prečítať, preto táto správa vznikla bez neho. Podpis alebo časová pečiatka, ktorá sa oň opiera, sa tu považuje za nedôveryhodnú.</string>
+	<string name="validation_state_not_compared">OmniSign nedokázal porovnať dokument s tým, čo bolo podpísané alebo opatrené časovou pečiatkou, a preto nevie určiť, či bol dokument potom zmenený.</string>
 	<string name="report_title">OmniSign – Validačná správa</string>
 	<string name="report_label_overall_result">Celkový výsledok</string>
 	<string name="report_label_trust_tier">Dôvera</string>

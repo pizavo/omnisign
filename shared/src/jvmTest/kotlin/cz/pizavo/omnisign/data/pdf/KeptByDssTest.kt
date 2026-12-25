@@ -17,7 +17,7 @@ import org.apache.pdfbox.cos.COSString
 
 /**
  * Verifies that [KeptByDss] counts every copy DSS makes of a text in a document, however many signatures, fields and
- * annotations share it, none of what DSS does not copy, and as many pages as the document says it has.
+ * annotations share it, and none of what DSS does not copy.
  */
 class KeptByDssTest : FunSpec({
 
@@ -85,17 +85,6 @@ class KeptByDssTest : FunSpec({
 		sizeOf(dictionary("Annots" to array(reference(annotation), annotation, COSInteger.ZERO))) shouldBe 2 * copy
 		sizeOf(dictionary("Annots" to reference(array(annotation)))) shouldBe copy
 		sizeOf(dictionary("Annots" to array(dictionary()))) shouldBe 0
-	}
-
-	test("the pages count that the document says it has, however few there are") {
-		/** What a document counts for that says it has [count] pages. */
-		fun sizeOfPages(count: Long) =
-			sizeOf(dictionary("Pages" to reference(dictionary("Count" to COSInteger.get(count)))))
-
-		sizeOfPages(1_000) shouldBe 256_000
-		sizeOfPages(-1_000) shouldBe 0
-		sizeOf(dictionary("Pages" to dictionary())) shouldBe 0
-		sizeOf(dictionary("Count" to COSInteger.get(1_000))) shouldBe 0
 	}
 
 	test("only what DSS makes something of is noted") {

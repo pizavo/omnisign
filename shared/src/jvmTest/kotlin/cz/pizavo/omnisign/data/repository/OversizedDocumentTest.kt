@@ -269,6 +269,30 @@ class OversizedDocumentTest : FunSpec({
 		operations.validate(signedWith(TOO_MUCH)).shouldBeLeft() shouldBe ValidationError.unpacksTooLarge()
 	}
 
+	test("pages that a few objects make up count for every signature that is compared with them") {
+		/** A document that has 131,072 pages more since the last of its [signatures] was made. */
+		fun withManyPages(signatures: Int): ByteArray {
+			val signed = (1..signatures).fold(LoopbackPki.unsignedPdf()) { document, _ ->
+				pki.signedPdf(signer, document = document)
+			}
+			return Loader.loadPDF(signed).use { document ->
+				val added = (1..17).runningFold(PDPage().cosObject) { part, _ ->
+					COSDictionary().apply {
+						setItem(COSName.TYPE, COSName.PAGES)
+						setItem(COSName.KIDS, COSArray(listOf(part, part)))
+					}
+				}
+				val pages = document.pages.cosObject.apply { getCOSArray(COSName.KIDS).add(added.last()) }
+				(added + pages).forEach { it.isNeedToBeUpdated = true }
+				ByteArrayOutputStream().also { document.saveIncremental(it) }.toByteArray()
+			}
+		}
+
+		operations.validate(withManyPages(signatures = 1)).shouldBeRight().signatures.single().subIndication shouldBe
+			"FORMAT_FAILURE"
+		operations.validate(withManyPages(signatures = 3)).shouldBeLeft() shouldBe ValidationError.unpacksTooLarge()
+	}
+
 	test("a document with pictures on its page, in its field and in its signatures passes every operation") {
 		val image = File(directory, "seal.png").apply { writeBytes(pictureFile("png")) }.path
 		val box = VisibleSignatureParameters(x = 50f, y = 50f, width = 100f, height = 50f, imagePath = image)

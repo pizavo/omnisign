@@ -487,8 +487,9 @@ overlaps, or with one array or text that many others name. So `WorkCheckingPdfSi
 `UnpackingBudget` count the objects before DSS opens a document, once for each state of it. A
 `CountingParser`, which is PDFBox's own parser with a hook for each object, reads the document as PDFBox
 would and keeps nothing, and an `ObjectMeter` ends the count as soon as there is too much. `KeptByDss`
-adds the texts DSS copies for each signature, field and annotation and the pages the document says it
-has, and `MeasuredPdfDict` the certificates and revocation data DSS reads and keeps for each signature.
+adds the texts DSS copies for each signature, field and annotation, and `MeasuredPdfDict` the
+certificates and revocation data DSS reads and keeps for each signature. After each comparison of two
+states, `keptSize` adds the pages and the paths of the objects that DSS names as changed.
 The weights in these classes are about what the objects take in a heap, as measured with PDFBox 3.0;
 check them when you upgrade it. The refusal is no `IOException`, which PDFBox would swallow for a single
 object. At the end of an operation the budget also empties PDFBox's table of names, which would
@@ -508,6 +509,19 @@ counts like any other. So documents of any number of pages are compared, where D
 return a page that was written anew and looks the same counts as changed, and so does one that cannot be
 read. Annotations can share what takes long to go through, so the comparison asks the `DocumentWork`
 too, for each object, piece of a stream and field above another. `CostlyPagesTest` checks that.
+
+DSS takes the number of pages from what the document gives, and PDFBox fails to find a page that is
+named there but does not exist. `PageListReader` therefore reads the page tree once and goes by the
+pages it finds. `PageComparison` looks at the number only to compare it: a page that it covers in one
+state alone counts as added or taken away, as some programs show no more pages than the number says.
+When the comparison fails all the same, DSS logs that and leaves the changes out of the report, for that
+signature and all after it. `WorkCheckingPdfSignatureService` compares each signature and each document
+timestamp on its own instead. One that could not be compared counts as one whose pages all differ, if
+anything but white space follows it in the file, so the level of `PdfPageDifference` in the policy
+decides. `PageComparison.uncompared` remembers its id, and `withUncompared` puts
+`VALIDATION_STATE_NOT_COMPARED` in place of what DSS says of the number of pages, which nobody knows.
+Limits on time and memory are no such failure: they refuse the document. When you upgrade DSS, look for
+new places that only log an exception, and ask what the report no longer says after it.
 
 ## How a DSS warning becomes a sentence
 

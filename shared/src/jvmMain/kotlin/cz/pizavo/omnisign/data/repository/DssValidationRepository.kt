@@ -234,6 +234,7 @@ class DssValidationRepository(
 				parameters.resolvedConfig, storedTrust.anchors
 			) { statusAlert }
 			cv.rememberDownloads()
+			val comparison = PageComparison()
 			val validator = validatorFor(document, policy)
 				.apply {
 					setCertificateVerifier(cv)
@@ -244,7 +245,7 @@ class DssValidationRepository(
 					setLocale(dssMessageLocale(requested))
 					if (this is PDFDocumentValidator) {
 						val pdf = dssServiceFactory.buildPdfObjectFactory()
-						setPdfObjFactory(pdf.apply { setPdfDifferencesFinder(PageComparison()) })
+						setPdfObjFactory(pdf.apply { setPdfDifferencesFinder(comparison) })
 					}
 				}
 
@@ -271,7 +272,7 @@ class DssValidationRepository(
 				}
 				val report = convertReports(reports, parameters.inputName, anchorTypes, trustSourcesOf) {
 					trustedByList(reports.diagnosticData, it)
-				}
+				}.withUncompared(comparison.uncompared, reports.detailedReport)
 				return reports to report.copy(
 					signatures = report.signatures.map { sig ->
 						annotateRevocationCoverage(

@@ -1954,6 +1954,10 @@ components:
           type: [string, 'null']
         errors:
           type: array
+          description: >
+            What failed. `VALIDATION_STATE_NOT_COMPARED` when the server could not compare the document
+            with what the signature covers, so nobody knows whether it was changed afterwards. It is
+            among the `warnings` instead if the policy file lets a changed number of pages pass.
           items:
             $ref: '#/components/schemas/LocalizableText'
         warnings:
@@ -2059,6 +2063,10 @@ components:
           type: boolean
         errors:
           type: array
+          description: >
+            What failed. `VALIDATION_STATE_NOT_COMPARED` when the server could not compare the document
+            with what the timestamp covers, so nobody knows whether it was changed afterwards. It is
+            among the `warnings` instead if the policy file lets a changed number of pages pass.
           items:
             $ref: '#/components/schemas/LocalizableText'
         warnings:

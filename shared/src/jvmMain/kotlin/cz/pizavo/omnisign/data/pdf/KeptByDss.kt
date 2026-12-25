@@ -10,11 +10,10 @@ import org.apache.pdfbox.cos.COSString
 /**
  * Tells [meter] of what DSS makes of the objects of a document and keeps. That is a copy of each text of a signature,
  * which its signed data is one of, of the name of a field that has a value, and of the names of the annotations on a
- * page, and an entry for each page that only one of two states of the document has.
+ * page.
  *
  * PDFBox keeps a text once, however many objects refer to it. DSS copies it for each of them, so a text of a megabyte
- * that a hundred signatures share takes some hundred megabytes. How many pages there are DSS takes from the number the
- * document gives, whether it has that many or not.
+ * that a hundred signatures share takes some hundred megabytes.
  */
 internal class KeptByDss(private val meter: ObjectMeter) {
 
@@ -39,7 +38,6 @@ internal class KeptByDss(private val meter: ObjectMeter) {
 		source.getCOSArray(COSName.ANNOTS)?.forEach { annotation ->
 			(annotation.resolved() as? COSDictionary)?.let { count(it.getItem(COSName.T), mutableSetOf()) }
 		}
-		source.getCOSDictionary(COSName.PAGES)?.let { meter.add(PAGE * maxOf(0, it.getInt(COSName.COUNT, 0))) }
 	}
 
 	/** Count a copy of every text in [item]. What holds it is gone through once, as [passed] tells. */
@@ -57,8 +55,8 @@ internal class KeptByDss(private val meter: ObjectMeter) {
 	private fun COSBase?.resolved(): COSBase? = if (this is COSObject) `object` else this
 
 	private companion object {
-		/** What a dictionary has that DSS makes something of: a signature, a field, a page and the document itself. */
-		val MARKS = listOf(COSName.BYTERANGE, COSName.V, COSName.ANNOTS, COSName.PAGES)
+		/** What a dictionary has that DSS makes something of: a signature, a field and a page. */
+		val MARKS = listOf(COSName.BYTERANGE, COSName.V, COSName.ANNOTS)
 
 		/** The entries of a signature that DSS copies the texts of. */
 		val OF_SIGNATURE = listOf(
@@ -73,8 +71,5 @@ internal class KeptByDss(private val meter: ObjectMeter) {
 
 		/** How many times its size a text is kept, of which the signed data takes the most, being parsed as well. */
 		const val COPIES = 4L
-
-		/** What a page takes that one state of the document lacks, with its number in the reports. */
-		const val PAGE = 256L
 	}
 }

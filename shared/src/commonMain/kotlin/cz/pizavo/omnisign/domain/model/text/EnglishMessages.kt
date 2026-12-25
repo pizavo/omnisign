@@ -597,6 +597,9 @@ internal object EnglishMessages {
 		MessageKey.VALIDATION_TRUSTED_CERTIFICATE_UNREADABLE ->
 			"The trusted certificate %1\$s could not be read, so this report was made without it. A signature " +
 				"or timestamp that relies on it counts as not trusted here."
+		MessageKey.VALIDATION_STATE_NOT_COMPARED ->
+			"OmniSign could not compare the document with what was signed or timestamped, so it cannot tell " +
+				"whether the document was changed afterwards."
 		MessageKey.REPORT_TITLE ->
 			"OmniSign — Validation Report"
 		MessageKey.REPORT_LABEL_DOCUMENT ->

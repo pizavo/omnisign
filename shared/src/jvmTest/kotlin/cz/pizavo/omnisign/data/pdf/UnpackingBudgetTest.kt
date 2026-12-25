@@ -146,6 +146,28 @@ class UnpackingBudgetTest : FunSpec({
 		isRead shouldBe false
 	}
 
+	test("what DSS keeps besides counts together with the copies") {
+		val budget = budget(objects = 100)
+
+		budget.countCopies { meter -> meter.add(60); "copies" }
+		budget.countKept(20)
+		budget.countKept(20)
+		budget.exceeded shouldBe false
+		shouldThrow<ObjectsTooLargeException> { budget.countKept(1) }
+		budget.exceeded shouldBe true
+		shouldThrow<ObjectsTooLargeException> { budget.countKept(0) }
+	}
+
+	test("what is dropped with a state of the document may take all of the limit each time") {
+		val budget = budget(objects = 100)
+
+		repeat(3) { budget.countAlone { meter -> meter.add(100); it } shouldBe it }
+		budget.countKept(100)
+		budget.exceeded shouldBe false
+		shouldThrow<ObjectsTooLargeException> { budget.countAlone { meter -> meter.add(101) } }
+		budget.exceeded shouldBe true
+	}
+
 	test("a refusal that is swallowed on the way still refuses the document") {
 		val budget = budget(objects = 100)
 

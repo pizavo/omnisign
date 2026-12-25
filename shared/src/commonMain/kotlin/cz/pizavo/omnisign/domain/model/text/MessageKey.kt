@@ -792,6 +792,12 @@ enum class MessageKey {
 	/** Report notice that a certificate of the trust store could not be read, so it was not used (arg: its subject). */
 	VALIDATION_TRUSTED_CERTIFICATE_UNREADABLE,
 
+	/**
+	 * The document could not be compared with what a signature or a document timestamp covers, so nobody knows whether
+	 * it was changed afterwards. No arguments.
+	 */
+	VALIDATION_STATE_NOT_COMPARED,
+
 	/** Text report: its title. */
 	REPORT_TITLE,
 

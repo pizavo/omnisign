@@ -24,6 +24,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import org.bouncycastle.asn1.DERUTF8String
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
@@ -251,6 +252,15 @@ class WorkCheckingPdfReaderTest : FunSpec({
 			DocumentWork(DocumentWorkLimits(Duration.ZERO), WorkClock()).run { service.getRevisions(damaged, null) }
 		}
 		shouldThrow<Exception> { idle().run { service.getRevisions(damaged, null) } }
+	}
+
+	test("annotations that cannot be read are a reason for DSS to go on with the next page, whatever the reason is") {
+		listOf(IllegalStateException("damaged"), ClassCastException(), IOException("damaged")).forEach { reason ->
+			val reader = mockk<PdfDocumentReader> { every { getPdfAnnotations(1) } throws reason }
+			val work = idle()
+
+			shouldThrow<IOException> { work.run { WorkCheckingPdfReader(reader, work).getPdfAnnotations(1) } }
+		}
 	}
 
 	test("a page is not read when the time is used up already") {

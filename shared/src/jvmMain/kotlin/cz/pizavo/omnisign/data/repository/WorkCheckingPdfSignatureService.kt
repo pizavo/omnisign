@@ -1,13 +1,27 @@
 package cz.pizavo.omnisign.data.repository
 
+import cz.pizavo.omnisign.data.pdf.PageComparison
+import cz.pizavo.omnisign.data.pdf.PageListReader
 import cz.pizavo.omnisign.data.pdf.UnpackingBudget
+import cz.pizavo.omnisign.data.pdf.changesOfPages
+import cz.pizavo.omnisign.data.pdf.goesOnAfter
+import cz.pizavo.omnisign.data.pdf.keptSize
 import eu.europa.esig.dss.model.DSSDocument
 import eu.europa.esig.dss.model.DSSMessageDigest
 import eu.europa.esig.dss.pades.PAdESCommonParameters
+import eu.europa.esig.dss.pades.PAdESUtils
+import eu.europa.esig.dss.pades.validation.PAdESSignature
+import eu.europa.esig.dss.pades.validation.timestamp.PdfTimestampToken
 import eu.europa.esig.dss.pdf.PDFServiceMode
+import eu.europa.esig.dss.pdf.PdfCMSRevision
 import eu.europa.esig.dss.pdf.PdfDocumentReader
 import eu.europa.esig.dss.pdf.pdfbox.PdfBoxSignatureService
 import eu.europa.esig.dss.pdf.pdfbox.visible.PdfBoxSignatureDrawerFactory
+import eu.europa.esig.dss.spi.signature.AdvancedSignature
+import eu.europa.esig.dss.spi.x509.tsp.TimestampToken
+import io.github.oshai.kotlinlogging.KotlinLogging
+
+private val logger = KotlinLogging.logger {}
 
 /**
  * DSS's [PdfBoxSignatureService], which also checks the current [DocumentWork] whenever it opens the document and,
@@ -19,6 +33,11 @@ import eu.europa.esig.dss.pdf.pdfbox.visible.PdfBoxSignatureDrawerFactory
  * Before DSS opens a document, the [UnpackingBudget] in force counts its objects. That holds for every state of it,
  * as an earlier one can name objects that the last one does not, and for one that is about to be signed. What DSS
  * makes of a document while it signs or extends it holds little more than the document, and is not counted.
+ *
+ * DSS would only log that a comparison failed, and its reports would then say nothing of any change, for this
+ * signature and all after it. Here each signature and each document timestamp is compared on its own. Where that
+ * fails and the document goes on after what was signed, all pages count as changed, so that the validation policy
+ * decides as it does about changed pages. [PageComparison.uncompared] tells that nothing is known of a change.
  */
 class WorkCheckingPdfSignatureService(
 	mode: PDFServiceMode,
@@ -32,8 +51,66 @@ class WorkCheckingPdfSignatureService(
 
 	override fun loadPdfDocumentReader(dssDocument: DSSDocument, passwordProtection: CharArray?): PdfDocumentReader {
 		UnpackingBudget.current?.countObjects(dssDocument)
-		val work = DocumentWork.current() ?: return super.loadPdfDocumentReader(dssDocument, passwordProtection)
-		work.check()
-		return WorkCheckingPdfReader(super.loadPdfDocumentReader(dssDocument, passwordProtection), work)
+		val work = DocumentWork.current()
+		work?.check()
+		val reader = PageListReader(dssDocument, passwordProtection?.concatToString(), pdfMemoryUsageSetting)
+		return if (work == null) reader else WorkCheckingPdfReader(reader, work)
+	}
+
+	override fun analyzePdfModifications(
+		document: DSSDocument,
+		signatures: List<AdvancedSignature>,
+		pwd: CharArray?,
+	) {
+		super.analyzePdfModifications(document, signatures, pwd)
+		signatures.forEach { countAsChanged(document, it.id, (it as PAdESSignature).pdfRevision, pwd) }
+		countAsChanged(document, signatures.flatMap { it.documentTimestamps }, pwd)
+	}
+
+	override fun analyzeTimestampPdfModifications(
+		document: DSSDocument,
+		timestamps: List<TimestampToken>,
+		pwd: CharArray?,
+	) {
+		super.analyzeTimestampPdfModifications(document, timestamps, pwd)
+		countAsChanged(document, timestamps, pwd)
+	}
+
+	/** Compare the state that [pdfRevision] covers with the last one, and leave it without a result if that fails. */
+	override fun analyzePdfModifications(
+		document: DSSDocument,
+		pdfRevision: PdfCMSRevision,
+		finalRevisionReader: PdfDocumentReader,
+		pwd: CharArray?,
+	) {
+		try {
+			super.analyzePdfModifications(document, pdfRevision, finalRevisionReader, pwd)
+			UnpackingBudget.current?.countKept(pdfRevision.modificationDetection.keptSize())
+		} catch (e: Exception) {
+			logger.warn { "Cannot compare the document with what was signed or timestamped: ${e.message ?: e}" }
+		}
+	}
+
+	/** [countAsChanged] for the document timestamps among [timestamps]. */
+	private fun countAsChanged(document: DSSDocument, timestamps: List<TimestampToken>, pwd: CharArray?) =
+		timestamps.filterIsInstance<PdfTimestampToken>().forEach {
+			countAsChanged(document, it.dssIdAsString, it.pdfRevision, pwd)
+		}
+
+	/**
+	 * Take every page of the state that [revision] covers, that of the signature or document timestamp with [id], for
+	 * changed, if it was not compared and [document] goes on after it.
+	 */
+	private fun countAsChanged(document: DSSDocument, id: String, revision: PdfCMSRevision, pwd: CharArray?) {
+		if (revision.modificationDetection != null || !document.goesOnAfter(revision.byteRange)) return
+		val pages = try {
+			loadPdfDocumentReader(PAdESUtils.getRevisionContent(document, revision.byteRange), pwd)
+				.use { it.numberOfPages }
+		} catch (e: Exception) {
+			logger.warn { "Cannot read what was signed or timestamped: ${e.message ?: e}" }
+			0
+		}
+		revision.modificationDetection = changesOfPages(maxOf(1, pages))
+		(pdfDifferencesFinder as? PageComparison)?.uncompared?.add(id)
 	}
 }

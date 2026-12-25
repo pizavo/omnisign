@@ -405,4 +405,10 @@ is preserved), since there is no LOTL to check membership against. This alert ne
   the signature intact. A page is also named when a form field holds another value now but still shows
   the old one, because some programs show the value, or when a program saved it in another way without
   changing how it looks. So compare the page with the document you signed or received.
+- *"OmniSign could not compare the document with what was signed or timestamped, so it cannot tell
+  whether the document was changed afterwards."* — something was added to the file after this
+  signature or timestamp, and OmniSign could not find out what it does, for example because it is
+  damaged. The signature itself may be in order, but it counts as failed, because nobody knows whether
+  you see what was signed. Ask the sender for the document as it was signed. With a
+  [custom policy file](settings.mdx#policy--trust), the level of `PdfPageDifference` decides instead.
 

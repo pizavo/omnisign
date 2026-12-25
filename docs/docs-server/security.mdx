@@ -260,8 +260,8 @@ The parts a PDF consists of, such as pages, form fields and the lists that hold 
 more memory than their text in the file, and one part can be named thousands of times. So the server
 counts them before it opens a document, in the state it is in now and in each state it was signed in.
 One state may take up to 64 MiB plus 128 times the size of the document, but no more than 512 MiB or a
-quarter of the heap, whichever is less. The certificates and revocation data that the server keeps for
-all signatures of a document may take as much again.
+quarter of the heap, whichever is less. What the server keeps for all signatures of a document, their
+certificates and revocation data and the list of what was changed after each, may take as much again.
 
 Real documents stay below all of this: what signatures need, certificates and revocation data above
 all, hardly compresses, and 512 MiB is enough for a form with a hundred thousand fields or for more
@@ -276,7 +276,22 @@ it checks a signature, it holds two or three states of the document. So plan the
 100 MB for each ordinary document, and 2 GiB for each that goes to the limits. Java takes a quarter of
 the machine's memory unless `-Xmx` in [`JAVA_OPTS`](deployment#bare-metal-service) says otherwise.
 A heap that is too small makes the server refuse large documents earlier, because of the quarter. When
-several come at once, it can still run full, and requests that run at that moment may fail.
+several come at once, or one with very many changes after it was signed, it can still run full, and
+requests that run at that moment may fail.
+
+## Changes after signing {/* #changes-after-signing */}
+
+Anybody can add to a signed PDF without breaking its signature, and some of that is welcome, such as a
+second signature or a timestamp. So a validation compares the document as it is now with the state that
+each signature and each document timestamp covers, and the report says when pages were added or look
+different.
+
+When the server can't compare the two, for example because what was added is damaged, the report doesn't
+pass over it. The signature or timestamp is judged as if its pages had changed: under the default
+policy its `indication` is `TOTAL_FAILED`. The message `VALIDATION_STATE_NOT_COMPARED` among its
+`errors` says that nobody knows whether the document was changed. With a
+[policy file](signing-policy) of your own, the level of `PdfPageDifference` decides. A signature after
+which nothing was added is not concerned, and neither are the other signatures of the document.
 
 ## Computing time {/* #computing-time */}
 

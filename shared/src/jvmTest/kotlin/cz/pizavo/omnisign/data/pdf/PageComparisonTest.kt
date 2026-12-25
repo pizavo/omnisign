@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.data.pdf
 
 import eu.europa.esig.dss.model.InMemoryDocument
+import eu.europa.esig.dss.pades.PAdESUtils
 import eu.europa.esig.dss.pdf.modifications.DefaultPdfDifferencesFinder
 import eu.europa.esig.dss.pdf.modifications.PdfDifferencesFinder
 import eu.europa.esig.dss.pdf.pdfbox.PdfBoxDocumentReader
@@ -124,6 +125,39 @@ class PageComparisonTest : FunSpec({
 		expect("a turned and cropped page", cropped, cropped, changed = false)
 		PageComparison().differences(plain, pdf { page(square); page(square) }) shouldContainExactly listOf(1)
 		PageComparison().differences(pdf { page("q Q"); page(square) }, plain) shouldContainExactly listOf(1)
+	}
+
+	test("a page is missing in one state when it is not there, or when only the other one's number covers it") {
+		/** A document of [pages] pages that says it has [count]. */
+		fun numbered(pages: Int, count: Int) = pdf {
+			repeat(pages) { page(square) }
+			this.pages.cosObject.setInt(COSName.COUNT, count)
+		}
+
+		/** What the comparison finds missing between two documents, each with its pages and the number it gives. */
+		fun missing(signed: Pair<Int, Int>, final: Pair<Int, Int>): List<Int> {
+			val (before, now) = listOf(signed, final).map { (pages, count) ->
+				PageListReader(
+					InMemoryDocument(numbered(pages, count)), null, PAdESUtils.DEFAULT_PDF_MEMORY_USAGE_SETTING,
+				)
+			}
+			return before.use { now.use { PageComparison().getPagesDifferences(before, now).map { it.page } } }
+		}
+
+		missing(3 to 3, 3 to 3).shouldBeEmpty()
+		missing(2 to 2, 4 to 4) shouldContainExactly listOf(3, 4)
+		missing(3 to 3, 2 to 2) shouldContainExactly listOf(3)
+		listOf(-1, 0, 1, 2, 9, Int.MAX_VALUE).forEach { count ->
+			withClue(count) {
+				missing(3 to count, 3 to count).shouldBeEmpty()
+				missing(2 to count, 3 to count) shouldContainExactly listOf(3)
+			}
+		}
+		missing(3 to 1, 3 to 3) shouldContainExactly listOf(2, 3)
+		missing(3 to 3, 3 to 2) shouldContainExactly listOf(3)
+		missing(3 to 3, 3 to 0) shouldContainExactly listOf(1, 2, 3)
+		missing(3 to 3, 3 to 9).shouldBeEmpty()
+		missing(3 to 1, 4 to 2) shouldContainExactly listOf(2, 4)
 	}
 
 	test("two annotations in the same place are told apart by the one that lies on top") {

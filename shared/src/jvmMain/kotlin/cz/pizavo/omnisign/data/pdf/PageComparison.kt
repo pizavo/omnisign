@@ -33,6 +33,28 @@ class PageComparison : PdfDifferencesFinder by DefaultPdfDifferencesFinder() {
 
 	private var last: Pair<PdfDocumentReader, PageFingerprints>? = null
 
+	/**
+	 * The ids that DSS gives the signatures and document timestamps whose state could not be compared with the last
+	 * one. All their pages count as changed, although nobody knows whether any was.
+	 */
+	val uncompared = mutableSetOf<String>()
+
+	/**
+	 * The pages that one of the two states lacks, and those that the number a document gives for its pages covers in
+	 * one of them only, since a program that goes by this number shows them in that state alone.
+	 */
+	override fun getPagesDifferences(
+		signedRevisionReader: PdfDocumentReader,
+		finalRevisionReader: PdfDocumentReader,
+	): List<PdfModification> {
+		val signed = signedRevisionReader.ofPdfBox()
+		val final = finalRevisionReader.ofPdfBox()
+		val given = listOf(signed, final).map { it.pdDocument.numberOfPages }
+		val there = listOf(signed, final).map { it.numberOfPages }
+		return (1..there.max()).filter { it > there.min() || it > given.min() && it <= given.max() }
+			.map { CommonPdfModification(it) }
+	}
+
 	override fun getVisualDifferences(
 		signedRevisionReader: PdfDocumentReader,
 		finalRevisionReader: PdfDocumentReader,

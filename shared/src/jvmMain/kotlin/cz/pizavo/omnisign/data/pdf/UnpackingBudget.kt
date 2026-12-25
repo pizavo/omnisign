@@ -94,7 +94,7 @@ class UnpackingBudget(private val limits: UnpackingLimits) {
 		val state = document.getDigestValue(DigestAlgorithm.SHA256).toHexString()
 		if (state in counted) return
 		val pdf = (document as? InMemoryDocument)?.bytes ?: DSSUtils.toByteArray(document)
-		measure(ObjectMeter(limits.objects)) { CountingParser(pdf, it).count() }
+		countAlone { CountingParser(pdf, it).count() }
 		counted += state
 	}
 
@@ -109,12 +109,30 @@ class UnpackingBudget(private val limits: UnpackingLimits) {
 		val meter = ObjectMeter(limits.objects - copied + lastCopied)
 		val copies = measure(meter, read)
 		if (copies == null || copies == lastCopies) return copies
-		copied += meter.counted
 		lastCopies = copies
 		lastCopied = meter.counted
-		if (copied > limits.objects) exceeded = true
-		return if (exceeded) throw ObjectsTooLargeException() else copies
+		countKept(meter.counted)
+		return copies
 	}
+
+	/**
+	 * Count [bytes] that DSS keeps of the document until it is done with it, together with its copies.
+	 *
+	 * @throws ObjectsTooLargeException When there are too many now.
+	 */
+	internal fun countKept(bytes: Long) {
+		copied += bytes
+		if (copied > limits.objects) exceeded = true
+		if (exceeded) throw ObjectsTooLargeException()
+	}
+
+	/**
+	 * What [read] makes of a state of the document, which it tells a meter of. It is dropped with that state, so it is
+	 * held to the limit of the objects by itself.
+	 *
+	 * @throws ObjectsTooLargeException When it takes too much.
+	 */
+	internal fun <T> countAlone(read: (ObjectMeter) -> T): T = measure(ObjectMeter(limits.objects), read)
 
 	/**
 	 * What [block] returns, unless [meter] is full afterwards, even where something on the way swallowed the refusal.
