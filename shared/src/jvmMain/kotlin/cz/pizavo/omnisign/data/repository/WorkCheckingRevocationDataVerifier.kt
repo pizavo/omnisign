@@ -27,8 +27,8 @@ import java.util.Date
  * DSS builds the default verifier anew for each validation and lets it judge trust as that validation does. One
  * instance serves several here, so it takes the judge of trust from the validation that asks, each time.
  *
- * It also remembers for which certificates it was shown data ([hasSeenDataFor]), which DSS keeps to itself when the
- * data cannot count.
+ * It also remembers which data it found to be genuine ([isGenuine]), which DSS keeps to itself when the data cannot
+ * count.
  */
 open class WorkCheckingRevocationDataVerifier : RevocationDataVerifier() {
 
@@ -36,7 +36,7 @@ open class WorkCheckingRevocationDataVerifier : RevocationDataVerifier() {
 	private var context: ValidationContext? = null
 	private var preparedContext: ValidationContext? = null
 	private var preparedSources = 0
-	private val certificatesWithData = mutableSetOf<String>()
+	private val genuine = mutableSetOf<Pair<String, String>>()
 
 	private val ocspCheck = object : OfflineOCSPSource() {
 		override fun getRevocationTokens(
@@ -67,19 +67,23 @@ open class WorkCheckingRevocationDataVerifier : RevocationDataVerifier() {
 	}
 
 	/**
-	 * Whether any validation came across revocation data for the certificate with the DSS identifier [certificateId]
-	 * that its authority signed, even if the data cannot count, as when it was issued after the certificate expired.
+	 * Whether any validation found that [revocation] is what the authority of its certificate says of that certificate,
+	 * even if it cannot count, as when it was issued after the certificate expired.
 	 */
-	fun hasSeenDataFor(certificateId: String): Boolean = certificateId in certificatesWithData
+	fun isGenuine(revocation: RevocationToken<*>): Boolean = revocation.identity() in genuine
 
 	/**
 	 * Whether the time of [revocation] fits its certificate. DSS asks only once all else about the data is in order,
-	 * so its authority has answered.
+	 * so it is genuine.
 	 */
 	override fun isConsistent(revocation: RevocationToken<*>): Boolean {
-		certificatesWithData += revocation.relatedCertificate.dssIdAsString
+		genuine += revocation.identity()
 		return super.isConsistent(revocation)
 	}
+
+	/** The certificate this data is for and the data itself, as one list can be for many certificates. */
+	private fun RevocationToken<*>.identity(): Pair<String, String> =
+		relatedCertificate.dssIdAsString to dssIdAsString
 
 	override fun isTrustedAtTime(certificateToken: CertificateToken, controlTime: Date?): Boolean =
 		trust?.isTrustedAtTime(certificateToken, controlTime, Context.REVOCATION) == true

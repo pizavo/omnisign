@@ -46,10 +46,10 @@ class OcspResponderVerifierTest : FunSpec({
 	/** The certificate of [leaf] as DSS holds it. */
 	fun token(leaf: TestPki.Leaf): CertificateToken = DSSUtils.loadCertificate(leaf.certificate.encoded)
 
-	/** What DSS reads from the [bytes] of an OCSP answer about the signer. */
-	fun read(bytes: ByteArray): OCSPToken {
+	/** What DSS reads from the [bytes] of an OCSP answer about [subject]. */
+	fun read(bytes: ByteArray, subject: TestPki.Leaf = signer): OCSPToken {
 		val response = OCSPResp(bytes).responseObject as BasicOCSPResp
-		return OCSPToken(response, response.responses.single(), token(signer), token(issuing))
+		return OCSPToken(response, response.responses.single(), token(subject), token(issuing))
 	}
 
 	/** A rule that says that [allowed] signers may answer, and otherwise is the real one. */
@@ -99,6 +99,22 @@ class OcspResponderVerifierTest : FunSpec({
 
 		verifierWith(rule(responder), validation(issuing)).relyOn(token).toSet() shouldBe setOf(true)
 		verifierWith(rule(issuing), validation(issuing)).relyOn(token).toSet() shouldBe setOf(false)
+	}
+
+	test("it knows an answer as genuine that its signer may give, even one that cannot count for the certificate") {
+		val expired = lab.certificate("Expired signer", issuing, until = lab.day(-1))
+		val late = read(lab.ocspResponse(expired, issuing, responder), expired)
+
+		/** Whether [token] counts and whether it is genuine, once DSS has judged it, where [vouched] may answer. */
+		fun judged(token: OCSPToken, vouched: TestPki.Leaf): Pair<Boolean, Boolean> {
+			val verifier = verifierWith(rule(vouched), validation(issuing))
+			verifier.isGenuine(token) shouldBe false
+			return verifier.isAcceptable(token, token.issuerCertificateToken, Date()) to verifier.isGenuine(token)
+		}
+
+		judged(read(answer), responder) shouldBe (true to true)
+		judged(read(answer), issuing) shouldBe (false to false)
+		judged(late, responder) shouldBe (false to true)
 	}
 
 	test("an answer that DSS itself refuses stays refused") {

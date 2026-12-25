@@ -180,11 +180,20 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 
 	/**
 	 * Answer, at the OCSP address [path], that the certificate of [leaf] is good as of now, in a response that
-	 * [responder] signs for the [authority] that issued both.
+	 * [responder] signs for the [authority] that issued both, or is. With [since] it states that it answers for the
+	 * certificates that have expired since then too.
 	 */
-	fun answerOcsp(path: String, leaf: TestPki.Leaf, authority: TestPki.Leaf, responder: TestPki.Leaf) {
-		published[path] = TestPki(authority.certificate, authority.privateKey)
-			.buildOcspResponse(leaf.certificate, CertificateStatus.GOOD, Date(), daysFromNow(5), responder)
+	fun answerOcsp(
+		path: String,
+		leaf: TestPki.Leaf,
+		authority: TestPki.Leaf,
+		responder: TestPki.Leaf,
+		since: Instant? = null,
+	) {
+		published[path] = TestPki(authority.certificate, authority.privateKey).buildOcspResponse(
+			leaf.certificate, CertificateStatus.GOOD, Date(), daysFromNow(5), responder,
+			archiveCutoff = since?.let { Date(it.toEpochMilliseconds()) },
+		)
 	}
 
 	/** Publish nothing at [path] any more, so that whoever asks for what was there gets a 404. */

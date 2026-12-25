@@ -597,6 +597,46 @@ class MixedSignatureLevelsTest : FunSpec({
 		}
 	}
 
+	test("a signature is given up for good only once every address in its certificate has answered") {
+		val expiry = scene.crlsIssued - 10.minutes
+		val signer = scene.signer(
+			"B Expired", "/after.crl", otherSigners,
+			validTo = Date(expiry.toEpochMilliseconds()), ocsp = "/after.ocsp",
+		)
+		scene.publish("/after.crl", otherSigners)
+		val file = fileWith(timestampedInTime(signer))
+		val lost = RenewalAssessment.unrecoverable(RenewalReason.BELOW_LT, endOf(signer))
+		val caches = List(2) { FileRenewalCheckCache(File(tempdir(), "cache.json").toPath()) }
+
+		assess(file, cache = caches[0]) shouldBe lost
+		caches[0].get(file.absolutePath).shouldBeNull()
+
+		scene.answerOcsp("/after.ocsp", signer, otherSigners, responder = otherSigners)
+		assess(file, cache = caches[1]) shouldBe lost
+		caches[1].get(file.absolutePath).shouldNotBeNull().terminal.shouldBeTrue()
+
+		scene.answerOcsp("/after.ocsp", signer, otherSigners, responder = otherSigners, since = expiry - 60.minutes)
+		assess(file, cache = caches[0]).reason shouldBe RenewalReason.BELOW_LT
+		renewalOf(file)().shouldNotBeNull().renewed shouldBe 1
+		validated(file.readBytes()).signatures.single().indication shouldBe ValidationIndication.TOTAL_PASSED
+	}
+
+	test("a signature whose certificate has expired is not called lost while another has no timestamp yet") {
+		scene.publish("/beside.crl", otherSigners)
+		val end = Date((scene.crlsIssued + 30.minutes).toEpochMilliseconds())
+		val savable = timestampedInTime(scene.signer("A Expired", "/beside.crl", otherSigners, validTo = end))
+		val file = fileWith(sign(savable, signers[1], PADES_BASELINE_B).outputBytes)
+
+		val judged = assess(file)
+		val job = renewalOf(file)().shouldNotBeNull().jobs.single()
+
+		judged.reason shouldBe RenewalReason.BELOW_LT
+		judged.lostSignatures.shouldBeEmpty()
+		job.files.single().status shouldBe RenewFileStatus.Status.RENEWED
+		job.newlyLostSignatures shouldBe 0
+		validLevelsOf(file.readBytes()) shouldBe List(2) { PADES_BASELINE_LTA }
+	}
+
 	test("a signature whose expired certificate needs no revocation data is not lost") {
 		val file = fileWith(timestampedInTime(pinned))
 
@@ -625,6 +665,42 @@ class MixedSignatureLevelsTest : FunSpec({
 		renewalOf(withNewer)().shouldNotBeNull().renewed shouldBe 1
 		validLevelsOf(withNewer.readBytes()) shouldBe List(2) { PADES_BASELINE_LTA }
 		assess(withNewer.readBytes()).need shouldBe RenewalNeed.NOT_NEEDED
+	}
+
+	test("an archive timestamp that is due is renewed at once when a refresh would lack data for its own server") {
+		val server = scene.tsaOf(otherAuthority, "/gone.crl", 30)
+		val archiving = ResolvedConfig.resolve(
+			scene.global(validation = ValidationConfig(allowExpiredCertificate = true))
+				.copy(timestampServer = TimestampServerConfig(url = server.url)),
+			null, null,
+		).shouldBeRight()
+		scene.publish("/newer.crl", otherSigners)
+		val document = sign(
+			archivedInTime(signers[0], archiving), scene.signer("B Outdated", "/newer.crl", otherSigners),
+			PADES_BASELINE_LT,
+		).outputBytes
+		scene.publish("/newer.crl", otherSigners, age = Duration.ZERO)
+		assess(document).reason shouldBe RenewalReason.LT_REFRESH_NEEDED
+
+		scene.withdraw("/gone.crl")
+		val file = fileWith(document)
+		assess(document).reason shouldBe RenewalReason.TIMESTAMP_EXPIRING
+		renewalOf(file)().shouldNotBeNull().renewed shouldBe 1
+		validLevelsOf(file.readBytes()) shouldBe List(2) { PADES_BASELINE_LTA }
+	}
+
+	test("old revocation data is refreshed although data for a lost signature beside it will always be missing") {
+		scene.publish("/again.crl", otherSigners)
+		val outdated = sign(
+			archivedInTime(signers[0], withShortServer), scene.signer("B Outdated", "/again.crl", otherSigners),
+			PADES_BASELINE_LT,
+		).outputBytes
+		val lost = late("C Lost")
+		scene.publish("/again.crl", otherSigners, age = Duration.ZERO)
+		val judged = assess(signedThen(lost, PADES_BASELINE_T, beforeCrls, document = outdated))
+
+		judged.reason shouldBe RenewalReason.LT_REFRESH_NEEDED
+		judged.lost() shouldBe listOf("C Lost" to endOf(lost))
 	}
 
 	test("a signature at B-B whose certificate has expired ends the renewal of its document, unless that is allowed") {
@@ -725,7 +801,7 @@ class MixedSignatureLevelsTest : FunSpec({
 		""",
 		"has expired" to """
 			             B-B           B-T             B-LT            B-LTA       PKCS7-LTA
-			B-B          UNRECOVERABLE BELOW_LT+       LT_NOT_SEALED+  NOT_NEEDED  NOT_NEEDED
+			B-B          UNRECOVERABLE BELOW_LT        LT_NOT_SEALED+  NOT_NEEDED  NOT_NEEDED
 			B-T          UNRECOVERABLE BELOW_LT+       LT_NOT_SEALED+  NOT_NEEDED  NOT_NEEDED
 			B-LT         UNRECOVERABLE LT_NOT_SEALED+  LT_NOT_SEALED+  NOT_NEEDED  NOT_NEEDED
 			B-LTA        UNRECOVERABLE NOT_NEEDED+     NOT_NEEDED+     NOT_NEEDED  NOT_NEEDED

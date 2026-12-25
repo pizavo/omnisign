@@ -7,6 +7,8 @@ import eu.europa.esig.dss.spi.x509.revocation.RevocationSourceAlternateUrlsSuppo
 import eu.europa.esig.dss.spi.x509.revocation.RevocationToken
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeSameInstanceAs
@@ -70,6 +72,26 @@ class RememberingRevocationSourceTest : FunSpec({
 			remembering.getRevocationToken(signer, signer) shouldBeSameInstanceAs answers[2]
 			remembering.getRevocationToken(signer, issuer, listOf("http://crl.test")) shouldBeSameInstanceAs answers[3]
 		}
+	}
+
+	test("it tells what was answered for a certificate, and which other addresses were asked for that") {
+		val other = certificate("other")
+		val answer = mockk<RevocationToken<CRL>>()
+		val source = mockk<RevocationSourceAlternateUrlsSupport<CRL>> {
+			every { getRevocationToken(signer, issuer) } throws IllegalStateException("unreachable")
+			every { getRevocationToken(signer, issuer, listOf("http://crl.test")) } returns answer
+			every { getRevocationToken(other, issuer) } returns null
+		}
+		val remembering = RememberingRevocationSource(source)
+		remembering.answersFor("signer").shouldBeEmpty()
+
+		runCatching { remembering.getRevocationToken(signer, issuer) }
+		remembering.getRevocationToken(signer, issuer, listOf("http://crl.test"))
+		remembering.getRevocationToken(other, issuer)
+
+		remembering.answersFor("signer") shouldContainExactlyInAnyOrder
+			listOf(emptyList<String>() to null, listOf("http://crl.test") to answer)
+		remembering.answersFor("other") shouldContainExactlyInAnyOrder listOf(emptyList<String>() to null)
 	}
 
 	test("a source that takes no other addresses is asked without them") {
