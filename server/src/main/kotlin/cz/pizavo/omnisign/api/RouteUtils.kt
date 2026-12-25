@@ -42,7 +42,7 @@ const val MAX_MULTIPART_PARTS = 32
  * The largest request body the server accepts when a file may be up to [maxFileSize] bytes:
  * [maxFileSize] plus [FORM_FIELDS_ALLOWANCE] for the form fields that come with the file.
  *
- * The server holds every request body to it (see
+ * The server holds every multipart body to it, and any other to much less (see
  * [configureRequestBodyLimit][cz.pizavo.omnisign.plugins.configureRequestBodyLimit]).
  */
 fun requestBodyLimit(maxFileSize: Long): Long =

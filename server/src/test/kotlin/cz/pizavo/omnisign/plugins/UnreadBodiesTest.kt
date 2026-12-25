@@ -73,7 +73,7 @@ class UnreadBodiesTest : FunSpec({
 	/** The plugin beside a limit for bodies, and routes that differ in what they do with theirs. */
 	fun Application.unreadBodiesApp(bodyLimit: Duration = limit) {
 		configureUnreadBodies(bodyLimit)
-		configureRequestBodyLimit(BODY_LIMIT)
+		configureRequestBodyLimit(BODY_LIMIT, maxSmallBytes = BODY_LIMIT)
 		routing {
 			post("/reads") {
 				calls += call.coroutineContext.job
