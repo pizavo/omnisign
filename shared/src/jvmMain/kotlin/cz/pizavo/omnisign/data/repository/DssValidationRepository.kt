@@ -301,6 +301,10 @@ class DssValidationRepository(
 			/**
 			 * The report on the document under the trust policy, or `null` when DSS relied on a timestamp that does not
 			 * count in it while it gathered its data. The next validation does without that one.
+			 *
+			 * A timestamp may pass in DSS's verdict only because one that the trust policy rejects vouches for it. It
+			 * proves nothing either, so what counts is asked again with the timestamps that pass without the rejected
+			 * ones, until each that proves something passes in the verdict that rests on it.
 			 */
 			fun judgeSoundly(): ValidationReport? {
 				val reports = validator.validateDocument(policy)
@@ -309,25 +313,41 @@ class DssValidationRepository(
 				val dssVerdicts = reportOf(reports, messages)
 				val unvouched = data.vouchedForByNonAuthority(nonAuthorities) { trustedByList(data, it) }
 				val rejected = dssVerdicts.rejectedTimestamps() - unvouched
-				val valid = dssVerdicts.passedTimestamps() - unvouched
-				val counting = data.withAnswersOfRevokedResponders(
-					data.refusedOcspAnswers(responderRule, cv.trustedCertSources),
-					data.renewedKeysBehindAnswers(responderRule, cv.trustedCertSources),
-					data.newestAcceptableData(policy),
-				) { it.id in valid }
+				val refused = data.refusedOcspAnswers(responderRule, cv.trustedCertSources)
+				val behind = data.renewedKeysBehindAnswers(responderRule, cv.trustedCertSources)
+				val newest = data.newestAcceptableData(policy)
+
+				/** What counts while no timestamp but the [valid] ones may prove anything. */
+				fun countingWith(valid: Set<String>): CountingEvidence =
+					data.withAnswersOfRevokedResponders(refused, behind, newest) { it.id in valid }
+
+				var valid = dssVerdicts.passedTimestamps() - unvouched
+				var counting = countingWith(valid)
 				if (responderCheck?.agreesOnProofs(counting.timestamps) == false) return null
 
 				val rawReports = extractRawReports(reports, parameters.rawReportFormats)
 				val distrusted = rejected + unvouched
 				if (distrusted.isEmpty() && counting.refused.isEmpty()) return dssVerdicts.copy(rawReports = rawReports)
 				val downgraded = data.timestampsDowngradedByPolicy(anchorTypes) { trustedByList(data, it) }
-				val withoutAnswer = data.restingOn(counting.refused.keys)
-				val strictReports = executor.judgeWithout(distrusted + downgraded, counting.refused)
-				val report =
-					dssVerdicts.underTrustPolicy(rejected, unvouched, withoutAnswer, reportOf(strictReports, messages))
-				return report.copy(rawReports = rawReports).takeIf {
-					responderCheck?.agreesOnProofs(counting.timestamps intersect it.passedTimestamps()) != false
+
+				/** The report when only what is [counting] counts. */
+				fun strictly(counting: CountingEvidence): ValidationReport {
+					val withoutAnswer = data.restingOn(counting.refused.keys)
+					val strictReports = executor.judgeWithout(distrusted + downgraded, counting.refused)
+					return dssVerdicts
+						.underTrustPolicy(rejected, unvouched, withoutAnswer, reportOf(strictReports, messages))
 				}
+
+				var report = strictly(counting)
+				while (true) {
+					valid = valid intersect report.passedTimestamps()
+					val left = countingWith(valid)
+					if (left == counting) break
+					counting = left
+					report = strictly(left)
+				}
+				return report.copy(rawReports = rawReports)
+					.takeIf { responderCheck?.agreesOnProofs(counting.timestamps) != false }
 			}
 
 			val report = generateSequence { Unit }.firstNotNullOf { judgeSoundly() }

@@ -41,7 +41,8 @@ internal class TrustPolicyExecutor : WorkCheckingProcessExecutor() {
 	 * Judge the diagnostic data of the last judgement again, without the trust in the tokens that are [rejected], and
 	 * without the OCSP answers that are [refused], by the identifier of the certificate they report on. The
 	 * revocation data comes first, because the copy of a certificate that a signature or timestamp gets includes the
-	 * certificate's revocation data as it is then.
+	 * certificate's revocation data as it is then. It may be called again with other answers, and then judges the
+	 * data as if the call before had not refused any.
 	 *
 	 * The reports of the last judgement hold the same data, so they have to be read before this changes it.
 	 */
@@ -74,26 +75,31 @@ internal class TrustPolicyExecutor : WorkCheckingProcessExecutor() {
 	}
 
 	/**
-	 * Take the [refused] answers out of the revocation data of the certificates they report on, and return
-	 * them by the identifier of the certificate.
+	 * Take the [refused] answers out of the revocation data of the certificates they report on, also out of the
+	 * copies that [putBack] gave them to, and return them by the identifier of the certificate.
 	 */
-	private fun takeOut(refused: Map<String, Set<String>>): Map<String, List<XmlCertificateRevocation>> =
-		jaxbDiagnosticData.usedCertificates.filter { it.id in refused }.associate { certificate ->
-			val answers = certificate.revocations.filter { it.revocation.id in refused.getValue(certificate.id) }
-			certificate.revocations.removeAll(answers)
-			certificate.id to answers
+	private fun takeOut(refused: Map<String, Set<String>>): Map<String, List<XmlCertificateRevocation>> {
+		val taken = jaxbDiagnosticData.usedCertificates.filter { it.id in refused }.associate { certificate ->
+			certificate.id to certificate.revocations.filter { it.revocation.id in refused.getValue(certificate.id) }
 		}
+		certificates().filter { it.id in refused }.forEach { certificate ->
+			certificate.revocations.removeAll { it.revocation.id in refused.getValue(certificate.id) }
+		}
+		return taken
+	}
 
 	/**
 	 * Put the [refused] answers back, also into the copies of the certificates that a rejected signature got
 	 * meanwhile, which is where the report reads the revocation data of a signature from.
 	 */
-	private fun putBack(refused: Map<String, List<XmlCertificateRevocation>>) {
-		val signers = jaxbDiagnosticData.signatures.mapNotNull { it.signingCertificate?.certificate }
-		(jaxbDiagnosticData.usedCertificates + signers).forEach { certificate ->
-			certificate.revocations.addAll(refused[certificate.id].orEmpty() - certificate.revocations.toSet())
-		}
+	private fun putBack(refused: Map<String, List<XmlCertificateRevocation>>) = certificates().forEach { certificate ->
+		val held = certificate.revocations.map { it.revocation.id }.toSet()
+		certificate.revocations.addAll(refused[certificate.id].orEmpty().filter { it.revocation.id !in held })
 	}
+
+	/** The certificates of the diagnostic data, and the copies of them that rejected signatures have. */
+	private fun certificates(): List<XmlCertificate> = jaxbDiagnosticData.usedCertificates +
+		jaxbDiagnosticData.signatures.mapNotNull { it.signingCertificate?.certificate }
 
 	/**
 	 * A copy of a token's certificates, the one that signed it and the ones in its [chain], in which none is

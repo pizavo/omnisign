@@ -180,6 +180,35 @@ class TimestampsOfRevokedResponderTest : FunSpec({
 			lab.rounds shouldBe 1
 		}
 
+	test("a timestamp proves nothing when only one that the trust policy rejects vouches for it")
+		.config(timeout = 2.minutes, blockingTest = true) {
+			val personal = lab.authority("Personal CA")
+			val outsider = lab.certificate("Personal stamper", personal, timeStamping = true)
+			lab.published[lab.listPath(root)] = list(root, hours = 0, responder to hoursAgo(60))
+			lab.published[lab.listPath(unit)] = list(unit, hours = 0, stamper to hoursAgo(24))
+			lab.published.remove(lab.listPath(issuing))
+			val signed = lab.withRevocationData(
+				lab.signed(cheat, stamper, age = 5),
+				listOf(list(root, hours = 97), list(unit, hours = 97)),
+				listOf(answer(cheat, issuing, hours = 96)),
+			)
+			val document = listOf(stamper to 72, outsider to 48).fold(signed) { sealed, (authority, hours) ->
+				lab.stampedByAnyone(sealed, authority, made = hoursAgo(hours))
+			}
+
+			/** What the report says of the signature when the authority of the last timestamp is trusted as [type]. */
+			suspend fun judgedWith(type: TrustedCertificateType): SignatureValidationResult =
+				lab.validate(document, trusted, personal to type).signatures.single()
+
+			val proven = judgedWith(TrustedCertificateType.ANY)
+			proven.data() shouldBe listOf("OCSP" to true)
+			proven.indication shouldBe ValidationIndication.TOTAL_PASSED
+
+			val signature = judgedWith(TrustedCertificateType.CA)
+			signature.data() shouldBe listOf("OCSP" to false)
+			signature.indication shouldBe ValidationIndication.INDETERMINATE
+		}
+
 	test("extending, signing and the renewal check go by the same rule").config(
 		timeout = 4.minutes,
 		blockingTest = true,

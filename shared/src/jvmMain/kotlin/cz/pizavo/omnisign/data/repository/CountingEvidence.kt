@@ -6,4 +6,4 @@ package cz.pizavo.omnisign.data.repository
  * @property refused The identifiers of the answers that do not count, by that of the certificate they report on.
  * @property timestamps The identifiers of the timestamps that prove their time without a refused answer.
  */
-internal class CountingEvidence(val refused: Map<String, Set<String>>, val timestamps: Set<String>)
+internal data class CountingEvidence(val refused: Map<String, Set<String>>, val timestamps: Set<String>)
