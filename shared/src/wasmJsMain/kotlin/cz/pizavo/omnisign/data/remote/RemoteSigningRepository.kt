@@ -158,6 +158,7 @@ class RemoteSigningRepository(
                 "EXPIRED_KEY" -> SigningError.remoteKeyExpired(cause = exception)
                 "CERTIFICATE_EXPIRED" -> SigningError.remoteCertificateExpired(cause = exception)
                 "CERTIFICATE_NOT_YET_VALID" -> SigningError.remoteCertificateNotYetValid(cause = exception)
+                "EARLIER_CERTIFICATE_EXPIRED" -> SigningError.remoteEarlierCertificateExpired(cause = exception)
                 "CERTIFICATE_REVOKED" -> SigningError.remoteCertificateRevoked(cause = exception)
                 "TOKEN_ACCESS_ERROR" -> SigningError.remoteTokenAccessFailed(cause = exception)
                 "INVALID_PARAMETERS" -> SigningError.remoteParametersInvalid(cause = exception)

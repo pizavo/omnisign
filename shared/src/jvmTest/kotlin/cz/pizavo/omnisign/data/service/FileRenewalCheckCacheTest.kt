@@ -71,7 +71,10 @@ class FileRenewalCheckCacheTest : FunSpec({
 			profile = "corp",
 			profileRecorded = true,
 			algorithmDates = "ab12",
-			lostSignatures = listOf(LostSignature("S-1", "Jane", Instant.parse("2026-05-01T00:00:00Z"))),
+			lostSignatures = listOf(
+				LostSignature("S-1", "Jane", Instant.parse("2026-05-01T00:00:00Z")),
+				LostSignature("S-2", "John", expiredAt = null),
+			),
 		)
 		val cache = FileRenewalCheckCache(cacheFile)
 

@@ -334,6 +334,14 @@ class RemoteSigningRepositoryTest : FunSpec({
 		notYetValid.details shouldBe null
 	}
 
+	test("names the levels that still sign when an earlier certificate has expired, but not its holder") {
+		val error = refusal("EARLIER_CERTIFICATE_EXPIRED", HttpStatusCode.UnprocessableEntity)
+
+		error.shouldBeInstanceOf<SigningError.EarlierCertificateExpired>()
+		error.text shouldBe LocalizableText.of(MessageKey.SERVER_EARLIER_CERTIFICATE_EXPIRED)
+		error.details shouldBe null
+	}
+
 	test("asks for another certificate when the server refuses a revoked one, without naming it") {
 		val error = refusal("CERTIFICATE_REVOKED", HttpStatusCode.UnprocessableEntity)
 

@@ -1,0 +1,426 @@
+package cz.pizavo.omnisign.data.repository
+
+import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
+import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
+import cz.pizavo.omnisign.domain.model.config.ValidationConfig
+import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
+import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel.PADES_BASELINE_B
+import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel.PADES_BASELINE_LT
+import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel.PADES_BASELINE_LTA
+import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel.PADES_BASELINE_T
+import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
+import cz.pizavo.omnisign.domain.model.error.ArchivingError
+import cz.pizavo.omnisign.domain.model.error.SigningError
+import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
+import cz.pizavo.omnisign.domain.model.parameters.ValidationParameters
+import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
+import cz.pizavo.omnisign.domain.model.result.ArchivingResult
+import cz.pizavo.omnisign.domain.model.result.LostSignature
+import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.result.RenewFileStatus
+import cz.pizavo.omnisign.domain.model.result.RenewalAssessment
+import cz.pizavo.omnisign.domain.model.result.RenewalNeed
+import cz.pizavo.omnisign.domain.model.result.RenewalReason
+import cz.pizavo.omnisign.domain.model.result.SigningResult
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.trust.TrustScope
+import cz.pizavo.omnisign.domain.model.validation.SignatureValidationResult
+import cz.pizavo.omnisign.domain.model.validation.ValidationIndication
+import cz.pizavo.omnisign.domain.repository.TrustStore
+import cz.pizavo.omnisign.domain.usecase.RenewBatchUseCase
+import cz.pizavo.omnisign.e2e.TestPki
+import io.kotest.assertions.arrow.core.shouldBeLeft
+import io.kotest.assertions.arrow.core.shouldBeRight
+import io.kotest.assertions.withClue
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.engine.spec.tempdir
+import io.kotest.inspectors.forAll
+import io.kotest.matchers.booleans.shouldBeFalse
+import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.types.shouldBeInstanceOf
+import org.bouncycastle.cms.CMSSignedData
+import java.io.File
+import java.util.Date
+import kotlin.time.Duration.Companion.minutes
+
+/**
+ * Verifies what signing, extending and renewing make of a document that holds a signature that does not verify any
+ * more, or one whose certificate expired before a timestamp covered it.
+ *
+ * DSS covers every signature of a document or none, and stops at the first that is broken, once the key was used and a
+ * timestamp spent. A broken signature gains nothing by the operation, but it must not cost the others theirs. The
+ * signature an operation makes itself still has to pass every check.
+ */
+class BrokenSignatureTest : FunSpec({
+
+	timeout = 3.minutes.inWholeMilliseconds
+
+	val scene = autoClose(LoopbackSigning(tempdir()))
+	val first = scene.signer("A First")
+	val second = scene.signer("B Second")
+
+	/** A signer whose certificate has expired, but not before the CRLs were issued. */
+	val expired = scene.signer("A Expired", validTo = Date((scene.crlsIssued + 30.minutes).toEpochMilliseconds()))
+
+	/** A signer for whose certificate no revocation data can be had. */
+	val unanswered =
+		scene.signer("A Unanswered", LoopbackSigning.MISSING_CRL, scene.unpublishedAuthority)
+
+	val config = ResolvedConfig.resolve(scene.global(), null, null).shouldBeRight()
+
+	/** [config] with which an expired certificate signs too. */
+	val lenient = ResolvedConfig
+		.resolve(scene.global(validation = ValidationConfig(allowExpiredCertificate = true)), null, null)
+		.shouldBeRight()
+
+	/** An authority of timestamps beside that of the timestamp server of [scene], which every store trusts too. */
+	val otherAuthority = scene.authority("OmniSign Other Timestamp CA")
+
+	/** [config] with a timestamp server whose certificate ends within the renewal buffer, so its seals are due. */
+	val withShortServer = ResolvedConfig.resolve(
+		scene.global()
+			.copy(timestampServer = TimestampServerConfig(url = scene.tsaOf(otherAuthority, "/short.crl", 30).url)),
+		null, null,
+	).shouldBeRight()
+
+	/** A store that trusts every authority of the signers, and those of the timestamp servers for timestamps. */
+	suspend fun authorities(): TrustStore =
+		scene.trusting(scene.signerCa, scene.unpublishedAuthority.certificate).also { store ->
+			listOf(scene.timestampCa, otherAuthority.certificate).forEach {
+				store.add(TrustScope.Global, it.encoded, TrustedCertificateType.TSA).shouldBeRight()
+			}
+		}
+
+	/** What [signer] signing [document] at [level] gives under the configuration [under]. */
+	suspend fun trySigning(
+		document: ByteArray,
+		signer: TestPki.Leaf,
+		level: SignatureLevel,
+		under: ResolvedConfig = config,
+	): OperationResult<SigningResult> =
+		scene.signing(signer, authorities()).signDocument(scene.parameters(signer, level, document, under))
+
+	/** This document once [signer] has signed it at [level] under the configuration [under]. */
+	suspend fun ByteArray.signedBy(
+		signer: TestPki.Leaf,
+		level: SignatureLevel = PADES_BASELINE_B,
+		under: ResolvedConfig = config,
+	): ByteArray = trySigning(this, signer, level, under).shouldBeRight().outputBytes
+
+	/** What the extension of [document] to [level] gives under the configuration [under]. */
+	suspend fun extend(
+		document: ByteArray,
+		level: SignatureLevel,
+		under: ResolvedConfig = config,
+	): OperationResult<ArchivingResult> =
+		scene.archiving(authorities()).extendDocument(ArchivingParameters(document, "contract.pdf", level, under))
+
+	/** This document, which has one signature, with another CMS container that [change] makes of the one it has. */
+	fun ByteArray.withContainer(change: (CMSSignedData) -> ByteArray): ByteArray {
+		val text = toString(Charsets.ISO_8859_1)
+		val hex = Regex("/Contents ?<([0-9A-Fa-f]+)>").findAll(text).last().groupValues[1]
+		val changed = change(CMSSignedData(hex.hexToByteArray().inputStream()))
+		return text.replace(hex, changed.toHexString().padEnd(hex.length, '0')).toByteArray(Charsets.ISO_8859_1)
+	}
+
+	/** This document with a change to a comment of the PDF, which the signature covers and no reader looks at. */
+	fun ByteArray.changed(): ByteArray = copyOf().also { bytes ->
+		val comment = bytes.indexOfFirst { it == '\n'.code.toByte() } + 2
+		bytes[comment] = (bytes[comment] + 1).toByte()
+	}
+
+	/** This document with a change to the value of its signature. */
+	fun ByteArray.withChangedSignature(): ByteArray = withContainer { container ->
+		val value = container.signerInfos.single().signature
+		val hex = container.encoded.toHexString()
+		val last = value.toHexString()
+		hex.replace(last, last.dropLast(2) + if (last.endsWith("00")) "01" else "00").hexToByteArray()
+	}
+
+	/** A document that [signer] signed, that was changed since. */
+	suspend fun changedSince(signer: TestPki.Leaf = first): ByteArray =
+		scene.plainPdf().signedBy(signer, under = lenient).changed()
+
+	/** Documents with one signature each, by [first], which is broken in the way that is said of it. */
+	val damaged = mapOf<String, suspend () -> ByteArray>(
+		"covers what was changed" to { changedSince() },
+		"was changed itself" to { scene.plainPdf().signedBy(first).withChangedSignature() },
+		"is broken and no PAdES one" to { pdfSignedAsPkcs7(first, scene.signerCa, scene.plainPdf()).changed() },
+	)
+
+	/** What validation says of each signature of [document], by the name of its signer. */
+	suspend fun verdicts(document: ByteArray): Map<String, SignatureValidationResult> =
+		DssValidationRepository(scene.factory, authorities(), DssWarningSanitizer(), DocumentInputErrorDetector())
+			.validateDocument(ValidationParameters(document, "contract.pdf", resolvedConfig = config))
+			.shouldBeRight().signatures.associateBy { it.signedBy }
+
+	/** What an operation says itself in these warnings, without the lines of DSS that it hands on as they are. */
+	fun List<AnnotatedWarning>.told(): List<LocalizableText.Keyed> =
+		map { it.summary }.filterIsInstance<LocalizableText.Keyed>()
+
+	/** Check that the signature of [signer] in [document] validates at [level]. */
+	suspend fun checkValid(document: ByteArray, signer: String, level: SignatureLevel) {
+		val verdict = verdicts(document).getValue(signer)
+
+		withClue(verdict.errors) { verdict.indication shouldBe ValidationIndication.TOTAL_PASSED }
+		verdict.signatureLevel shouldBe level.name.replace("PADES_", "PAdES_").replace('_', '-')
+	}
+
+	/** The signers that these warnings say are broken. */
+	fun List<AnnotatedWarning>.brokenSigners(): List<String> =
+		told().filter { it.key == MessageKey.WARNING_SIGNATURE_BROKEN }.map { it.args.single() }
+
+	/** What was spent while [operation] ran: how many timestamps were asked for and how often a token was opened. */
+	suspend fun spentIn(operation: suspend () -> Unit): Pair<Int, Int> {
+		val timestamps = scene.tsa.requestedDigests.size
+		val opened = scene.tokensOpened.get()
+		operation()
+		return scene.tsa.requestedDigests.size - timestamps to scene.tokensOpened.get() - opened
+	}
+
+	/** A file that holds [document]. */
+	fun fileWith(document: ByteArray): File = File(tempdir(), "contract.pdf").apply { writeBytes(document) }
+
+	/** What the renewal check finds that [document] needs, without the identifiers DSS gives its signatures. */
+	suspend fun assess(document: ByteArray, under: ResolvedConfig = config): RenewalAssessment =
+		scene.archiving(authorities())
+			.needsArchivalRenewal(fileWith(document).absolutePath, resolvedConfig = under).shouldBeRight()
+			.copy(signaturesBelowLt = emptySet())
+
+	/** The renewal of the document in [file]. */
+	suspend fun renewalOf(file: File): RenewBatchUseCase {
+		val trust = authorities()
+		return scene.renewing(file) { scene.archiving(trust, configuration = it) }
+	}
+
+	damaged.forEach { (name, documentWithIt) ->
+		listOf(PADES_BASELINE_T, PADES_BASELINE_LT, PADES_BASELINE_LTA).forEach { level ->
+			test("a signature that $name does not keep another from ${level.name}") {
+				val result = extend(documentWithIt().signedBy(second), level).shouldBeRight()
+
+				result.achievedLevel shouldBe level
+				result.revocationDataMissing.shouldBeFalse()
+				result.fallsShortOf(level).shouldBeFalse()
+				result.annotatedWarnings.brokenSigners() shouldBe listOf("A First")
+				checkValid(result.outputBytes, "B Second", level)
+				verdicts(result.outputBytes).getValue("A First").indication shouldBe ValidationIndication.TOTAL_FAILED
+			}
+		}
+
+		test("signing at B-LT and B-LTA goes on after a signature that $name") {
+			listOf(PADES_BASELINE_LT, PADES_BASELINE_LTA).forAll { level ->
+				val result = trySigning(documentWithIt(), second, level).shouldBeRight()
+
+				result.signatureLevel shouldBe level.name
+				result.annotatedWarnings.brokenSigners() shouldBe listOf("A First")
+				checkValid(result.outputBytes, "B Second", level)
+			}
+		}
+	}
+
+	test("what cannot be had for a broken signature does not count for the others") {
+		val broken = scene.plainPdf().signedBy(unanswered).changed()
+		val alone = extend(scene.plainPdf().signedBy(second), PADES_BASELINE_LTA).shouldBeRight()
+
+		val extended = extend(broken.signedBy(second), PADES_BASELINE_LTA).shouldBeRight()
+
+		extended.achievedLevel shouldBe PADES_BASELINE_LTA
+		extended.revocationDataMissing.shouldBeFalse()
+		extended.annotatedWarnings.told() shouldBe
+			alone.annotatedWarnings.told() + LocalizableText.of(MessageKey.WARNING_SIGNATURE_BROKEN, "A Unanswered")
+		extended.annotatedWarnings.map { it.summary.english() }.filter { "candidates list" in it }.shouldBeEmpty()
+		checkValid(extended.outputBytes, "B Second", PADES_BASELINE_LTA)
+	}
+
+	test("what cannot be had for a signer counts when one of two signatures of the signer verifies") {
+		val document = scene.plainPdf().signedBy(unanswered).changed().signedBy(unanswered)
+
+		val result = extend(document, PADES_BASELINE_LT).shouldBeRight()
+
+		result.revocationDataMissing.shouldBeTrue()
+		result.achievedLevel shouldBe PADES_BASELINE_T
+	}
+
+	test("a broken signature is passed over although its certificate has expired without a timestamp") {
+		val document = changedSince(expired).signedBy(second)
+		extend(document, PADES_BASELINE_LTA).shouldBeRight().achievedLevel shouldBe PADES_BASELINE_LTA
+
+		val signed = trySigning(changedSince(expired), second, PADES_BASELINE_LTA).shouldBeRight()
+
+		signed.signatureLevel shouldBe PADES_BASELINE_LTA.name
+		signed.annotatedWarnings.brokenSigners() shouldBe listOf("A Expired")
+	}
+
+	test("a document without any signature that verifies is not extended, and nothing is spent on it") {
+		val one = changedSince()
+		val both = scene.plainPdf().signedBy(first).signedBy(second).changed()
+		listOf(one to "A First", both to "A First, B Second").forAll { (document, signers) ->
+			listOf(PADES_BASELINE_T, PADES_BASELINE_LT, PADES_BASELINE_LTA).forAll { level ->
+				spentIn {
+					val error = extend(document, level).shouldBeLeft()
+
+					error.shouldBeInstanceOf<ArchivingError.SignaturesBroken>()
+					error.message shouldContain "none of its signatures verifies"
+					error.details shouldBe signers
+				} shouldBe (0 to 0)
+			}
+		}
+	}
+
+	test("a broken signature below the level asked for is no reason to extend a document") {
+		val archived = scene.plainPdf().signedBy(second, PADES_BASELINE_LTA)
+		val document = archived.signedBy(first).withChangedSignature()
+
+		extend(document, PADES_BASELINE_T).shouldBeLeft() shouldBe ArchivingError.signaturesAboveTarget()
+	}
+
+	test("the signature that is made has to pass every check beside a broken one") {
+		val refused = trySigning(changedSince(), expired, PADES_BASELINE_LTA).shouldBeLeft()
+
+		refused.shouldBeInstanceOf<SigningError.ExpiredCertificate>()
+		refused.message shouldContain "A Expired"
+	}
+
+	test("an earlier signature that no timestamp proves in time stops B-LT and B-LTA before the PIN") {
+		val document = scene.plainPdf().signedBy(expired, under = lenient)
+		val day = scene.crlsIssued.plus(30.minutes).toString().substringBefore('T')
+		listOf(PADES_BASELINE_LT, PADES_BASELINE_LTA).forAll { level ->
+			spentIn {
+				trySigning(document, second, level).shouldBeLeft() shouldBe
+					SigningError.earlierCertificateExpired("A Expired", day)
+			} shouldBe (0 to 0)
+		}
+		val told = SigningError.earlierCertificateExpired("A Expired", day).message
+		listOf("A Expired", day, "Sign at B-B or B-T instead", "allow signing with an expired certificate")
+			.forAll { told shouldContain it }
+	}
+
+	test("what the refusal of B-LT names as the way out works") {
+		val document = scene.plainPdf().signedBy(expired, under = lenient)
+		listOf(PADES_BASELINE_B, PADES_BASELINE_T).forAll { level ->
+			trySigning(document, second, level).shouldBeRight().signatureLevel shouldBe level.name
+		}
+
+		trySigning(document, second, PADES_BASELINE_LTA, lenient).shouldBeRight().signatureLevel shouldBe
+			PADES_BASELINE_LTA.name
+	}
+
+	test("an earlier signature that a timestamp proves in time does not stop B-LTA") {
+		scene.timestampTimes += scene.crlsIssued - 30.minutes
+		val document = scene.plainPdf().signedBy(expired, PADES_BASELINE_T, lenient)
+		scene.timestampTimes.shouldBeEmpty()
+
+		listOf(document, document.signedBy(first)).forAll {
+			trySigning(it, second, PADES_BASELINE_LTA).shouldBeRight().signatureLevel shouldBe PADES_BASELINE_LTA.name
+		}
+	}
+
+	test("a renewal judges a document by its sound signatures, as if a broken one were not there") {
+		val broken = changedSince()
+		listOf(PADES_BASELINE_B, PADES_BASELINE_T, PADES_BASELINE_LT, PADES_BASELINE_LTA).forAll { level ->
+			val judged = assess(broken.signedBy(second, level))
+			val alone = assess(scene.plainPdf().signedBy(second, level))
+
+			judged.lostSignatures.map { it.copy(id = "") } shouldBe listOf(LostSignature("", "A First", null))
+			judged.lostSignatures.single().isBroken.shouldBeTrue()
+			judged.unpreserved.shouldBeEmpty()
+			judged.need shouldBe alone.need
+			judged.reason shouldBe alone.reason
+			judged.dueAt shouldBe alone.dueAt
+		}
+	}
+
+	mapOf<String, suspend () -> ByteArray>(
+		"below B-LT" to { changedSince().signedBy(second) },
+		"at B-LT" to {
+			val document = changedSince()
+			scene.timestampTimes += scene.crlsIssued - 30.minutes
+			document.signedBy(second, PADES_BASELINE_LT)
+		},
+		"with an archive timestamp that is due" to {
+			changedSince().signedBy(second, PADES_BASELINE_LTA, withShortServer)
+		},
+		"beside one whose certificate has expired too" to { changedSince(expired).signedBy(second) },
+		"beside one whose revocation data cannot be had" to {
+			scene.plainPdf().signedBy(unanswered).changed().signedBy(second)
+		},
+	).forEach { (name, document) ->
+		test("a renewal archives the sound signature $name, and names the broken one once") {
+			val file = fileWith(document())
+			val run = renewalOf(file)
+
+			val renewed = run().shouldNotBeNull()
+			val bytes = file.readBytes()
+			val again = run().shouldNotBeNull()
+
+			listOf(renewed.renewed, renewed.errors, renewed.unrecoverable) shouldBe listOf(1, 0, 0)
+			renewed.jobs.single().newlyLostSignatures shouldBe 1
+			val warnings = renewed.jobs.single().files.single().warnings
+			warnings.filter { "does not verify" in it }.single() shouldContain "contract.pdf: the signature of A "
+			checkValid(bytes, "B Second", PADES_BASELINE_LTA)
+			listOf(again.renewed, again.errors, again.skipped) shouldBe listOf(0, 0, 1)
+			again.jobs.single().newlyLostSignatures shouldBe 0
+			again.jobs.single().files.single().warnings.shouldBeEmpty()
+			file.readBytes() shouldBe bytes
+		}
+	}
+
+	test("a renewal still finds the data that keeps a signature beside a broken one") {
+		val broken = scene.plainPdf().signedBy(first, PADES_BASELINE_T).changed()
+		val (beside, alone) = listOf(broken, scene.plainPdf()).map { earlier ->
+			scene.timestampTimes += scene.crlsIssued - 30.minutes
+			val document = earlier.signedBy(expired, PADES_BASELINE_T, lenient)
+			val file = fileWith(document)
+			val lost = assess(document).lostSignatures.map { it.signer }
+
+			val renewed = renewalOf(file)().shouldNotBeNull()
+
+			listOf(renewed.renewed, renewed.errors, renewed.unrecoverable) shouldBe listOf(1, 0, 0)
+			lost to verdicts(file.readBytes()).getValue("A Expired")
+		}
+
+		beside.first shouldBe listOf("A First")
+		alone.first.shouldBeEmpty()
+		beside.second.signatureLevel shouldBe "PAdES-BASELINE-LTA"
+		beside.second.let { it.indication to it.errors } shouldBe alone.second.let { it.indication to it.errors }
+	}
+
+	test("a renewal says once that no signature of a document verifies, and leaves the document alone") {
+		listOf(PADES_BASELINE_B, PADES_BASELINE_LTA).forAll { level ->
+			val document = scene.plainPdf().signedBy(first, level).changed()
+			val file = fileWith(document)
+			val run = renewalOf(file)
+			assess(document).let { it.need to it.reason } shouldBe
+				(RenewalNeed.UNRECOVERABLE to RenewalReason.SIGNATURES_BROKEN)
+
+			spentIn {
+				val results = List(2) { run().shouldNotBeNull() }
+
+				results.forAll { listOf(it.renewed, it.errors, it.unrecoverable) shouldBe listOf(0, 0, 1) }
+				results.map { it.jobs.single().newlyUnrecoverable } shouldBe listOf(1, 0)
+				val row = results.first().jobs.single().files.single()
+				row.status shouldBe RenewFileStatus.Status.UNRECOVERABLE
+				row.message.shouldNotBeNull() shouldContain "none of its signatures verifies"
+			}.first shouldBe 0
+			file.readBytes() shouldBe document
+		}
+	}
+
+	test("the inspection of a document speaks of the signatures an extension helps") {
+		val archived = scene.plainPdf().signedBy(second, PADES_BASELINE_LTA)
+		val inspector = scene.archiving(authorities())
+
+		val beside = inspector
+			.getDocumentTimestampInfo(archived.signedBy(first).withChangedSignature(), config).shouldBeRight()
+		beside.level shouldBe PADES_BASELINE_LTA
+		beside.ltMaterialUsable.shouldBeTrue()
+		inspector.getDocumentTimestampInfo(archived.changed(), config).shouldBeRight().level shouldBe PADES_BASELINE_LTA
+		inspector.getDocumentTimestampInfo(changedSince(), config).shouldBeRight().level shouldBe PADES_BASELINE_B
+	}
+})

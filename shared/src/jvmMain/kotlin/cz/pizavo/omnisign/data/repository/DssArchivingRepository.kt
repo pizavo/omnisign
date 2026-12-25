@@ -148,6 +148,10 @@ class DssArchivingRepository(
 	 * while another gains from it, but a document whose signatures all are is refused before the timestamp server
 	 * is asked for anything.
 	 *
+	 * One that does not verify gains nothing by the extension, and does not stop it either ([passOver]). It is named in
+	 * a warning, and neither its level nor what the document lacks for it alone counts. A document without any
+	 * signature that verifies is refused before the timestamp server is asked for anything, too.
+	 *
 	 * So is one that opens only because PDFBox repairs it and would not survive the extension
 	 * ([DocumentInputErrorDetector.losesObjectsInUpdate]). An extended document that does not open all the same is
 	 * never returned, as renewal puts what it gets in the place of the user's file.
@@ -194,14 +198,17 @@ class DssArchivingRepository(
 			val statusAlert = CollectingStatusAlert()
 			val (service, verifier, tlWarnings, revocationDownloads) =
 				buildExtendService(resolvedConfig, anchors, tsConfig, statusAlert)
-			val held = if (parameters.targetLevel < SignatureLevel.PADES_BASELINE_LTA) {
-				readLevelsOfAdditions(parameters.inputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
-			} else {
-				emptyMap()
+			val signatures =
+				readHeldSignatures(parameters.inputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
+			val broken = signatures.brokenIds()
+			val held = signatures.filterNot { it.isBroken }.associate { it.id to it.level }
+			if (signatures.isNotEmpty() && held.isEmpty()) {
+				return ArchivingError.signaturesBroken(details = signatures.joinToString { it.signer }).left()
 			}
 			if (held.isNotEmpty() && held.values.all { it > parameters.targetLevel }) {
 				return ArchivingError.signaturesAboveTarget().left()
 			}
+			verifier.passOver(broken)
 			val extendParams = PAdESSignatureParameters().apply {
 				setSignatureLevel(dssLevel)
 				dssServiceFactory.applyTimestampContentSize(this)
@@ -217,9 +224,9 @@ class DssArchivingRepository(
 				val outputBytes = withContext(Dispatchers.IO) {
 					extendedDocument.openStream().use { it.readAllBytes() }
 				}
-				val achieved = readPadesLevel(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
+				val achieved = readPadesLevel(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory(), broken)
 				val reached = achieved
-					?: readLevelOfAdditions(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
+					?: readLevelOfAdditions(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory(), broken)
 				if (reached == null && !documentInputErrorDetector.opens(outputBytes)) {
 					return ArchivingError.breaksWhenChanged().left()
 				}
@@ -232,7 +239,8 @@ class DssArchivingRepository(
 				val fallsShort = reached == null || reached < parameters.targetLevel
 				val extension = Extension(
 					parameters.inputBytes, outputBytes, parameters.targetLevel, verifier, anchors,
-					warnings, hashWarnings + tlWarnings + revocationDownloads.warnings(),
+					warnings, signatures.brokenWarnings() + hashWarnings + tlWarnings + revocationDownloads.warnings(),
+					broken,
 				)
 				val sanitized = extension.sanitized
 					.let { if (fallsShort) it.withLevelShortfall(reached, parameters.targetLevel) else it }
@@ -299,6 +307,8 @@ class DssArchivingRepository(
 	 * @param verifier The verifier of the extension.
 	 * @param anchors The directly-trusted certificates [verifier] was built with.
 	 * @param ownWarnings What this app has to say of the extension itself.
+	 * @param broken The DSS identifiers of the signatures that do not verify. What the document lacks for them alone
+	 *   counts for nothing.
 	 */
 	private inner class Extension(
 		private val input: ByteArray,
@@ -308,6 +318,7 @@ class DssArchivingRepository(
 		anchors: List<ResolvedTrustAnchor>,
 		private val warnings: List<String>,
 		private val ownWarnings: List<LocalizableText>,
+		private val broken: Set<String>,
 	) {
 		/** Whether the document is to have revocation data now. */
 		val needsRevocationData = targetLevel >= SignatureLevel.PADES_BASELINE_LT
@@ -321,7 +332,12 @@ class DssArchivingRepository(
 		/** The certificates in the document, which is read again for them only when one is asked for. */
 		private val held by lazy { certificatesIn(output, dssServiceFactory.buildPdfObjectFactory()) }
 
-		/** What the warnings say of the whole document. */
+		/** The certificates that only [broken] signatures use. */
+		private val usedByBroken: Set<String> = finished?.signatures.orEmpty()
+			.partition { it.id in broken }
+			.let { (unsound, sound) -> certificatesOfNoneBut(unsound, sound) }
+
+		/** What the warnings say of the whole document, apart from its [broken] signatures. */
 		val sanitized: SanitizedWarnings = sanitize { true }
 
 		/** Whether the document lacks revocation data that it is to have. */
@@ -339,7 +355,7 @@ class DssArchivingRepository(
 			certificatesPastHelp(finished, levels, refused, Clock.System.now())
 				.let { pastHelp -> pastHelp.isNotEmpty() && !sanitize { it !in pastHelp }.longTermMaterialMissing }
 
-		/** What the warnings say of the objects that [concerns] accepts. */
+		/** What the warnings say of the objects that [concerns] accepts, but not of those [usedByBroken]. */
 		private fun sanitize(concerns: (String?) -> Boolean): SanitizedWarnings {
 			val unusable = finished?.let(::signingCertificatesWithUnusableRevocation).orEmpty()
 			return warningSanitizer.sanitize(
@@ -352,10 +368,11 @@ class DssArchivingRepository(
 				},
 				ownWarnings = ownWarnings,
 				embeddedFor = finished?.let { certificatesWithUsableRevocation(it, refused) }.orEmpty(),
-				staleFor = finished?.let { certificatesWithStaleRevocation(it, targetLevel, refused) }.orEmpty(),
+				staleFor = finished?.let { certificatesWithStaleRevocation(it, targetLevel, refused) }.orEmpty() -
+					usedByBroken,
 				obtainedFor = { certificatesWithNewRevocation(it, finished, input, verifier, refused) },
 				withoutIssuer = { certificates -> holdersWithoutIssuer(certificates, verifier) { held } },
-				concerns = concerns,
+				concerns = { it !in usedByBroken && concerns(it) },
 			)
 		}
 	}
@@ -371,7 +388,7 @@ class DssArchivingRepository(
 	 * every signature below the new timestamp drops to B-T. An extension to B-LT or B-LTA embeds that data, and
 	 * one that cannot falls short of its target, which is reported.
 	 *
-	 * @param held The level whose additions each signature held before, by its DSS identifier, as
+	 * @param held The level whose additions each signature that verifies held before, by its DSS identifier, as
 	 *   [readLevelsOfAdditions] gives it.
 	 */
 	private fun losesLongTermData(
@@ -475,15 +492,18 @@ class DssArchivingRepository(
 			val levels = renewalLevels(signatures) {
 				validator.signatures.associate { it.id to it.levelOfAdditions() }
 			}
-			val hopeless = signatures.filter { isLost(it, levels.getValue(it), now, refused) }
-			val doubted = if (hopeless.size < signatures.size) {
+			val (broken, sound) = signatures.partition(::isBroken)
+			val hopeless = sound.filter { isLost(it, levels.getValue(it), now, refused) }
+			val doubted = if (hopeless.size < sound.size) {
 				hopeless
 			} else {
 				hopeless.filter { levels.getValue(it) < SignatureLevel.PADES_BASELINE_LT }
 			}
 			val needsTimestamp = SignatureLevel.PADES_BASELINE_B in levels.values
 			val refreshed by lazy {
-				resolved?.let { withNewRevocationData(file, it, anchors.orEmpty(), now, needsTimestamp) }
+				resolved?.let {
+					withNewRevocationData(file, it, anchors.orEmpty(), now, needsTimestamp, broken.idsOf { true })
+				}
 			}
 			val lost = doubted.filter {
 				levels.getValue(it) == SignatureLevel.PADES_BASELINE_B || refreshed?.lost?.contains(it.id) ?: true
@@ -491,14 +511,14 @@ class DssArchivingRepository(
 			val settled = cacheable && lost.all {
 				levels.getValue(it) == SignatureLevel.PADES_BASELINE_B || refreshed?.answered?.contains(it.id) ?: false
 			}
-			val kept = signatures - lost.toSet()
+			val kept = sound - lost.toSet()
 			val belowLt = kept.filter { levels.getValue(it) < SignatureLevel.PADES_BASELINE_LT }
 			val unsealed = kept.filter { levels.getValue(it) == SignatureLevel.PADES_BASELINE_LT }
 			val archived = kept.filter { levels.getValue(it) == SignatureLevel.PADES_BASELINE_LTA }
 			val unusable =
 				unsealed.filterNot { hasUsableSigningCertificateRevocation(it, refused, levels.getValue(it)) }
-			val barredSince = extensionBarredSince(levels, now, resolved)
-			val lostSignatures = lost.map(::lostSignature)
+			val barredSince = extensionBarredSince(levels, broken.toSet(), now, resolved)
+			val lostSignatures = lost.map(::lostSignature) + broken.map(::brokenSignature)
 			val archiveTimestamps =
 				timestampsOf(archived, besides = signatures - archived.toSet(), diagnosticData.timestampList)
 			val dueSeal = if (archived.size == kept.size) {
@@ -516,6 +536,11 @@ class DssArchivingRepository(
 			}
 
 			when {
+				sound.isEmpty() -> {
+					renewalCheckCache.remove(filePath)
+					RenewalAssessment.unrecoverable(RenewalReason.SIGNATURES_BROKEN).right()
+				}
+
 				kept.isEmpty() -> assessLost(filePath, file, lost, profile, algorithmDates, settled)
 
 				barredSince != null -> {
@@ -639,6 +664,7 @@ class DssArchivingRepository(
 	 * @param resolved The configuration whose revocation sources and trusted lists the extension uses.
 	 * @param anchors The certificates the [TrustStore] holds for the profile of [resolved].
 	 * @param needsTimestamp Whether a signature has no timestamp yet, which an extension would add first.
+	 * @param broken The DSS identifiers of the signatures that do not verify, which an extension passes over.
 	 */
 	@Suppress("TooGenericExceptionCaught")
 	private fun withNewRevocationData(
@@ -647,9 +673,11 @@ class DssArchivingRepository(
 		anchors: List<ResolvedTrustAnchor>,
 		now: Instant,
 		needsTimestamp: Boolean,
+		broken: Set<String>,
 	): RefreshedSignatures? = try {
 		val statusAlert = CollectingStatusAlert()
 		val verifier = dssServiceFactory.buildExtendCertificateVerifier(resolved, anchors) { statusAlert }.verifier
+			.apply { passOver(broken) }
 		val inquiry = RevocationInquiry(verifier)
 		val input = file.readBytes()
 		if (needsTimestamp) {
@@ -668,7 +696,8 @@ class DssArchivingRepository(
 			} finally {
 				logSession.stop()
 			}
-			val extension = Extension(input, extended, target, verifier, anchors, warnings, ownWarnings = emptyList())
+			val extension =
+				Extension(input, extended, target, verifier, anchors, warnings, ownWarnings = emptyList(), broken)
 			val levels = extension.levels
 			extension.finished?.signatures?.let { signatures ->
 				val lost = signatures.filter { isLost(it, levels.getValue(it), now, extension.refused) }
@@ -783,6 +812,17 @@ class DssArchivingRepository(
 	private fun hasExpired(signature: SignatureWrapper, now: Instant): Boolean =
 		signature.signingCertificate?.notAfter?.toKotlinInstant()?.let { it <= now } == true
 
+	/** Whether [signature] does not verify, though its certificate is known ([HeldSignature.isBroken]). */
+	private fun isBroken(signature: SignatureWrapper): Boolean =
+		signature.signingCertificate != null && !signature.isSignatureValid
+
+	/** What a renewal reports of [signature], which [isBroken]. */
+	private fun brokenSignature(signature: SignatureWrapper): LostSignature = LostSignature(
+		id = signature.id,
+		signer = signature.signingCertificate.readableCertificateName,
+		expiredAt = null,
+	)
+
 	/** What a renewal reports of [signature], which [isLost]. */
 	private fun lostSignature(signature: SignatureWrapper): LostSignature = LostSignature(
 		id = signature.id,
@@ -797,17 +837,19 @@ class DssArchivingRepository(
 	 * An extension first adds a document timestamp when a signature has no timestamp yet, and so is at B-B,
 	 * and DSS adds none to a document that has a signature whose certificate has expired, unless a timestamp
 	 * shows that this signature existed before. A signature at B-B whose certificate has expired therefore
-	 * ends the renewal of its document, also for the signatures beside it. The verdict is not cached, because
-	 * it does not hold once [resolved] allows expired certificates.
+	 * ends the renewal of its document, also for the signatures beside it, unless it is among the [broken] ones,
+	 * which an extension passes over. The verdict is not cached, because it does not hold once [resolved] allows
+	 * expired certificates.
 	 */
 	private fun extensionBarredSince(
 		levels: Map<SignatureWrapper, SignatureLevel>,
+		broken: Set<SignatureWrapper>,
 		now: Instant,
 		resolved: ResolvedConfig?,
 	): Instant? {
 		if (resolved?.validation?.allowExpiredCertificate == true) return null
 		if (levels.values.none { it == SignatureLevel.PADES_BASELINE_B }) return null
-		return levels.keys.filter { hasExpired(it, now) }
+		return (levels.keys - broken).filter { hasExpired(it, now) }
 			.map { it.signingCertificate.notAfter.toKotlinInstant() to bestSignatureTime(it) }
 			.filter { (expiredAt, proof) -> proof == null || proof > expiredAt }
 			.minOfOrNull { (expiredAt) -> expiredAt }
@@ -1386,8 +1428,9 @@ class DssArchivingRepository(
 	 * Inspect [inputBytes] for the timestamp and level state the extension dialog needs.
 	 *
 	 * [DocumentTimestampInfo.hasDocumentTimestamp] is a structural fact read with PDFBox, but the
-	 * level — and with it [DocumentTimestampInfo.containsLtData] — comes from [readPadesLevel], so
-	 * that the dialog reports what the document *is* rather than what its structure hints at. It is
+	 * level — and with it [DocumentTimestampInfo.containsLtData] — comes from [readHeldSignatures], so
+	 * that the dialog reports what the document *is* rather than what its structure hints at. It is the
+	 * lowest of the signatures that verify, as an extension helps no other, or of all when none does. It is
 	 * read under the trust anchors of [resolvedConfig], or of the active profile when it is `null`,
 	 * without which a conformant B-LT document reads as B-T and the dialog offers to add validation
 	 * material the document already carries. Anchors the trust store cannot read therefore fail the
@@ -1459,7 +1502,9 @@ class DssArchivingRepository(
 		val hasDocumentTimestamp = Loader.loadPDF(inputBytes).use { pdf ->
 			pdf.signatureDictionaries.any { sig -> sig.subFilter == PADES_TIMESTAMP_SUBFILTER }
 		}
-		val level = readPadesLevel(inputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
+		val signatures = readHeldSignatures(inputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
+		val level =
+			signatures.filterNot { it.isBroken }.ifEmpty { signatures }.mapNotNull { it.baselineLevel }.minOrNull()
 		val containsLtData = level != null && level >= SignatureLevel.PADES_BASELINE_LT
 		return DocumentTimestampInfo(
 			hasDocumentTimestamp = hasDocumentTimestamp,
@@ -1498,7 +1543,9 @@ class DssArchivingRepository(
 			val levels = renewalLevels(data.signatures) {
 				readLevelsOfAdditions(pdfBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
 			}
-			levels.all { (signature, level) -> hasUsableSigningCertificateRevocation(signature, refused, level) }
+			levels.all { (signature, level) ->
+				isBroken(signature) || hasUsableSigningCertificateRevocation(signature, refused, level)
+			}
 		} catch (e: Exception) {
 			logger.warn(e) { "Could not judge whether the document's validation material is usable" }
 			true
@@ -1559,8 +1606,12 @@ class DssArchivingRepository(
 	): Set<String> {
 		val (lost, kept) = finished.signatures.partition { isLost(it, levels.getValue(it), now, refused) }
 		val expired = finished.signatures.filter { hasExpired(it, now) }.map { it.signingCertificate.id }
-		return expired.toSet() + (lost.flatMap(::certificatesOf) - kept.flatMapTo(mutableSetOf(), ::certificatesOf))
+		return expired.toSet() + certificatesOfNoneBut(lost, kept)
 	}
+
+	/** The DSS identifiers of the certificates that [signatures] use ([certificatesOf]) and the [others] do not. */
+	private fun certificatesOfNoneBut(signatures: List<SignatureWrapper>, others: List<SignatureWrapper>): Set<String> =
+		signatures.flatMapTo(mutableSetOf(), ::certificatesOf) - others.flatMapTo(mutableSetOf(), ::certificatesOf)
 
 	/** The DSS identifiers of the certificates in the chains of [signature] and of its timestamps. */
 	private fun certificatesOf(signature: SignatureWrapper): List<String> =

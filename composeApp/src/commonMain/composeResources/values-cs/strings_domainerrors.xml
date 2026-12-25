@@ -2,6 +2,7 @@
 	<string name="err_archiving_target_level_not_higher">Nelze rozšířit na B-B: cílová úroveň musí být vyšší než aktuální úroveň</string>
 	<string name="err_archiving_signatures_above_target">Všechny podpisy v dokumentu už mají vyšší než požadovanou úroveň, takže není co rozšířit</string>
 	<string name="err_archiving_long_term_data_lost">Dokument nebyl rozšířen na B-T, protože podpis, který v něm už má data pro dlouhodobé ověření platnosti, by o ně přišel: nové časové razítko vyžaduje data o zneplatnění, která rozšíření na B-T nepřidává. Rozšiřte dokument na B-LT nebo B-LTA</string>
+	<string name="err_archiving_signatures_broken">Dokument nebyl rozšířen, protože žádný z jeho podpisů nelze ověřit: dokument nebo podpisy byly po podepsání změněny. Časové razítko by u nich nic neprokázalo. Nechte znovu podepsat nezměněnou kopii dokumentu</string>
 	<string name="err_archiving_tsa_required">Pro rozšíření na úroveň %1$s musí být nakonfigurován server časových razítek</string>
 	<string name="err_archiving_pdf_encrypted">PDF je zašifrované nebo chráněné heslem a nelze jej rozšířit</string>
 	<string name="err_archiving_malformed_pdf">Soubor není platné PDF nebo se jej nepodařilo zpracovat</string>
@@ -48,6 +49,7 @@
 	<string name="err_server_key_expired">Server odmítá podepsat tímto certifikátem, protože platnost typu a délky jeho klíče podle ETSI TS 119 312 vypršela. Zvolte jiný certifikát</string>
 	<string name="err_server_certificate_expired">Server dokument nepodepsal, protože platnost podpisového certifikátu vypršela. Zvolte jiný certifikát, nebo požádejte správce serveru, aby certifikát obnovil nebo povolil podpis certifikátem s prošlou platností</string>
 	<string name="err_server_certificate_not_yet_valid">Server dokument nepodepsal, protože podpisový certifikát ještě není platný. Zvolte jiný certifikát, nebo požádejte správce serveru o kontrolu hodin serveru</string>
+	<string name="err_server_earlier_certificate_expired">Server dokument nepodepsal: dokument už obsahuje podpis, jehož certifikátu vypršela platnost dřív, než ho pokrylo časové razítko, a podpis na úrovni B-LT nebo B-LTA by musel časové razítko přidat i k němu. Podepište na úrovni B-B nebo B-T, nebo požádejte správce serveru, aby povolil certifikáty s prošlou platností</string>
 	<string name="err_server_certificate_revoked">Server dokument nepodepsal: podpisový certifikát nebo některý certifikát nad ním v řetězci byl zneplatněn nebo pozastaven. Zvolte jiný certifikát, nebo požádejte správce serveru o jeho výměnu</string>
 	<string name="err_server_token_access_failed">Server nemá přístup ke svým podpisovým certifikátům nebo k jejich klíčům. Zkuste to znovu později, nebo požádejte správce serveru o jejich kontrolu</string>
 	<string name="err_server_invalid_parameters">Server nemůže podepsat touto kombinací certifikátu a algoritmů. Zvolte jiný certifikát nebo hašovací algoritmus, nebo požádejte správce serveru o kontrolu nastavení podepisování</string>
@@ -73,6 +75,7 @@
 	<string name="err_signing_algorithm_expired">Platnost algoritmu %1$s vypršela dne %2$s podle ETSI TS 119 312. Podpisy vytvořené tímto algoritmem nemusí projít ověřením.</string>
 	<string name="err_signing_key_expired">Platnost podpisového klíče typu %1$s o délce %2$s bitů vypršela dne %3$s podle ETSI TS 119 312. Podpisy vytvořené klíčem tohoto typu a délky nemusí projít ověřením.</string>
 	<string name="err_signing_key_type_not_listed">Podpisový klíč podepisuje algoritmem %1$s, který zásady ověřování neuvádějí. Ověření podle pravidel ETSI, kterými se ve výchozím nastavení řídí i OmniSign, podpis vytvořený takovým klíčem neuzná.</string>
+	<string name="err_signing_earlier_certificate_expired">Dokument už obsahuje podpis, který vytvořil(a) %1$s a jehož certifikátu vypršela platnost dne %2$s dřív, než ho pokrylo časové razítko. Podpis na úrovni B-LT nebo B-LTA by musel časové razítko přidat i k němu, a to už nic neprokáže. Podepište na úrovni B-B nebo B-T, nebo povolte podpis certifikátem s prošlou platností</string>
 	<string name="err_timestamp_algorithm_expired">Platnost hašovacího algoritmu časového razítka %1$s vypršela dne %2$s podle ETSI TS 119 312. Časová razítka vytvořená s tímto algoritmem nemusí projít ověřením.</string>
 	<string name="err_timestamp_server_unreachable">Server časových razítek (%1$s) se nepodařilo kontaktovat. Zkontrolujte připojení k síti a zda server přijímá požadavky.</string>
 	<string name="err_timestamp_proxy_unreachable">Proxy server se nepodařilo kontaktovat, takže se požadavek na server časových razítek (%1$s) neodeslal. Zkontrolujte připojení k síti a nastavení proxy serveru.</string>

@@ -208,6 +208,7 @@ class DssArchivingRepositoryAlgorithmDatesTest : FunSpec({
 	fun signatureAt(format: SignatureLevel): SignatureWrapper = mockk {
 		every { id } returns "S-1"
 		every { signatureFormat } returns format
+		every { isSignatureValid } returns true
 		every { documentTimestamps } returns emptyList()
 		every { signatureTimestamps } returns emptyList()
 		every { signingCertificate } returns mockk {

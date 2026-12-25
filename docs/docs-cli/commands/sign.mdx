@@ -102,6 +102,28 @@ responder answers *unknown*, or the chain leads to no trusted certificate, `sign
 B-LT and B-LTA then [cannot be reached](#when-the-level-is-not-reached). With revocation checking off,
 the check is skipped along with every other revocation lookup.
 
+## Documents that are signed already
+
+At B-LT and B-LTA, `sign` brings the signatures the document already holds up to the same level along
+with the new one, so it looks at them first, before it asks for a PIN or a timestamp.
+
+**The certificate of an earlier signature has expired, and no timestamp proves that the signature was
+made before.** No timestamp can be added to such a document any more, which B-LT and B-LTA need, so
+`sign` writes nothing and exits with status 1:
+
+```text
+❌ Signing Error: The document already holds a signature by Jane Doe, whose certificate expired on
+2026-05-01 before any timestamp covered it. …
+```
+
+Sign with `--signature-level PADES_BASELINE_B` or `PADES_BASELINE_T` instead, which leave the earlier
+signature as it is, or [allow expired certificates](#expired-certificates).
+
+**An earlier signature does not verify**, because the document or the signature was changed after it
+was made. It does not stop the new one, but a warning names its signer. Validation calls the whole
+document invalid because of it, and nothing that is added changes that, so sign an unchanged copy of
+the document if you can get one.
+
 ## Damaged documents
 
 Some damaged PDFs still open, because the programs that read them repair them silently. `sign` signs

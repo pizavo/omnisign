@@ -2,6 +2,7 @@
 	<string name="err_archiving_target_level_not_higher">Cannot extend to B-B: target level must be higher than the current level</string>
 	<string name="err_archiving_signatures_above_target">Every signature in the document is already above the level asked for, so there is nothing to extend</string>
 	<string name="err_archiving_long_term_data_lost">The document was not extended to B-T, because a signature in it that has long-term validation data would lose it: the new timestamp calls for revocation data that an extension to B-T does not add. Extend the document to B-LT or B-LTA instead</string>
+	<string name="err_archiving_signatures_broken">The document was not extended, because none of its signatures verifies: the document or the signatures were changed after they were made. A timestamp would prove nothing for them. Have an unchanged copy of the document signed again</string>
 	<string name="err_archiving_tsa_required">A timestamp server must be configured for extension to %1$s</string>
 	<string name="err_archiving_pdf_encrypted">The PDF is encrypted or password-protected and cannot be extended</string>
 	<string name="err_archiving_malformed_pdf">The file is not a valid PDF or could not be parsed</string>
@@ -48,6 +49,7 @@
 	<string name="err_server_key_expired">The server refuses to sign with this certificate, as the type and size of its key have expired per ETSI TS 119 312. Choose another certificate</string>
 	<string name="err_server_certificate_expired">The server did not sign the document, as the signing certificate has expired. Choose another certificate, or ask the server's administrator to renew it or to allow expired certificates</string>
 	<string name="err_server_certificate_not_yet_valid">The server did not sign the document, as the signing certificate is not valid yet. Choose another certificate, or ask the server's administrator to check the server's clock</string>
+	<string name="err_server_earlier_certificate_expired">The server did not sign the document: it already holds a signature whose certificate expired before any timestamp covered it, and signing at B-LT or B-LTA would have to timestamp that signature too. Sign at B-B or B-T instead, or ask the server's administrator to allow expired certificates</string>
 	<string name="err_server_certificate_revoked">The server did not sign the document: the signing certificate, or a certificate above it in its chain, has been revoked or suspended. Choose another certificate, or ask the server's administrator to replace it</string>
 	<string name="err_server_token_access_failed">The server cannot access its signing certificates or their keys. Try again later, or ask the server's administrator to check them</string>
 	<string name="err_server_invalid_parameters">The server cannot sign with this combination of certificate and algorithms. Choose another certificate or hash algorithm, or ask the server's administrator to check its signing settings</string>
@@ -73,6 +75,7 @@
 	<string name="err_signing_algorithm_expired">Algorithm %1$s expired on %2$s per ETSI TS 119 312. Signatures created with this algorithm may fail validation.</string>
 	<string name="err_signing_key_expired">The signing key, %1$s with %2$s bits, expired on %3$s per ETSI TS 119 312. Signatures created with a key of this type and size may fail validation.</string>
 	<string name="err_signing_key_type_not_listed">The signing key signs with %1$s, which the validation policy does not list. Validators that go by the ETSI rules, as OmniSign's own does by default, do not accept a signature made with such a key.</string>
+	<string name="err_signing_earlier_certificate_expired">The document already holds a signature by %1$s, whose certificate expired on %2$s before any timestamp covered it. Signing at B-LT or B-LTA would have to timestamp that signature too, which proves nothing any more. Sign at B-B or B-T instead, or allow signing with an expired certificate</string>
 	<string name="err_timestamp_algorithm_expired">Timestamp hash algorithm %1$s expired on %2$s per ETSI TS 119 312. Timestamps made with it may fail validation.</string>
 	<string name="err_timestamp_server_unreachable">Timestamp server (%1$s) could not be reached. Check the network connection and that the server is accepting requests.</string>
 	<string name="err_timestamp_proxy_unreachable">The proxy could not be reached, so the timestamp server (%1$s) was not asked. Check the network connection and the proxy settings.</string>

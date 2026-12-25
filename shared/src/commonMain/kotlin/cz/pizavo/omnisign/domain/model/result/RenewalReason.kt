@@ -12,6 +12,7 @@ package cz.pizavo.omnisign.domain.model.result
  * - [LT_REFRESH_NEEDED] needs newer revocation data before anything is sealed over it.
  * - [TIMESTAMP_EXPIRING] and [ALGORITHM_WEAKENING] are the recoverable ones: the protection is
  *   complete and merely aging, and renewing it is possible at any time.
+ * - [SIGNATURES_BROKEN] is past every step.
  */
 enum class RenewalReason {
 
@@ -58,6 +59,12 @@ enum class RenewalReason {
      * expiring, under the configured cryptographic suite.
      */
     ALGORITHM_WEAKENING,
+
+    /**
+     * No signature of the document verifies, so there is nothing to preserve. It calls for no step, and only a
+     * document that is [RenewalNeed.UNRECOVERABLE] is reported with it.
+     */
+    SIGNATURES_BROKEN,
 }
 
 /**

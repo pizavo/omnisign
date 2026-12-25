@@ -73,6 +73,7 @@ not cosmetic — they barely overlap:
 | `alertOnMissingRevocationData` | suppressed | **raised** | suppressed |
 | `alertOnInvalidTimestamp` | raised | raised | suppressed |
 | `alertOnRevokedCertificate` | raised | raised | suppressed |
+| `alertOnInvalidSignature` | aborts, unless the signature was broken before | aborts, unless the signature was broken before | not used |
 | `alertOnExpiredCertificate` | DSS default (aborts) | DSS default (aborts) | suppressed |
 | `alertOnNotYetValidCertificate` | DSS default (aborts) | DSS default (aborts) | suppressed |
 | `augmentationAlertOnHigherSignatureLevel` | aborts for an evidence record only | aborts for an evidence record only | not used |
@@ -98,6 +99,20 @@ the document holds revocation data for the certificates of every timestamp but t
 timestamp over an archive timestamp of another authority takes an archived signature back to B-T, and
 a step to B-T embeds nothing that would prevent it. `DssArchivingRepository` compares the levels
 before and after, and answers with `ArchivingError.LongTermDataLost` rather than with such a document.
+
+A signature that does not verify gets the same treatment. Before DSS adds a timestamp or revocation
+data, it checks every signature of the document, and by default throws for one that is broken, which
+would cost the sound signatures beside it their timestamp. Both repositories therefore read the
+signatures the document holds first, with `readHeldSignatures`, which verifies them without looking
+anything up. Then `passOver` puts a `BrokenSignatureAlert` with the DSS identifiers of the broken ones
+in the place of the alerts that throw for a signature: the one above, those on certificates that have
+expired or are not yet valid, and that on a self-signed certificate. The alert lets pass what concerns
+those signatures alone and throws for any other, above all for the one that is being made. A warning
+names each signer (`brokenWarnings`), and the levels of a result are read `besides` the broken
+signatures. An extension of a document whose signatures are all broken ends with
+`ArchivingError.SignaturesBroken`, and signing at B-LT or higher over a signature whose certificate
+expired without a timestamp ends with `SigningError.EarlierCertificateExpired`, both before the token
+or the timestamp server is asked.
 
 Signing suppresses the two revocation alerts because they fire in the verifier's pre-extension check,
 before the PAdES extension embeds CRL/OCSP data — on a signing operation that reaches B-LT or B-LTA
@@ -192,25 +207,27 @@ confirmed is stronger.
 What a caller does with a level that was not reached is one rule for signing and extending, in
 `LevelOutcome`, which `SigningResult` and `ArchivingResult` implement: `fallsShortOf(requested)`
 compares the two levels, and `levelShortfall` is the message that names them and the reason, which
-`withLevelShortfall` puts first among the warnings. The CLI then writes nothing and exits with status 1,
-and the desktop and web apps ask before saving. DSS extends every signature of a document and
+`withLevelShortfall` puts first among the warnings. The CLI then writes nothing and exits with status
+1, and the desktop and web apps ask before saving. DSS extends every signature of a document and
 `readPadesLevel` gives the lowest level among them, so a signature left behind makes the document fall
 short. A signature outside the baseline levels, such as a plain PKCS#7 one, has no level to compare.
 When a document holds only such signatures, `readLevelOfAdditions` tells whether they hold what the
-requested level adds, and `achievedLevel` stays `null`: the extension delivered, but the document has no
-PAdES level to claim. The renewal scheduler replaces such a file too, and its assessment judges every
-signature without a baseline level by its additions, through `levelOfAdditions`. DSS gives four PKCS#7
-levels to a plain PKCS#7 signature, and `PAdES_BES`, `PAdES_EPES`, `PAdES_LTV` or `PDF_NOT_ETSI` to one
-that lacks an entry the baseline demands. An extension treats them all alike and adds a timestamp,
-revocation data and an archival timestamp. By its named level, an archived one would have nothing yet,
-and every run would archive it once more.
+requested level adds, and `achievedLevel` stays `null`: the extension delivered, but the document has
+no PAdES level to claim. Neither function counts a signature that was broken before (`besides`), which
+gains nothing and must not hide what the others reached. The renewal scheduler replaces such a file
+too, and its assessment judges every signature without a baseline level by its additions, through
+`levelOfAdditions`. DSS gives four PKCS#7 levels to a plain PKCS#7 signature, and `PAdES_BES`,
+`PAdES_EPES`, `PAdES_LTV` or `PDF_NOT_ETSI` to one that lacks an entry the baseline demands. An
+extension treats them all alike and adds a timestamp, revocation data and an archival timestamp. By its
+named level, an archived one would have nothing yet, and every run would archive it once more.
 
-`readPadesLevel` also fills `DocumentTimestampInfo.level`, which is what the desktop extension dialog
-displays, and `containsLtData` is derived from that level. The presence of a `/DSS` dictionary is
-never consulted — it can be there and hold nothing usable, which is exactly how a B-T document comes
-to be labelled B-LT by tools that read structure instead of content. `hasDocumentTimestamp` remains
-a structural fact used to decide which extension options apply, not to infer a level: a document
-timestamp over missing or unusable validation data is still a B-T document.
+`DocumentTimestampInfo.level`, which is what the desktop extension dialog displays, is the lowest level
+among the signatures that verify, or among all of them when none does, and `containsLtData` is derived
+from that level. The presence of a `/DSS` dictionary is never consulted — it can be there and hold
+nothing usable, which is exactly how a B-T document comes to be labelled B-LT by tools that read
+structure instead of content. `hasDocumentTimestamp` remains a structural fact used to decide which
+extension options apply, not to infer a level: a document timestamp over missing or unusable validation
+data is still a B-T document.
 
 Validation suppresses almost everything for the opposite reason: it opens with
 `silenceAlertsCoveredByTheReport()`, which clears every alert whose condition the ETSI report already

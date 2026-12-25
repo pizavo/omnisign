@@ -22,6 +22,9 @@ enum class MessageKey {
 	/** The timestamp of an extension to B-T would take a signature's long-term validation data away. */
 	ARCHIVING_LONG_TERM_DATA_LOST,
 
+	/** No signature of the document verifies, so an extension would preserve nothing. */
+	ARCHIVING_SIGNATURES_BROKEN,
+
 	/** Extension to the requested level needs a timestamp server, but none is configured (arg: target level). */
 	ARCHIVING_TSA_REQUIRED,
 
@@ -178,6 +181,12 @@ enum class MessageKey {
 	/** Web target: the server refused to sign with a certificate that is not valid yet. */
 	SERVER_CERTIFICATE_NOT_YET_VALID,
 
+	/**
+	 * Web target: the server refused to sign at B-LT or higher, as the certificate of an earlier signature expired
+	 * before any timestamp covered it.
+	 */
+	SERVER_EARLIER_CERTIFICATE_EXPIRED,
+
 	/** Web target: the server refused to sign, as a certificate in the signing chain is revoked or suspended. */
 	SERVER_CERTIFICATE_REVOKED,
 
@@ -267,6 +276,13 @@ enum class MessageKey {
 	 * accept its signature (arg: the algorithm).
 	 */
 	SIGNING_KEY_TYPE_NOT_LISTED,
+
+	/**
+	 * The certificate of a signature the document already holds expired before any timestamp covered it, so the
+	 * document gets no timestamp any more, which signing at B-LT or higher would add (args: name of the signer, end
+	 * of the certificate's validity).
+	 */
+	SIGNING_EARLIER_CERTIFICATE_EXPIRED,
 
 	/**
 	 * The ETSI TS 119 312 expiration date of the timestamp server's hash algorithm has passed (args:
@@ -748,6 +764,9 @@ enum class MessageKey {
 	 * before the signature's proof-of-existence, or of unknown status (arg: affected-count phrase).
 	 */
 	WARNING_CERTIFICATE_REVOKED,
+
+	/** A signature the document already holds does not verify (arg: name of the signer). */
+	WARNING_SIGNATURE_BROKEN,
 
 	/** Sanitized warning: a timestamp in the document fails verification (arg: affected-count phrase). */
 	WARNING_TIMESTAMP_BROKEN,

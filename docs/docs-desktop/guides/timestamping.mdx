@@ -97,6 +97,11 @@ dismissed — and only once the extended bytes exist does a native **Save As** d
 with a suggested name based on the input file (e.g. `contract-extended`). Because the file is written
 only at that final step, cancelling the save writes nothing and returns you to the form.
 
+If one of the signatures does not verify, because the document was changed after it was made for
+example, the document is extended for the others, and a warning with the result names the signer. The
+dialog goes by the level of the others, too. When no signature verifies, the dialog says so, no
+timestamp is asked for, and nothing is changed: have an unchanged copy of the document signed again.
+
 Some damaged PDFs open in the viewer but would not open any more, or would lose pages, once a timestamp
 is added to them, usually because the end of the file is cut off. The dialog then says so, and nothing
 is changed. Extend an undamaged copy of the document.

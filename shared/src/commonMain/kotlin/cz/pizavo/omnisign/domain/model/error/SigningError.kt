@@ -65,6 +65,16 @@ sealed interface SigningError : OperationError, LocalizableError {
 	) : SigningError
 
 	/**
+	 * Signing at B-LT or higher was refused because the document gets no timestamp any more: the certificate of a
+	 * signature it already holds expired before any timestamp covered that signature.
+	 */
+	data class EarlierCertificateExpired(
+		override val text: LocalizableText,
+		override val details: String? = null,
+		override val cause: Throwable? = null,
+	) : SigningError
+
+	/**
 	 * The signing key is of a type and size whose expiration date has passed, and the configured level
 	 * refuses such a key.
 	 */
@@ -281,6 +291,17 @@ sealed interface SigningError : OperationError, LocalizableError {
 			CertificateNotYetValid(LocalizableText.of(MessageKey.SERVER_CERTIFICATE_NOT_YET_VALID), details, cause)
 
 		/**
+		 * The server refused to sign at B-LT or higher because of the expired certificate of an earlier signature
+		 * (web target), which names neither the signer nor the date.
+		 */
+		fun remoteEarlierCertificateExpired(
+			details: String? = null,
+			cause: Throwable? = null,
+		): EarlierCertificateExpired = EarlierCertificateExpired(
+			LocalizableText.of(MessageKey.SERVER_EARLIER_CERTIFICATE_EXPIRED), details, cause,
+		)
+
+		/**
 		 * The server refused a server-delegated signature because the signing certificate, or a certificate
 		 * above it in its chain, is revoked or suspended (web target), which does not name the certificate.
 		 */
@@ -350,6 +371,15 @@ sealed interface SigningError : OperationError, LocalizableError {
 			ExpiredAlgorithm(
 				LocalizableText.of(MessageKey.SIGNING_ALGORITHM_EXPIRED, algorithm, expirationDate),
 				details,
+			)
+
+		/**
+		 * The certificate of the signature that [signer] made in the document expired on [expirationDate], before any
+		 * timestamp covered the signature, so the document cannot be signed at B-LT or higher.
+		 */
+		fun earlierCertificateExpired(signer: String, expirationDate: String): EarlierCertificateExpired =
+			EarlierCertificateExpired(
+				LocalizableText.of(MessageKey.SIGNING_EARLIER_CERTIFICATE_EXPIRED, signer, expirationDate),
 			)
 
 		/**

@@ -42,6 +42,10 @@ internal object EnglishMessages {
 			"The document was not extended to B-T, because a signature in it that has long-term validation data " +
 				"would lose it: the new timestamp calls for revocation data that an extension to B-T does not add. " +
 				"Extend the document to B-LT or B-LTA instead"
+		MessageKey.ARCHIVING_SIGNATURES_BROKEN ->
+			"The document was not extended, because none of its signatures verifies: the document or the signatures " +
+				"were changed after they were made. A timestamp would prove nothing for them. Have an unchanged " +
+				"copy of the document signed again"
 		MessageKey.ARCHIVING_TSA_REQUIRED ->
 			"A timestamp server must be configured for extension to %1\$s"
 		MessageKey.ARCHIVING_PDF_ENCRYPTED ->
@@ -162,6 +166,10 @@ internal object EnglishMessages {
 		MessageKey.SERVER_CERTIFICATE_NOT_YET_VALID ->
 			"The server did not sign the document, as the signing certificate is not valid yet. Choose another " +
 				"certificate, or ask the server's administrator to check the server's clock"
+		MessageKey.SERVER_EARLIER_CERTIFICATE_EXPIRED ->
+			"The server did not sign the document: it already holds a signature whose certificate expired before " +
+				"any timestamp covered it, and signing at B-LT or B-LTA would have to timestamp that signature " +
+				"too. Sign at B-B or B-T instead, or ask the server's administrator to allow expired certificates"
 		MessageKey.SERVER_CERTIFICATE_REVOKED ->
 			"The server did not sign the document: the signing certificate, or a certificate above it in its chain, " +
 				"has been revoked or suspended. Choose another certificate, or ask the server's administrator to " +
@@ -230,6 +238,10 @@ internal object EnglishMessages {
 		MessageKey.SIGNING_KEY_TYPE_NOT_LISTED ->
 			"The signing key signs with %1\$s, which the validation policy does not list. Validators that go by the " +
 				"ETSI rules, as OmniSign's own does by default, do not accept a signature made with such a key."
+		MessageKey.SIGNING_EARLIER_CERTIFICATE_EXPIRED ->
+			"The document already holds a signature by %1\$s, whose certificate expired on %2\$s before any " +
+				"timestamp covered it. Signing at B-LT or B-LTA would have to timestamp that signature too, which " +
+				"proves nothing any more. Sign at B-B or B-T instead, or allow signing with an expired certificate"
 		MessageKey.TIMESTAMP_ALGORITHM_EXPIRED ->
 			"Timestamp hash algorithm %1\$s expired on %2\$s per ETSI TS 119 312. " +
 				"Timestamps made with it may fail validation."
@@ -567,6 +579,10 @@ internal object EnglishMessages {
 			"Revocation data for %1\$s in the chain of a signature in this document reports a revocation " +
 				"or suspension that predates the signature's proof-of-existence, or an unknown status, so " +
 				"that signature cannot be trusted."
+		MessageKey.WARNING_SIGNATURE_BROKEN ->
+			"The document already holds a signature that does not verify, by %1\$s: the document or the signature " +
+				"was changed after it was made. Validation calls the document invalid because of it, and nothing " +
+				"added to the document changes that."
 		MessageKey.WARNING_TIMESTAMP_BROKEN ->
 			"Verification failed for %1\$s in this document: a timestamp signature does not verify, or " +
 				"the data a timestamp covers was changed or is missing. Such a timestamp proves nothing."

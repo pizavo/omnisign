@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.repository
 
+import cz.pizavo.omnisign.data.pdf.DocumentOutline
 import cz.pizavo.omnisign.data.pdf.RepairedDocumentParser
 import cz.pizavo.omnisign.data.pdf.UnpackingBudget
 import cz.pizavo.omnisign.data.pdf.WorkCheckingBytes
@@ -127,16 +128,22 @@ class DocumentInputErrorDetector {
 	 *
 	 * It is `false` for a document that cannot be opened at all. The operation then fails, and [isEncrypted] and
 	 * [isDamaged] tell why.
+	 */
+	fun losesObjectsInUpdate(bytes: ByteArray): Boolean = outline(bytes).losesObjectsInUpdate
+
+	/**
+	 * What one reading of the PDF [bytes] tells of it before anything is spent on an operation: what
+	 * [losesObjectsInUpdate] does, and whether it is signed. A document that cannot be opened at all is not.
 	 *
 	 * This counts towards the limits of the operation on computing time and memory, and throws what the operation
 	 * would throw once it goes over one of them.
 	 */
-	fun losesObjectsInUpdate(bytes: ByteArray): Boolean {
+	internal fun outline(bytes: ByteArray): DocumentOutline {
 		UnpackingBudget.current?.countObjects(InMemoryDocument(bytes))
 		return try {
-			RepairedDocumentParser(bytes).losesObjectsInUpdate()
+			RepairedDocumentParser(bytes).outline()
 		} catch (_: IOException) {
-			false
+			DocumentOutline(losesObjectsInUpdate = false, isSigned = false)
 		}
 	}
 

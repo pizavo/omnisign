@@ -64,7 +64,7 @@ class RepairedDocumentParserTest : FunSpec({
 			bytes.pages() shouldBe 1
 			bytes.pagesOnceUpdated() shouldBe pages
 
-			RepairedDocumentParser(bytes).losesObjectsInUpdate() shouldBe true
+			RepairedDocumentParser(bytes).outline().losesObjectsInUpdate shouldBe true
 		}
 	}
 
@@ -82,7 +82,7 @@ class RepairedDocumentParserTest : FunSpec({
 			test("a document with $kind objects and $name loses nothing to an update") {
 				bytes.pagesOnceUpdated() shouldBe 1
 
-				RepairedDocumentParser(bytes).losesObjectsInUpdate() shouldBe false
+				RepairedDocumentParser(bytes).outline().losesObjectsInUpdate shouldBe false
 			}
 		}
 	}
@@ -92,9 +92,31 @@ class RepairedDocumentParserTest : FunSpec({
 			test("a document with plain objects and $name loses nothing to an update") {
 				bytes.pagesOnceUpdated() shouldBe 1
 
-				RepairedDocumentParser(bytes).losesObjectsInUpdate() shouldBe false
+				RepairedDocumentParser(bytes).outline().losesObjectsInUpdate shouldBe false
 			}
 		}
+
+	mapOf(
+		"no form" to (null to false),
+		"an empty signature field" to ("<</FT/Sig/T(Signature1)>>" to false),
+		"a text field that holds something" to ("<</FT/Tx/T(Name)/V(Jane)>>" to false),
+		"a signature field that holds a signature" to ("<</FT/Sig/T(Signature1)/V 6 0 R>>" to true),
+	).forEach { (name, form) ->
+		test("a document with $name is ${if (form.second) "signed" else "not signed"}") {
+			val (field, isSigned) = form
+			val document = if (field == null) HandwrittenPdf() else HandwrittenPdf(
+				1 to "<</Type/Catalog/Pages 2 0 R/AcroForm 4 0 R>>",
+				4 to "<</Fields[7 0 R 5 0 R]>>",
+				5 to field,
+				6 to "<</Type/Sig>>",
+				7 to "<</FT/Sig/T(Signature2)>>",
+			)
+
+			listOf(document.plain(), document.packed(), document.plain().cutShort()).forEach { bytes ->
+				RepairedDocumentParser(bytes).outline().isSigned shouldBe isSigned
+			}
+		}
+	}
 
 	test("a document PDFBox cannot open ends with what PDFBox throws for it") {
 		val locked = ByteArrayOutputStream().also { out ->
@@ -106,7 +128,7 @@ class RepairedDocumentParserTest : FunSpec({
 			}
 		}.toByteArray()
 
-		shouldThrow<InvalidPasswordException> { RepairedDocumentParser(locked).losesObjectsInUpdate() }
-		shouldThrow<IOException> { RepairedDocumentParser("%PDF-1.7".encodeToByteArray()).losesObjectsInUpdate() }
+		shouldThrow<InvalidPasswordException> { RepairedDocumentParser(locked).outline() }
+		shouldThrow<IOException> { RepairedDocumentParser("%PDF-1.7".encodeToByteArray()).outline() }
 	}
 })

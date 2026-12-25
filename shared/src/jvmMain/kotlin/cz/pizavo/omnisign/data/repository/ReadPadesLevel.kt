@@ -45,6 +45,8 @@ private val logger = KotlinLogging.logger {}
  *   copy here, so an online one is safe to pass.
  * @param pdfObjectFactory The PDF object factory to parse with, so that a document large enough to
  *   matter spills to disk exactly as it does everywhere else.
+ * @param besides The DSS identifiers of the signatures that do not count, as the broken ones do not in an
+ *   extension ([HeldSignature.isBroken]).
  * @return The lowest level among the signatures, or `null` when the document could not be parsed, carries
  *   no signature, or none of its signatures has one of the four PAdES baseline levels. One without such a
  *   level does not count beside others.
@@ -53,9 +55,10 @@ internal fun readPadesLevel(
 	pdfBytes: ByteArray,
 	verifier: CertificateVerifier,
 	pdfObjectFactory: IPdfObjFactory,
+	besides: Set<String> = emptySet(),
 ): SignatureLevel? =
 	levelsBySignature(pdfBytes, verifier, pdfObjectFactory) { it.dataFoundUpToLevel?.toDomainOrNull() }
-		.values.minOrNull()
+		.minus(besides).values.minOrNull()
 
 /**
  * The PAdES baseline level whose additions every signature of [pdfBytes] holds, whatever its form: a
@@ -73,8 +76,9 @@ internal fun readLevelOfAdditions(
 	pdfBytes: ByteArray,
 	verifier: CertificateVerifier,
 	pdfObjectFactory: IPdfObjFactory,
+	besides: Set<String> = emptySet(),
 ): SignatureLevel? =
-	readLevelsOfAdditions(pdfBytes, verifier, pdfObjectFactory).values.minOrNull()
+	readLevelsOfAdditions(pdfBytes, verifier, pdfObjectFactory).minus(besides).values.minOrNull()
 
 /**
  * The PAdES baseline level whose additions each signature of [pdfBytes] holds, as [readLevelOfAdditions]

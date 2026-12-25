@@ -56,6 +56,15 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 	) : ArchivingError
 
 	/**
+	 * The extension was refused because no signature of the document verifies, so that it would preserve nothing.
+	 */
+	data class SignaturesBroken(
+		override val text: LocalizableText,
+		override val details: String? = null,
+		override val cause: Throwable? = null,
+	) : ArchivingError
+
+	/**
 	 * The timestamp server could not be reached or returned an error during extension.
 	 *
 	 * @property kind How the request failed, or `null` when the caller did not classify it. A batch
@@ -148,6 +157,10 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 		/** The timestamp of an extension to B-T takes long-term validation data away from a signature that had some. */
 		fun longTermDataLost(cause: Throwable? = null): LongTermDataLost =
 			LongTermDataLost(LocalizableText.of(MessageKey.ARCHIVING_LONG_TERM_DATA_LOST), cause = cause)
+
+		/** No signature of the document verifies; [details] name them. */
+		fun signaturesBroken(details: String? = null, cause: Throwable? = null): SignaturesBroken =
+			SignaturesBroken(LocalizableText.of(MessageKey.ARCHIVING_SIGNATURES_BROKEN), details, cause)
 
 		/** Extension to [targetLevel] needs a timestamp server, but none is configured. */
 		fun timestampServerRequired(targetLevel: String): ExtensionFailed =

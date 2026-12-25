@@ -86,6 +86,24 @@ class DssWarningSanitizerTest : FunSpec({
 		result.raw.shouldContainExactly(own.english())
 	}
 
+	test("what DSS logs of a broken signature is left out only when OmniSign names the signature itself") {
+		val raw = listOf(
+			"Determining signing certificate from certificate candidates list failed: " +
+				"[Best candidate validation failed : Unable to validate CMS Signature]",
+			"Some completely unknown DSS message",
+		)
+		val unknown = LocalizableText.Literal(raw.last())
+		val broken = LocalizableText.of(MessageKey.WARNING_SIGNATURE_BROKEN, "Jane")
+		val other = LocalizableText.of(MessageKey.SIGNING_ALGORITHM_EXPIRED, "RIPEMD160", "2014-08-01")
+
+		val named = sanitizer.sanitize(raw, ownWarnings = listOf(broken))
+
+		named.annotatedSummaries.map { it.summary }.shouldContainExactly(broken, unknown)
+		named.raw.shouldContainExactly(listOf(broken.english()) + raw)
+		sanitizer.sanitize(raw, ownWarnings = listOf(other)).annotatedSummaries.map { it.summary }
+			.shouldContainExactly(other, LocalizableText.Literal(raw.first()), unknown)
+	}
+
 	test("REVOCATION_NOT_FOUND groups multiple certificates") {
 		val raw = listOf(
 			"No revocation found for the certificate C-AAAA1111BBBB2222CCCC3333DDDD4444EEEE5555FFFF6666",

@@ -528,12 +528,13 @@ with **Notify** enabled raise an OS notification on completion or failure, so un
 stay visible; on Windows one that reports a problem stays on screen until you dismiss it. (This is
 the same batch OmniSign runs when started with the `renew` argument.)
 
-A document with several signatures is renewed as a whole. A signature whose certificate expired before
-the revocation data for it was added can no longer be preserved, but the document is still renewed for
-the others: OmniSign announces such a signature once, with a notification and in the job's log file,
-which names the signer. When no signature is left to preserve, or when a signature that never had a
-timestamp has expired, so that no timestamp can be added to the document any more, the whole document is
-reported as past its deadline instead.
+A document with several signatures is renewed as a whole. A signature whose certificate expired
+before the revocation data for it was added can no longer be preserved, but the document is still
+renewed for the others: OmniSign announces such a signature once, with a notification and in the
+job's log file, which names the signer. So is a signature that does not verify, because the document
+was changed after it was made for example. When no signature is left to preserve, or when a signature
+that never had a timestamp has expired, so that no timestamp can be added to the document any more,
+the whole document is reported once as one that can no longer be preserved.
 
 A document in a folder that OneDrive or another cloud store synchronises is renewed like any other,
 also when its data is only in the cloud, which Windows Explorer shows as a cloud beside its name.

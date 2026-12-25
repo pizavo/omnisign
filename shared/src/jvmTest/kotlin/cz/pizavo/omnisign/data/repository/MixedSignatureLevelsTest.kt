@@ -300,7 +300,7 @@ class MixedSignatureLevelsTest : FunSpec({
 		assess(fileWith(document)).copy(signaturesBelowLt = emptySet())
 
 	/** The signers of the lost signatures among what the check found, each with the end of the certificate. */
-	fun RenewalAssessment.lost(): List<Pair<String?, Instant>> = lostSignatures.map { it.signer to it.expiredAt }
+	fun RenewalAssessment.lost(): List<Pair<String?, Instant?>> = lostSignatures.map { it.signer to it.expiredAt }
 
 	/**
 	 * The renewal of the document in [file] by a job that has no other, and that brings up documents below B-LT

@@ -293,8 +293,8 @@ class DssArchivingRepositoryOutcomeTest : FunSpec({
 			val document = signedBy(signer)
 			mockkStatic(::readPadesLevel, ::readLevelOfAdditions)
 			try {
-				every { readPadesLevel(any(), any(), any()) } returns null
-				every { readLevelOfAdditions(any(), any(), any()) } returns null
+				every { readPadesLevel(any(), any(), any(), any()) } returns null
+				every { readLevelOfAdditions(any(), any(), any(), any()) } returns null
 
 				val result = extend(document, level)
 

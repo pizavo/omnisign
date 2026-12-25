@@ -46,9 +46,12 @@ data class RenewalAssessment(
     val lostSignatures: List<LostSignature> = emptyList(),
     val signaturesBelowLt: Set<String> = emptySet(),
 ) {
-    /** The DSS identifiers of all signatures that are lost or below B-LT. */
+    /**
+     * The DSS identifiers of all signatures that are lost or below B-LT, without those that do not verify
+     * ([LostSignature.isBroken]), which an extension passes over.
+     */
     val unpreserved: Set<String>
-        get() = signaturesBelowLt + lostSignatures.map { it.id }
+        get() = signaturesBelowLt + lostSignatures.filterNot { it.isBroken }.map { it.id }
 
     companion object {
         /** The document needs no action; nothing is due. */

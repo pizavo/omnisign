@@ -219,6 +219,21 @@ class StatusPagesDetailsTest : FunSpec({
 		response.error() shouldBe ApiError(error = "LONG_TERM_DATA_LOST", message = refusal.message)
 	}
 
+	test("a document whose signatures stand in the way is refused as unprocessable, with a code of its own") {
+		mapOf(
+			ArchivingError.signaturesBroken(details = "Jane") to
+				ApiError("SIGNATURES_BROKEN", ArchivingError.signaturesBroken().message, details = "Jane"),
+			SigningError.earlierCertificateExpired("Jane", "2026-05-01").let {
+				it to ApiError(error = "EARLIER_CERTIFICATE_EXPIRED", message = it.message)
+			},
+		).forEach { (refusal, answer) ->
+			val (response, _) = answerTo(OperationException(refusal))
+
+			response.status shouldBe HttpStatusCode.UnprocessableEntity
+			response.error() shouldBe answer
+		}
+	}
+
 	test("an illegal argument in the server's own code is an error of the server, logged and not sent") {
 		val fault = IllegalArgumentException("Illegal char <:> at index 2: C:\\omnisign\\seal.p12")
 

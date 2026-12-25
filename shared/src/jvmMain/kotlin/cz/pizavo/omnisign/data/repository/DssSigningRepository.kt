@@ -198,6 +198,12 @@ class DssSigningRepository(
 	 * ([DocumentInputErrorDetector.losesObjectsInUpdate]). A signed document that does not open all the same is never
 	 * returned: signing fails with that error then too.
 	 *
+	 * At B-LT and above, DSS covers the signatures the document already holds along with the new one, so these are
+	 * looked at before any key is looked up. Signing fails with [SigningError.EarlierCertificateExpired] then when DSS
+	 * would add no timestamp to the document because of one of them ([barringTimestamp]), unless the resolved
+	 * configuration allows expired certificates. One that does not verify stops nothing: it is passed over ([passOver])
+	 * and named in a warning. The new signature has to pass every check of DSS all the same.
+	 *
 	 * Fails with [SigningError.OversizedDocument] when the document's streams unpack to too much data (see
 	 * [withinUnpackingLimits]).
 	 *
@@ -263,8 +269,19 @@ class DssSigningRepository(
 			if (!documentInputErrorDetector.looksLikePdf(parameters.inputBytes)) {
 				return SigningError.malformedDocument(details = "input has no %PDF- header").left()
 			}
-			if (documentInputErrorDetector.losesObjectsInUpdate(parameters.inputBytes)) {
+			val outline = documentInputErrorDetector.outline(parameters.inputBytes)
+			if (outline.losesObjectsInUpdate) {
 				return SigningError.breaksWhenChanged().left()
+			}
+			val earlier = if (outline.isSigned && effectiveLevel >= SignatureLevel.PADES_BASELINE_LT) {
+				earlierSignatures(parameters.inputBytes)
+			} else {
+				emptyList()
+			}
+			if (resolvedConfig.validation.allowExpiredCertificate != true) {
+				earlier.barringTimestamp()?.let {
+					return SigningError.earlierCertificateExpired(it.signer, it.lapsedOn.toString()).left()
+				}
 			}
 
 			val anchors = trustStore.resolve(TrustScope.of(resolvedConfig.profileName)).getOrElse { return it.left() }
@@ -321,6 +338,7 @@ class DssSigningRepository(
 					dssSignatureLevel,
 					statusAlert
 				)
+				verifier.passOver(earlier.brokenIds())
 				val signatureParams = buildSignatureParameters(
 					privateKey, signatureAlgorithm, dssSignatureLevel, parameters, tsaHashAlgorithm,
 				)
@@ -364,7 +382,8 @@ class DssSigningRepository(
 						signingWarnings,
 						certIdNames,
 						if (fallsShort) SHORTFALL_SUPPRESSED_CATEGORIES else SIGNING_SUPPRESSED_CATEGORIES,
-						ownWarnings = expiryWarnings + tlWarnings + revocationDownloads.warnings(),
+						ownWarnings = earlier.brokenWarnings() + expiryWarnings + tlWarnings +
+							revocationDownloads.warnings(),
 						withoutIssuer = { certificates ->
 							holdersWithoutIssuer(certificates, verifier, signatureParams.certificateChain) {
 								certificatesIn(outputBytes, dssServiceFactory.buildPdfObjectFactory())
@@ -416,6 +435,17 @@ class DssSigningRepository(
 			SigningError.signingFailed(details = loggedDetailsOf(e), cause = e).left()
 		}
 	}
+
+	/**
+	 * The signatures that the document [inputBytes] holds before it is signed once more, read without any trust anchor,
+	 * as the operation asks of them only what does not depend on one.
+	 */
+	private fun earlierSignatures(inputBytes: ByteArray): List<HeldSignature> =
+		readHeldSignatures(
+			inputBytes,
+			dssServiceFactory.buildLevelInspectionVerifier(config = null).verifier,
+			dssServiceFactory.buildPdfObjectFactory(),
+		)
 
 	/**
 	 * Sign [dataToSign] with the key that [resolved] holds, using [algorithm].

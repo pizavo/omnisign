@@ -321,6 +321,8 @@ paths:
             expired and the server's configuration does not allow that (`CERTIFICATE_EXPIRED`), or is
             not valid yet (`CERTIFICATE_NOT_YET_VALID`), the revocation data shows
             the signing certificate, or a certificate above it in its chain, revoked or suspended,
+            signing at `PADES_BASELINE_LT` or `PADES_BASELINE_LTA` a document with an earlier signature
+            whose certificate expired before any timestamp covered it (`EARLIER_CERTIFICATE_EXPIRED`),
             or checking the signatures the document already has takes more than the minute of computing
             time that one document may (`DOCUMENT_TOO_COSTLY`).
           content:
@@ -346,6 +348,8 @@ paths:
                   value: { error: CERTIFICATE_NOT_YET_VALID, message: "The certificate issued to Example Seal is not valid until 2027-10-01, 10:00:00 (+02:00), so the document was not signed. Check the clock of the computer that signs, or sign with another certificate" }
                 certificateRevoked:
                   value: { error: CERTIFICATE_REVOKED, message: "The certificate issued to Example Seal has been revoked or suspended, so the document was not signed: the signature would not validate. Sign with another certificate", details: "Subject: CN=Example Seal; serial number: 4660; issuer: CN=Example CA; revoked on: 2026-11-02T08:30:00Z; reason: keyCompromise" }
+                earlierCertificateExpired:
+                  value: { error: EARLIER_CERTIFICATE_EXPIRED, message: "The document already holds a signature by Jane Doe, whose certificate expired on 2026-05-01 before any timestamp covered it. Signing at B-LT or B-LTA would have to timestamp that signature too, which proves nothing any more. Sign at B-B or B-T instead, or allow signing with an expired certificate" }
         '429':
           $ref: '#/components/responses/DocumentRequestsLimited'
         '500':
@@ -512,6 +516,11 @@ paths:
         signature that has long-term validation data back below `PADES_BASELINE_LT`. Ask for
         `PADES_BASELINE_LT` or `PADES_BASELINE_LTA` then.
 
+        A signature that does not verify, because the document or the signature was changed after it
+        was made, does not keep the others from the extension: a warning names its signer, and
+        `newLevel` is the level of the others. A document none of whose signatures verifies is refused
+        with `422 SIGNATURES_BROKEN`.
+
         The TSA is always the server's configured one — clients cannot supply TSA credentials. Every
         target needs it, `PADES_BASELINE_LT` included.
       operationId: timestampDocument
@@ -597,10 +606,11 @@ paths:
         '422':
           description: >
             Invalid resolved configuration, an encrypted document, a `targetLevel` that would add
-            nothing to the document (`TARGET_LEVEL_NOT_HIGHER`) or take long-term validation data away
-            from one of its signatures (`LONG_TERM_DATA_LOST`), a document that would take up more of
-            the server's memory than one document may (`OVERSIZED_DOCUMENT`), or one that takes more
-            than the minute of computing time that one document may (`DOCUMENT_TOO_COSTLY`).
+            nothing to the document (`TARGET_LEVEL_NOT_HIGHER`) or take long-term validation data
+            away from one of its signatures (`LONG_TERM_DATA_LOST`), a document none of whose
+            signatures verifies (`SIGNATURES_BROKEN`), a document that would take up more of the
+            server's memory than one document may (`OVERSIZED_DOCUMENT`), or one that takes more than
+            the minute of computing time that one document may (`DOCUMENT_TOO_COSTLY`).
           content:
             application/json:
               schema:
@@ -610,6 +620,8 @@ paths:
                   value: { error: TARGET_LEVEL_NOT_HIGHER, message: "Every signature in the document is already above the level asked for, so there is nothing to extend" }
                 longTermDataLost:
                   value: { error: LONG_TERM_DATA_LOST, message: "The document was not extended to B-T, because a signature in it that has long-term validation data would lose it: the new timestamp calls for revocation data that an extension to B-T does not add. Extend the document to B-LT or B-LTA instead" }
+                signaturesBroken:
+                  value: { error: SIGNATURES_BROKEN, message: "The document was not extended, because none of its signatures verifies: the document or the signatures were changed after they were made. A timestamp would prove nothing for them. Have an unchanged copy of the document signed again", details: "Jane Doe" }
                 documentTooCostly:
                   value: { error: DOCUMENT_TOO_COSTLY, message: "The document takes too much computing time to check", details: "It takes more than 1m of computing time to check this document." }
         '429':

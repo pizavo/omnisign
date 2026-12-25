@@ -42,6 +42,8 @@ import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
 import cz.pizavo.omnisign.domain.model.result.StalenessAlert
 import cz.pizavo.omnisign.domain.model.result.renewedTag
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.text.shownUrl
 import cz.pizavo.omnisign.domain.port.RenewalAlertSink
 import cz.pizavo.omnisign.domain.port.RenewalCheckCache
@@ -116,8 +118,8 @@ private val logger = KotlinLogging.logger {}
  * archive timestamp that is due comes first, whatever [RenewalJob.promoteBelowLt] says, since the
  * protection of the signatures it covers would end with it; only revocation data that can be refreshed
  * is refreshed before, in the same run. And a signature that is lost
- * ([LostSignature]) counts for nothing: the document is renewed for the others, and the run says once,
- * in the log, with a notification and in the document's row, whose signature it is.
+ * ([LostSignature]), or that does not verify, counts for nothing: the document is renewed for the others, and
+ * the run says once, in the log, with a notification and in the document's row, whose signature it is.
  *
  * A file is only overwritten once the extension is known to have delivered. Two independent checks
  * guard that, and either one leaves the original untouched and logs the reason rather than reporting
@@ -836,7 +838,7 @@ class RenewBatchUseCase(
                 tsaKey?.takeIf { (tsaServerFailures[it] ?: 0) >= TSA_FAILURE_LIMIT }
 
             /**
-             * Record [path] as past its preservation deadline: counted apart from errors, logged and
+             * Record [path] as a document nothing can preserve any more: counted apart from errors, logged and
              * announced only the first time, and never retried into a permanent run failure.
              */
             fun recordTerminal(path: String, message: String, reason: RenewalReason?) {
@@ -1089,7 +1091,7 @@ class RenewBatchUseCase(
                                             status = RenewFileStatus.Status.ERROR,
                                             message = reason,
                                             reason = assessment.reason,
-                                            warnings = result.warnings,
+                                            warnings = warningsOf(result),
                                         )
                                     )
                                     return@fold
@@ -1112,7 +1114,7 @@ class RenewBatchUseCase(
                                             status = RenewFileStatus.Status.ERROR,
                                             message = reason,
                                             reason = assessment.reason,
-                                            warnings = result.warnings,
+                                            warnings = warningsOf(result),
                                         )
                                     )
                                     return@fold
@@ -1224,7 +1226,8 @@ class RenewBatchUseCase(
                                     "${completedReason.renewedTag()} $path — now ${reachedLevel.name}" +
                                         if (left > 0) ", except for $left signature(s) still below B-LT" else "",
                                 )
-                                result.rawWarnings.forEach { w ->
+                                val told = result.warnings.toSet() - warningsOf(result).toSet()
+                                result.rawWarnings.filterNot { it in told }.forEach { w ->
                                     appendLog(job.logFile, "[WARN] $path — $w")
                                 }
                                 if (bornDue != null) {
@@ -1235,7 +1238,7 @@ class RenewBatchUseCase(
                                     RenewFileStatus(
                                         path = path,
                                         status = RenewFileStatus.Status.RENEWED,
-                                        warnings = result.warnings + listOfNotNull(bornDue),
+                                        warnings = warningsOf(result) + listOfNotNull(bornDue),
                                         reason = completedReason,
                                     )
                                 )
@@ -1424,10 +1427,23 @@ class RenewBatchUseCase(
      */
     private fun lostWarning(path: String, signature: LostSignature): String {
         val signer = signature.signer?.let { "the signature of $it" } ?: "a signature"
-        return "${File(path).name}: $signer can no longer be preserved, as its signing certificate expired on " +
-            "${signature.expiredAt} before revocation data that counts for it was embedded; the document is still " +
-            "renewed for its other signatures"
+        val cause = if (signature.isBroken) {
+            "cannot be preserved, as it does not verify: the document or the signature was changed after it was made"
+        } else {
+            "can no longer be preserved, as its signing certificate expired on ${signature.expiredAt} before " +
+                "revocation data that counts for it was embedded"
+        }
+        return "${File(path).name}: $signer $cause; the document is still renewed for its other signatures"
     }
+
+    /**
+     * The warnings of [result] for the document's row and the job's log, without those about signatures that do
+     * not verify, as [lostWarning] says once of each what every renewal would repeat.
+     */
+    private fun warningsOf(result: ArchivingResult): List<String> =
+        result.annotatedWarnings.map { it.summary }
+            .filterNot { it is LocalizableText.Keyed && it.key == MessageKey.WARNING_SIGNATURE_BROKEN }
+            .map { it.english() }
 
     /**
      * Whether [reason] is one of the two aging reasons, for which the protection is complete and a
@@ -1460,7 +1476,7 @@ class RenewBatchUseCase(
 
     /**
      * A human-readable explanation of why nothing can be done for a document any more, naming the
-     * deadline that has passed so the operator can see how long ago the chance was lost.
+     * deadline that has passed, if one has, so the operator can see how long ago the chance was lost.
      */
     private fun unrecoverableMessage(assessment: RenewalAssessment): String {
         val deadline = assessment.dueAt?.let { " (expired $it)" } ?: ""
@@ -1468,6 +1484,10 @@ class RenewBatchUseCase(
             RenewalReason.BELOW_LT ->
                 "the signing certificate expired$deadline before revocation data was embedded, so this " +
                     "document can no longer reach ${SignatureLevel.PADES_BASELINE_LT.name}"
+
+            RenewalReason.SIGNATURES_BROKEN ->
+                "none of its signatures verifies: the document or the signatures were changed after they were made, " +
+                    "so there is nothing to preserve"
 
             else -> "the deadline for the required preservation step has passed$deadline"
         }

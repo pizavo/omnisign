@@ -2,6 +2,7 @@
 	<string name="err_archiving_target_level_not_higher">Nie je možné rozšíriť na B-B: cieľová úroveň musí byť vyššia ako aktuálna úroveň</string>
 	<string name="err_archiving_signatures_above_target">Všetky podpisy v dokumente už majú vyššiu než požadovanú úroveň, takže nie je čo rozšíriť</string>
 	<string name="err_archiving_long_term_data_lost">Dokument nebol rozšírený na B-T, pretože podpis, ktorý v ňom už má údaje na dlhodobé overovanie platnosti, by o ne prišiel: nová časová pečiatka vyžaduje údaje o zrušení, ktoré rozšírenie na B-T nepridáva. Rozšírte dokument na B-LT alebo B-LTA</string>
+	<string name="err_archiving_signatures_broken">Dokument nebol rozšírený, pretože žiadny z jeho podpisov nemožno overiť: dokument alebo podpisy boli po podpísaní zmenené. Časová pečiatka by pri nich nič nepreukázala. Nechajte znova podpísať nezmenenú kópiu dokumentu</string>
 	<string name="err_archiving_tsa_required">Na rozšírenie na %1$s musí byť nakonfigurovaný server časovej pečiatky</string>
 	<string name="err_archiving_pdf_encrypted">Súbor PDF je šifrovaný alebo chránený heslom a nie je možné ho rozšíriť</string>
 	<string name="err_archiving_malformed_pdf">Súbor nie je platný PDF alebo sa ho nepodarilo analyzovať</string>
@@ -48,6 +49,7 @@
 	<string name="err_server_key_expired">Server odmieta podpísať týmto certifikátom, pretože platnosť typu a dĺžky jeho kľúča podľa ETSI TS 119 312 vypršala. Zvoľte iný certifikát</string>
 	<string name="err_server_certificate_expired">Server dokument nepodpísal, pretože platnosť podpisového certifikátu vypršala. Zvoľte iný certifikát alebo požiadajte správcu servera, aby certifikát obnovil alebo povolil podpis certifikátom s expirovanou platnosťou</string>
 	<string name="err_server_certificate_not_yet_valid">Server dokument nepodpísal, pretože podpisový certifikát ešte nie je platný. Zvoľte iný certifikát alebo požiadajte správcu servera o kontrolu hodín servera</string>
+	<string name="err_server_earlier_certificate_expired">Server dokument nepodpísal: dokument už obsahuje podpis, ktorého certifikátu vypršala platnosť skôr, než ho pokryla časová pečiatka, a podpis na úrovni B-LT alebo B-LTA by musel časovú pečiatku pridať aj k nemu. Podpíšte na úrovni B-B alebo B-T, alebo požiadajte správcu servera, aby povolil certifikáty s expirovanou platnosťou</string>
 	<string name="err_server_certificate_revoked">Server dokument nepodpísal: podpisový certifikát alebo niektorý certifikát nad ním v reťazci bol zrušený alebo pozastavený. Zvoľte iný certifikát alebo požiadajte správcu servera o jeho výmenu</string>
 	<string name="err_server_token_access_failed">Server nemá prístup k svojim podpisovým certifikátom alebo k ich kľúčom. Skúste to znova neskôr alebo požiadajte správcu servera o ich kontrolu</string>
 	<string name="err_server_invalid_parameters">Server nemôže podpísať touto kombináciou certifikátu a algoritmov. Zvoľte iný certifikát alebo hašovací algoritmus, alebo požiadajte správcu servera o kontrolu nastavení podpisovania</string>
@@ -73,6 +75,7 @@
 	<string name="err_signing_algorithm_expired">Platnosť algoritmu %1$s vypršala dňa %2$s podľa ETSI TS 119 312. Podpisy vytvorené týmto algoritmom nemusia prejsť overením.</string>
 	<string name="err_signing_key_expired">Platnosť podpisového kľúča typu %1$s s dĺžkou %2$s bitov vypršala dňa %3$s podľa ETSI TS 119 312. Podpisy vytvorené kľúčom tohto typu a dĺžky nemusia prejsť overením.</string>
 	<string name="err_signing_key_type_not_listed">Podpisový kľúč podpisuje algoritmom %1$s, ktorý politika overovania neuvádza. Overenie podľa pravidiel ETSI, ktorými sa v predvolenom nastavení riadi aj OmniSign, podpis vytvorený takýmto kľúčom neuzná.</string>
+	<string name="err_signing_earlier_certificate_expired">Dokument už obsahuje podpis, ktorý vytvoril(a) %1$s a ktorého certifikátu vypršala platnosť dňa %2$s skôr, než ho pokryla časová pečiatka. Podpis na úrovni B-LT alebo B-LTA by musel časovú pečiatku pridať aj k nemu, a to už nič nepreukáže. Podpíšte na úrovni B-B alebo B-T, alebo povoľte podpis certifikátom s expirovanou platnosťou</string>
 	<string name="err_timestamp_algorithm_expired">Platnosť hašovacieho algoritmu časovej pečiatky %1$s vypršala dňa %2$s podľa ETSI TS 119 312. Časové pečiatky vytvorené s týmto algoritmom nemusia prejsť overením.</string>
 	<string name="err_timestamp_server_unreachable">Server časových pečiatok (%1$s) sa nepodarilo kontaktovať. Skontrolujte pripojenie k sieti a či server prijíma požiadavky.</string>
 	<string name="err_timestamp_proxy_unreachable">Proxy server sa nepodarilo kontaktovať, takže sa požiadavka na server časových pečiatok (%1$s) neodoslala. Skontrolujte pripojenie k sieti a nastavenie proxy servera.</string>

@@ -49,10 +49,15 @@ A lost signature is then set aside: the document is still renewed for the other 
 that apply to them. The run that finds it says so once, naming the signer and the date, on stderr, in the
 job's log and with a notification.
 
-Two kinds of document are terminal all the same. One holds nothing but lost signatures. The other holds
-a signature that never had a timestamp (B-B) and whose certificate has expired: no timestamp can be
-added to such a document any more, not even for an archived signature beside that one, unless the
-configuration [allows expired certificates](sign#expired-certificates).
+A signature that **does not verify** is set aside in the same way, whatever its level: the document
+or the signature was changed after it was made, so there is nothing to preserve. Validation calls the
+document invalid because of it, but the other signatures keep their protection.
+
+Two kinds of document are terminal all the same. One holds nothing but lost signatures and ones that
+do not verify. The other holds a signature that verifies, never had a timestamp (B-B) and whose
+certificate has expired: no timestamp can be added to such a document any more, not even for an
+archived signature beside that one, unless the configuration [allows expired
+certificates](sign#expired-certificates).
 
 An algorithm ages out on its date in the default validation policy, or on the one an
 [expiration date override](../configuration/overview#expiration-date-overrides) gives it in the job's
@@ -157,7 +162,7 @@ without the certificates you trust, and the renewal it may need would fail for t
 | `[REFRESHED]` | Stale revocation data was replaced; the document is at B-LT and will be sealed next run |
 | `[RENEWED]`   | Existing B-LTA protection was re-timestamped                                            |
 | `[SKIP]`      | Nothing was due, or the job declines this document's step                               |
-| `[TERMINAL]`  | The deadline has passed for the whole document — reported once, then left alone         |
+| `[TERMINAL]`  | Nothing preserves the document any more — reported once, then left alone                |
 | `[ERROR]`     | The step failed; **the original file is left untouched**                                |
 
 A document that takes more than 15 minutes of [computing time](validate#computing-time) to check or
@@ -407,9 +412,9 @@ notification after the job completes:
 - **Partial failure** — `"N re-timestamped, M error(s)."`
 - **Full failure** — `"N file(s) could not be re-timestamped. Digital continuity may be at risk."`
 - **Terminal documents** — raised alongside the outcome above when a run finds documents whose
-  deadline has passed. Only *newly* terminal documents are announced; a file already reported is not
-  announced again, also after runs that did not check it, such as a run of another job alone, since
-  the condition cannot be acted on and cannot change.
+  deadline has passed, or none of whose signatures verifies. Only *newly* terminal documents are
+  announced; a file already reported is not announced again, also after runs that did not check it,
+  such as a run of another job alone, since the condition cannot be acted on and cannot change.
 - **Lost signatures** — raised in the same way, and once for each signature, when a run finds signatures
   that can no longer be preserved in documents it goes on renewing for the others.
 
@@ -455,11 +460,12 @@ omnisign --json renew
 
 Returns a JSON object with `success`, `checked`, `renewed`, `skipped`, `errors`, `unrecoverable`,
 `dryRun`, `alreadyRunning`, `jobs` and `error`. Every key is always there, as `0`, `false`, `[]` or
-`null` when there is nothing to report: `error` is `null` unless the run failed, and
-`alreadyRunning` is `true` when another renewal run was in progress, so this one did nothing. `dryRun`
-is `true` in every answer to `--dry-run`, also when the run could not start.
-`jobs` holds one entry per job, with the job's `name` and its `files`. Each entry in `files` carries
-`path`, `status`, `message`, `warnings`, and a `reason` naming the preservation gap it relates to
-(`BELOW_LT`, `LT_REFRESH_NEEDED`, `LT_NOT_SEALED`, `TIMESTAMP_EXPIRING`, `ALGORITHM_WEAKENING`), or
-`null`. The `reason` of a `DRY_RUN` file names the step it would take, and that of an `ERROR` file
-the step that failed, unless the file could not be checked at all.
+`null` when there is nothing to report: `error` is `null` unless the run failed, and `alreadyRunning`
+is `true` when another renewal run was in progress, so this one did nothing. `dryRun` is `true` in
+every answer to `--dry-run`, also when the run could not start. `jobs` holds one entry per job, with
+the job's `name` and its `files`. Each entry in `files` carries `path`, `status`, `message`,
+`warnings`, and a `reason` naming the preservation gap it relates to (`BELOW_LT`,
+`LT_REFRESH_NEEDED`, `LT_NOT_SEALED`, `TIMESTAMP_EXPIRING`, `ALGORITHM_WEAKENING`),
+`SIGNATURES_BROKEN` for an `UNRECOVERABLE` file none of whose signatures verifies, or `null`. The
+`reason` of a `DRY_RUN` file names the step it would take, and that of an `ERROR` file the step that
+failed, unless the file could not be checked at all.

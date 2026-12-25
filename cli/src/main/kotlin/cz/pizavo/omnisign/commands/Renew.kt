@@ -250,7 +250,7 @@ class Renew : CliktCommand(name = "renew"), KoinComponent {
 			"would be re-timestamped (→ B-LTA), as the certificate of its timestamp has expired or soon will"
 		RenewalReason.ALGORITHM_WEAKENING ->
 			"would be re-timestamped (→ B-LTA), as an algorithm of its timestamp is not accepted or soon will not be"
-		null -> "would be renewed"
+		RenewalReason.SIGNATURES_BROKEN, null -> "would be renewed"
 	}
 
 	/** Print the counts of [result] in a box after the jobs' files. */

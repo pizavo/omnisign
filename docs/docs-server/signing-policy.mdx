@@ -241,6 +241,17 @@ the next one signs it. An extension brings each signature below `targetLevel` up
 the level it has. When every signature is above `targetLevel` already, the extension would add nothing
 and is refused with `422 TARGET_LEVEL_NOT_HIGHER`.
 
+A signature that does not verify, because the document or the signature was changed after it was made,
+stops neither an extension nor signing at B-LT and B-LTA, which covers the earlier signatures too: a
+warning in the header names its signer, and the level in the header is that of the other signatures.
+An extension of a document without any signature that verifies is refused with
+`422 SIGNATURES_BROKEN`, before the timestamp server is asked for anything.
+
+Signing at B-LT and B-LTA is refused with `422 EARLIER_CERTIFICATE_EXPIRED`, before the key is used,
+when the certificate of an earlier signature expired before any timestamp covered that signature: no
+timestamp can be added to the document any more then. `PADES_BASELINE_B` and `PADES_BASELINE_T` still
+sign it, and so do all levels with `allowExpiredCertificate: true`.
+
 An extension to B-T adds a timestamp but no revocation data. Over an archival timestamp from another
 timestamp authority, it would take an archived signature back to B-T, since that signature then needs
 revocation data for the certificate of the timestamp that was the last one before. It is refused with

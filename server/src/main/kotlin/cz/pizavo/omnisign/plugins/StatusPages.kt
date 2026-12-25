@@ -249,6 +249,8 @@ private suspend fun ApplicationCall.respondOperationError(error: OperationError,
 		is SigningError.ExpiredCertificate -> HttpStatusCode.UnprocessableEntity to "CERTIFICATE_EXPIRED"
 		is SigningError.CertificateNotYetValid -> HttpStatusCode.UnprocessableEntity to "CERTIFICATE_NOT_YET_VALID"
 		is SigningError.CertificateRevoked -> HttpStatusCode.UnprocessableEntity to "CERTIFICATE_REVOKED"
+		is SigningError.EarlierCertificateExpired ->
+			HttpStatusCode.UnprocessableEntity to "EARLIER_CERTIFICATE_EXPIRED"
 		is SigningError.SigningFailed -> HttpStatusCode.InternalServerError to "SIGNING_FAILED"
 		is SigningError.EncryptedDocument -> HttpStatusCode.UnprocessableEntity to "ENCRYPTED_DOCUMENT"
 		is SigningError.LockedDocument -> HttpStatusCode.UnprocessableEntity to "LOCKED_DOCUMENT"
@@ -266,6 +268,7 @@ private suspend fun ApplicationCall.respondOperationError(error: OperationError,
 		is ArchivingError.ExtensionFailed -> HttpStatusCode.InternalServerError to "EXTENSION_FAILED"
 		is ArchivingError.TargetLevelNotHigher -> HttpStatusCode.UnprocessableEntity to "TARGET_LEVEL_NOT_HIGHER"
 		is ArchivingError.LongTermDataLost -> HttpStatusCode.UnprocessableEntity to "LONG_TERM_DATA_LOST"
+		is ArchivingError.SignaturesBroken -> HttpStatusCode.UnprocessableEntity to "SIGNATURES_BROKEN"
 		is ArchivingError.TimestampFailed -> HttpStatusCode.BadGateway to "TIMESTAMP_FAILED"
 		is ArchivingError.RenewalStatusUndeterminable -> HttpStatusCode.UnprocessableEntity to "RENEWAL_STATUS_UNDETERMINABLE"
 		is ArchivingError.EncryptedDocument -> HttpStatusCode.UnprocessableEntity to "ENCRYPTED_DOCUMENT"

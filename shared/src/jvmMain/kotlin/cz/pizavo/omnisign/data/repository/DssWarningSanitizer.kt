@@ -55,7 +55,8 @@ class DssWarningSanitizer {
 	 * @param ownWarnings Warnings OmniSign words itself, such as the one about an expired hash
 	 *   algorithm. Each becomes a summary as it is, never matched against a pattern, so that a
 	 *   frontend can show it in its user's language, and its English comes before [rawWarnings] in
-	 *   [SanitizedWarnings.raw].
+	 *   [SanitizedWarnings.raw]. When one names a signature that does not verify, what DSS logs of such a
+	 *   signature is left out of the summaries.
 	 * @param embeddedFor The identifiers of the certificates for which the finished document holds
 	 *   revocation data that can be used. DSS says of a certificate that no revocation data was found
 	 *   while it works, before it has looked for any or before it found some for another certificate that
@@ -104,6 +105,8 @@ class DssWarningSanitizer {
 		val buckets = mutableMapOf<WarningCategory, MutableMap<String, Instant?>>()
 		val unmatched = mutableListOf<String>()
 		val issuerNotFound = mutableSetOf<String>()
+		val saysWhatIsBroken = ownWarnings
+			.any { it is LocalizableText.Keyed && it.key == MessageKey.WARNING_SIGNATURE_BROKEN }
 		val notRefreshed = certificatesNotRefreshed(rawWarnings, embeddedFor intersect staleFor, obtainedFor)
 
 		for ((category, ids) in findings) {
@@ -111,6 +114,7 @@ class DssWarningSanitizer {
 		}
 
 		for (raw in rawWarnings) {
+			if (saysWhatIsBroken && raw.startsWith(SIGNER_NOT_DETERMINED)) continue
 			val texts = objectTexts(raw)
 			val unclassified = mutableListOf<String>()
 			for (text in texts) {
@@ -315,6 +319,10 @@ class DssWarningSanitizer {
 
 		/** What DSS logs when it finds no certificate of the issuer of a certificate, whose identifier it captures. */
 		private val ISSUER_NOT_FOUND = Regex("""Issuer not found for certificate ($CERT_ID)""")
+
+		/** How the line begins that DSS logs each time it reads a signature that none of its certificates verifies. */
+		private const val SIGNER_NOT_DETERMINED =
+			"Determining signing certificate from certificate candidates list failed"
 
 		/** What DSS logs when it cannot download a certificate's revocation data from an address. */
 		private val FAILED_DOWNLOAD = listOf(
