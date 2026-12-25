@@ -566,8 +566,11 @@ twice in one dictionary, of which it keeps the last, and a number it repairs, su
 DSS also compares the objects of both states, but it sorts every change below the catalog's `/Names`,
 and whatever is added to a page or a form, into the ones that come with filling in a form, which its
 default policy lets pass. So an attached file could be exchanged and a script added without a word.
-`CarriedParts` compares both on their own, in the document as a whole, in its annotations and in its form
-fields. What only leads to another place, as a link does, isn't among the actions it looks at.
+`CarriedParts` compares both on their own, in the document as a whole, in its annotations, in its form
+fields and in its bookmarks, of which DSS compares no more than the first few hundred. What only leads to
+another place, as a link does, isn't among the actions it looks at, and neither is the page a document
+opens at. When you add an entry through which an action names a page or a field, add it to
+`Fingerprints.NAMES_ANOTHER` too, or every change of that page counts as one of the action.
 `PageComparison.carriedChanges` keeps what it finds for each signature and document timestamp, and
 `withCarriedChanges` adds the warnings to the report. No policy decides on these. In a tree of names it
 counts too which name a program finds by the limits of each part, and which of two equal names comes

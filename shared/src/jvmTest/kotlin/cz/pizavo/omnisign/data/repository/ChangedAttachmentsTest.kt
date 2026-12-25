@@ -157,11 +157,16 @@ class ChangedAttachmentsTest : FunSpec({
 	test("a file or a script that came with an annotation or a field is told of, and another program that one starts") {
 		val launch = COSName.getPDFName("Launch")
 
-		/** An invoice with a bookmark that starts the program [name]. */
-		fun starting(name: String) = Loader.loadPDF(invoice()).use { document ->
+		/** An invoice that opens at its page and has [count] bookmarks, the last of which starts the program [name]. */
+		fun starting(name: String, count: Int = 1) = Loader.loadPDF(invoice()).use { document ->
 			val action = dictionary(COSName.S to launch, COSName.F to COSString(name))
-			val mark = dictionary(COSName.TITLE to COSString("mark"), COSName.A to action)
-			document.catalog().setItem(COSName.OUTLINES, dictionary(COSName.FIRST to mark, COSName.LAST to mark))
+			val last = dictionary(COSName.TITLE to COSString("mark"), COSName.A to action)
+			val first = (1 until count).fold(last) { next, _ ->
+				dictionary(COSName.TITLE to COSString("mark"), COSName.NEXT to next)
+			}
+			document.catalog().setItem(COSName.OUTLINES, dictionary(COSName.FIRST to first, COSName.LAST to last))
+			val place = COSArray(listOf(document.getPage(0).cosObject, COSName.getPDFName("Fit")))
+			document.catalog().setItem(COSName.OPEN_ACTION, place)
 			ByteArrayOutputStream().also { document.save(it) }.toByteArray()
 		}
 
@@ -187,15 +192,22 @@ class ChangedAttachmentsTest : FunSpec({
 				own(document.report().signatures.single().warnings) shouldContainExactly listOf(message)
 			}
 		}
-		own(signed.with("Text") { COSName.CONTENTS to COSString("seen") }.report().signatures.single().warnings)
-			.shouldBeEmpty()
-		val other = signed.changed {
-			val action = catalog().getCOSDictionary(COSName.OUTLINES).getCOSDictionary(COSName.FIRST)
+		listOf(
+			signed.with("Text") { COSName.CONTENTS to COSString("seen") }, pki.signedPdf(second, document = signed),
+		).forEach { later -> later.report().signatures.forEach { own(it.warnings).shouldBeEmpty() } }
+
+		/** This document with the program "b.exe" in place of the one that its last bookmark starts. */
+		fun ByteArray.startingAnother() = changed {
+			val action = catalog().getCOSDictionary(COSName.OUTLINES).getCOSDictionary(COSName.LAST)
 				.getCOSDictionary(COSName.A)
 			action.setItem(COSName.F, COSString("b.exe"))
 			listOf(action)
 		}
-		(other.report().signatures.single().warnings - expected.toSet()) shouldHaveSize 1
+		val told = signed.startingAnother().report().signatures.single().warnings - expected.toSet()
+		told shouldHaveSize 2
+		own(told) shouldContainExactly listOf(scripts)
+		val many = pki.signedPdf(signer, document = starting("a.pdf", count = 1_200)).startingAnother()
+		own(many.report().signatures.single().warnings) shouldContainExactly listOf(scripts)
 	}
 
 	test("each signature and timestamp is judged by what it covers") {

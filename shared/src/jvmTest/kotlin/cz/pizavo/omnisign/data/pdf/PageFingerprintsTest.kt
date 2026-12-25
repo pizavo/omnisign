@@ -346,8 +346,9 @@ class PageFingerprintsTest : FunSpec({
 		link("Dests" to dictionary("terms" to COSArray(listOf(page(7)))), old) shouldNotBe
 			link("Dests" to dictionary("terms" to COSArray(listOf(page(8)))), old)
 		link(tree(7, false), "Dest" to COSString("other")) shouldBe link(tree(8, false), "Dest" to COSString("other"))
-		link(tree(7, false), "Contents" to COSString("terms")) shouldBe
-			link(tree(8, false), "Contents" to COSString("terms"))
+		listOf("Contents", "T").forEach { key ->
+			link(tree(7, false), key to COSString("terms")) shouldBe link(tree(8, false), key to COSString("terms"))
+		}
 	}
 
 	test("a picture that an annotation names counts with everything in it, whatever the names of its parts") {

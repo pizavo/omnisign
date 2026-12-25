@@ -541,6 +541,29 @@ class ChangedLookTest : FunSpec({
 		}
 	}
 
+	test("a reply that lies where its comment does gives no warning, unless it shows something there") {
+		/** A comment with [words], always in the same place. */
+		fun comment(words: String) = PDAnnotationText().apply {
+			rectangle = PDRectangle(400f, 700f, 20f, 20f)
+			contents = words
+		}
+		val signed = pki.signedPdf(signer, document = unsigned { getPage(0).annotations = listOf(comment("100 EUR")) })
+
+		/** The signed document with a reply to its comment. */
+		fun replied(isHidden: Boolean) = signed.changed {
+			val page = getPage(0)
+			val reply = comment("Agreed").also {
+				it.inReplyTo = page.annotations.first { other -> other is PDAnnotationText }
+				it.isHidden = isHidden
+			}
+			page.annotations = page.annotations + reply
+			listOf(page.cosObject)
+		}
+
+		operations.validate(replied(isHidden = true)).warnings().flatten().shouldBeEmpty()
+		operations.validate(replied(isHidden = false)).warnings() shouldContainExactly listOf(warning(1))
+	}
+
 	test("a field whose look draws another of its resources, which it had before too, is a changed look") {
 		val signed = pki.signedPdf(signer, document = unsigned {
 			val (dark, light) = listOf("0.2", "0.9").map { gray ->

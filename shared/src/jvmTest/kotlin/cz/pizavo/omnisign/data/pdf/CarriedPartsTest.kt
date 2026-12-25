@@ -10,6 +10,8 @@ import org.apache.pdfbox.cos.COSArray
 import org.apache.pdfbox.cos.COSBase
 import org.apache.pdfbox.cos.COSDictionary
 import org.apache.pdfbox.cos.COSName
+import org.apache.pdfbox.cos.COSObject
+import org.apache.pdfbox.cos.COSObjectKey
 import org.apache.pdfbox.cos.COSStream
 import org.apache.pdfbox.cos.COSString
 
@@ -34,6 +36,10 @@ class CarriedPartsTest : FunSpec({
 	/** A script with [code]. */
 	fun script(code: String) =
 		dictionary(COSName.S to COSName.JAVA_SCRIPT, COSName.getPDFName("JS") to COSString(code))
+
+	/** An action of the kind [kind], with [entries]. */
+	fun action(kind: String, vararg entries: Pair<COSName, COSBase>) =
+		dictionary(COSName.S to COSName.getPDFName(kind), *entries)
 
 	/** A part of a tree of names with [names]. */
 	fun part(vararg names: Pair<String, COSBase>) =
@@ -110,10 +116,6 @@ class CarriedPartsTest : FunSpec({
 	test("the files and the actions of annotations and form fields count, wherever a program finds them") {
 		val annotation = COSName.getPDFName("Subtype") to COSName.getPDFName("Text")
 
-		/** An action of the kind [kind], with [entries]. */
-		fun action(kind: String, vararg entries: Pair<COSName, COSBase>) =
-			dictionary(COSName.S to COSName.getPDFName(kind), *entries)
-
 		/** What changed when [added] came to a page, twice among its annotations and once among those above it. */
 		fun changedBy(vararg added: Pair<COSName, COSBase>): Set<CarriedPart> {
 			val annotations = listOf(dictionary(annotation, *added), dictionary(annotation))
@@ -127,7 +129,15 @@ class CarriedPartsTest : FunSpec({
 		val events = COSName.AA to dictionary(COSName.getPDFName("PO") to action("Launch"))
 		val link = action("GoTo", COSName.D to COSArray())
 
-		listOf(COSName.FS to file("100"), COSName.AF to COSArray(listOf(file("100")))).forEach {
+		listOf(
+			COSName.FS to file("100"), COSName.AF to COSArray(listOf(file("100"))),
+			COSName.getPDFName("RichMediaContent") to
+				dictionary(COSName.getPDFName("Assets") to part("a" to file("100"))),
+			COSName.getPDFName("3DD") to
+				COSStream().apply { setItem(COSName.getPDFName("OnInstantiate"), COSStream()) },
+			COSName.getPDFName("Movie") to dictionary(COSName.F to COSString("a.avi")),
+			COSName.getPDFName("Sound") to COSStream(),
+		).forEach {
 			withClue(it) { changedBy(it) shouldContainExactly setOf(CarriedPart.ATTACHMENTS) }
 		}
 		listOf(events, COSName.A to script("a()"), COSName.A to action("Launch"), COSName.A to dictionary()).forEach {
@@ -138,6 +148,10 @@ class CarriedPartsTest : FunSpec({
 		listOf(COSName.A to link, COSName.A to action("URI"), COSName.CONTENTS to COSString("text")).forEach {
 			withClue(it) { changedBy(it).shouldBeEmpty() }
 		}
+		changedBy(COSName.PARENT to dictionary(COSName.PARENT to dictionary(events))) shouldContainExactly
+			setOf(CarriedPart.SCRIPTS)
+		val itself = dictionary(events).apply { setItem(COSName.PARENT, this) }
+		changedBy(COSName.PARENT to itself) shouldContainExactly setOf(CarriedPart.SCRIPTS)
 
 		/** A document with a form of one field that has another one with [entries] in it. */
 		fun form(vararg entries: Pair<COSName, COSBase>) = dictionary(
@@ -152,7 +166,8 @@ class CarriedPartsTest : FunSpec({
 
 	test("what a program does when it opens, prints or closes the document counts too") {
 		listOf(
-			COSName.OPEN_ACTION to script("a()"), COSName.OPEN_ACTION to COSArray(listOf(COSString("place"))),
+			COSName.OPEN_ACTION to script("a()"), COSName.OPEN_ACTION to action("URI"),
+			COSName.OPEN_ACTION to action("GoTo", COSName.NEXT to script("a()")),
 			COSName.AA to dictionary(COSName.getPDFName("WC") to script("a()")),
 		).forEach { entry ->
 			withClue(entry) {
@@ -160,6 +175,36 @@ class CarriedPartsTest : FunSpec({
 				changed(dictionary(entry), dictionary(entry)).shouldBeEmpty()
 			}
 		}
+	}
+
+	test("a document that opens at a certain page does nothing by itself, whatever is on that page") {
+		/** The page with the number 3, which holds [content]. */
+		fun page(content: String) =
+			COSArray(listOf(COSObject(dictionary(COSName.V to COSString(content)), COSObjectKey(3, 0))))
+
+		listOf<(COSBase) -> COSBase>({ it }, { action("GoTo", COSName.D to it) }).forEach { opening ->
+			val before = dictionary(COSName.OPEN_ACTION to opening(page("a")))
+			val now = dictionary(COSName.OPEN_ACTION to opening(page("b")))
+			changed(before, now).shouldBeEmpty()
+			changed(dictionary(), now).shouldBeEmpty()
+		}
+	}
+
+	test("what a bookmark does counts, however many bookmarks there are, and where it leads does not") {
+		/** A document of 2,000 bookmarks, one after the other, the last of which holds another one with [action]. */
+		fun marked(action: COSBase): COSDictionary {
+			val inner = dictionary(COSName.A to action)
+			val first = (1..2_000).fold(dictionary(COSName.FIRST to inner)) { next, _ ->
+				dictionary(COSName.NEXT to next)
+			}
+			inner.setItem(COSName.NEXT, first)
+			return dictionary(COSName.OUTLINES to dictionary(COSName.FIRST to first))
+		}
+
+		changed(marked(action("Launch")), marked(action("Launch"))).shouldBeEmpty()
+		val other = action("Launch", COSName.F to COSString("a.exe"))
+		changed(marked(action("Launch")), marked(other)) shouldContainExactly setOf(CarriedPart.SCRIPTS)
+		changed(marked(action("GoTo")), marked(action("GoTo", COSName.D to COSArray()))).shouldBeEmpty()
 	}
 
 	test("a tree of names that was built anew with the same names is none, and neither is another kind of names") {
@@ -201,9 +246,17 @@ class CarriedPartsTest : FunSpec({
 
 		/** A list of [count] annotations. */
 		fun annotations(count: Int) = COSArray(List(count) { dictionary() })
-		val shared = annotations(10_000)
+		val shared = annotations(5_000)
 
 		isTooMuch(List(1_000) { dictionary(COSName.ANNOTS to shared) }) shouldBe false
-		isTooMuch(List(2) { dictionary(COSName.ANNOTS to annotations(10_000)) }) shouldBe true
+		isTooMuch(List(2) { dictionary(COSName.ANNOTS to annotations(5_000)) }) shouldBe true
+
+		/** A page with one annotation that has [count] fields above it. */
+		fun below(count: Int) =
+			dictionary(COSName.ANNOTS to COSArray(listOf((1..count).fold(dictionary()) { above, _ ->
+				dictionary(COSName.PARENT to above)
+			})))
+		isTooMuch(listOf(below(10_000))) shouldBe false
+		isTooMuch(listOf(below(20_000))) shouldBe true
 	}
 })

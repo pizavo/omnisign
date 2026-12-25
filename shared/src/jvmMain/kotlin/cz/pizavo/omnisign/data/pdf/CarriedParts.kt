@@ -16,8 +16,9 @@ import java.util.IdentityHashMap
  * all that it does. The order they stand in does not count, nor how the tree of names is built, as a program may write
  * that anew.
  *
- * So do the files and the actions of the annotations and the form fields. [PageFingerprints] tells when something that
- * was there has changed, but what was added on top of a page after signing does not count there.
+ * So do the files and the actions of the annotations, the form fields and the bookmarks. [PageFingerprints] tells when
+ * an annotation that was there has changed, but what was added on top of a page after signing does not count there. DSS
+ * compares the bookmarks, but only the first few hundred of them, since each leads to the next.
  *
  * @param holders The pages and the parts of the page tree above them, in which a program may find annotations.
  * @throws java.io.IOException When a stream cannot be read.
@@ -37,15 +38,21 @@ internal class CarriedParts(
 
 	/** Read all parts, which count in [meter]. */
 	private fun readParts(meter: ObjectMeter): Map<CarriedPart, List<Any>> {
-		val used = annotations(meter).apply { addAll(FieldTree(catalog.getCOSDictionary(COSName.ACRO_FORM)).all) }
+		val used = annotations(meter).apply {
+			addAll(FieldTree(catalog.getCOSDictionary(COSName.ACRO_FORM)).all)
+			addAll(bookmarks(meter))
+		}
 		return mapOf(
 			CarriedPart.ATTACHMENTS to listOf(
 				named(COSName.EMBEDDED_FILES, meter), listed(catalog.getDictionaryObject(COSName.AF), meter),
 				used.with(meter) { FILES },
 			),
 			CarriedPart.SCRIPTS to listOf(
-				named(COSName.JAVA_SCRIPT, meter), setOf(catalog).with(meter) { ON_OPENING },
-				used.with(meter) { if (it.leadsOnly()) ON_EVENTS else ACTIONS },
+				named(COSName.JAVA_SCRIPT, meter),
+				setOf(catalog).with(meter) {
+					if (it.getDictionaryObject(COSName.OPEN_ACTION).leadsTo(PLACES)) ON_EVENTS else ON_OPENING
+				},
+				used.with(meter) { if (it.getDictionaryObject(COSName.A).leadsTo(LEADS)) ON_EVENTS else ACTIONS },
 			),
 		)
 	}
@@ -63,18 +70,35 @@ internal class CarriedParts(
 			}
 	}.sortedBy { it.first }
 
-	/** The annotations in all [holders], each once, as pages can share a list of them. */
+	/**
+	 * The annotations in all [holders] and the fields above them, whether the form lists these or not, each once, as
+	 * pages can share a list of them.
+	 */
 	private fun annotations(meter: ObjectMeter): MutableSet<COSDictionary> {
-		val found = Collections.newSetFromMap(IdentityHashMap<COSDictionary, Boolean>())
-		val read = Collections.newSetFromMap(IdentityHashMap<COSArray, Boolean>())
+		val found = identitySet<COSDictionary>()
+		val read = identitySet<COSArray>()
 		holders.forEach { holder ->
 			DocumentWork.current()?.step()
 			holder.getCOSArray(COSName.ANNOTS)?.takeIf(read::add)?.let { list ->
 				for (index in 0 until list.size()) {
-					meter.add(ANNOTATION)
-					(list.getObject(index) as? COSDictionary)?.let(found::add)
+					meter.add(PART)
+					generateSequence(list.getObject(index) as? COSDictionary) { it.getCOSDictionary(COSName.PARENT) }
+						.takeWhile(found::add).forEach { _ -> meter.add(PART) }
 				}
 			}
+		}
+		return found
+	}
+
+	/** The bookmarks of the document, each once. */
+	private fun bookmarks(meter: ObjectMeter): Set<COSDictionary> {
+		val found = identitySet<COSDictionary>()
+		val next = ArrayDeque(listOfNotNull(catalog.getCOSDictionary(COSName.OUTLINES)))
+		while (next.isNotEmpty()) {
+			DocumentWork.current()?.step()
+			meter.add(PART)
+			val part = next.removeLast()
+			next += listOf(COSName.FIRST, COSName.NEXT).mapNotNull(part::getCOSDictionary).filter(found::add)
 		}
 		return found
 	}
@@ -89,10 +113,12 @@ internal class CarriedParts(
 			}
 		}.sorted()
 
-	/** Whether a click on this does no more than lead somewhere, as a link does. */
-	private fun COSDictionary.leadsOnly(): Boolean = getCOSDictionary(COSName.A).let {
-		it == null || !it.containsKey(COSName.NEXT) && it.getDictionaryObject(COSName.S) in LEADS
-	}
+	/** Whether this is at most a place and no action, or else an action of one of the [kinds] that nothing follows. */
+	private fun COSBase?.leadsTo(kinds: List<COSName>): Boolean =
+		this !is COSDictionary || !containsKey(COSName.NEXT) && getDictionaryObject(COSName.S) in kinds
+
+	/** A set that tells objects apart by what they are and not by what is in them. */
+	private fun <T> identitySet(): MutableSet<T> = Collections.newSetFromMap(IdentityHashMap())
 
 	/** The fingerprints of the [files] that belong to the document as a whole, which are a list. */
 	private fun listed(files: COSBase?, meter: ObjectMeter): List<String> =
@@ -108,11 +134,15 @@ internal class CarriedParts(
 		/** What the fingerprints of one name and of what it stands for take. */
 		const val FINGERPRINT = 256L
 
-		/** What an annotation takes in a set of all of them. */
-		const val ANNOTATION = 64L
+		/** What an annotation, a field or a bookmark takes in a set of all of them. */
+		const val PART = 64L
 
-		/** Where an annotation has the file that it shows, and any part of a document the files that belong to it. */
-		val FILES = listOf(COSName.FS, COSName.AF)
+		/**
+		 * Where an annotation has the file, the film, the sound or the model that it opens or plays, which can bring
+		 * scripts of its own, and any part of a document the files that belong to it.
+		 */
+		val FILES = listOf(COSName.FS, COSName.AF) +
+			listOf("RichMediaContent", "3DD", "Movie", "Sound").map(COSName::getPDFName)
 
 		/** What a program does when it opens the document, and when somebody prints, saves or closes it. */
 		val ON_OPENING = listOf(COSName.OPEN_ACTION, COSName.AA)
@@ -123,7 +153,10 @@ internal class CarriedParts(
 		/** [ON_EVENTS], and what it does when somebody clicks on it. */
 		val ACTIONS = listOf(COSName.A, COSName.AA)
 
+		/** The action that leads to another place in the document, as when it opens at a certain page. */
+		val PLACES = listOf(COSName.getPDFName("GoTo"))
+
 		/** The actions that lead to another place, in this document or in another one. */
-		val LEADS = listOf("GoTo", "GoToR", "URI", "Named").map(COSName::getPDFName)
+		val LEADS = PLACES + listOf("GoToR", "URI", "Named").map(COSName::getPDFName)
 	}
 }

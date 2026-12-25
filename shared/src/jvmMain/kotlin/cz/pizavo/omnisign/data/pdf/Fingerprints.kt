@@ -111,7 +111,9 @@ internal class Fingerprints(
 				role == Role.DRAWN && key == COSName.RESOURCES -> addResources(value)
 				isPart && key in NAMES_ANOTHER -> {
 					add(value, seen, Role.NAMED)
-					places?.under(value.resolved())?.forEach { add(it.resolved(), seen, Role.NAMED) }
+					if (key in NAMES_A_PLACE) {
+						places?.under(value.resolved())?.forEach { add(it.resolved(), seen, Role.NAMED) }
+					}
 				}
 				isPart -> add(value, seen, Role.PART)
 				else -> add(value, seen, Role.OTHER)
@@ -185,13 +187,16 @@ internal class Fingerprints(
 	}
 
 	private companion object {
+		/** The entries of an annotation and of an action through which they name a place, also by a name it has. */
+		val NAMES_A_PLACE = setOf(COSName.DEST, COSName.D, COSName.getPDFName("SD"))
+
 		/**
 		 * The entries of an annotation, of a form field and of an action through which they name a page, an annotation,
-		 * a field or an element of the structure.
+		 * a field, an element of the structure or a part of an article.
 		 */
-		val NAMES_ANOTHER = setOf(
-			COSName.P, COSName.PARENT, COSName.KIDS, COSName.POPUP, COSName.IRT, COSName.DEST, COSName.D, COSName.PG,
-			COSName.FIELDS, COSName.getPDFName("SD"), COSName.getPDFName("AN"),
+		val NAMES_ANOTHER = NAMES_A_PLACE + setOf(
+			COSName.P, COSName.PARENT, COSName.KIDS, COSName.POPUP, COSName.IRT, COSName.PG, COSName.FIELDS, COSName.T,
+			COSName.B, COSName.getPDFName("AN"), COSName.getPDFName("TA"),
 		)
 
 		const val ALGORITHM = "SHA-256"

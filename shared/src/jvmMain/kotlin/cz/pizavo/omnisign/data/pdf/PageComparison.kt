@@ -145,14 +145,23 @@ class PageComparison : PdfDifferencesFinder by DefaultPdfDifferencesFinder() {
 	/**
 	 * The annotations on the page with [number] of [final], in their order, without those that are not in [signed], by
 	 * the place, the name and the state that DSS tells them apart by.
+	 *
+	 * A reply to a comment lies in the same place as the comment, though it is another annotation. Programs hide it, as
+	 * its words are in the window of the comment. So one that shows nothing on the page is left out when its number is
+	 * a new one.
 	 */
 	private fun annotationsKept(
 		number: Int,
 		signed: PdfBoxDocumentReader,
 		final: PdfBoxDocumentReader,
 	): List<PDAnnotation> {
-		val known = signed.annotationsOn(number).map { it.second }.toSet()
-		return final.annotationsOn(number).filter { (_, place) -> place == null || place in known }.map { it.first }
+		val before = signed.annotationsOn(number)
+		val known = before.map { it.second }.toSet()
+		val numbers = before.mapNotNull { (annotation, _) -> annotation.cosObject.key }.toSet()
+		return final.annotationsOn(number).filter { (annotation, place) ->
+			val isNew = annotation.cosObject.key?.let { it !in numbers } ?: false
+			place == null || place in known && !(isNew && annotation.isHidden)
+		}.map { it.first }
 	}
 
 	/**

@@ -69,15 +69,18 @@ class FingerprintsTest : FunSpec({
 	}
 
 	test("a page or a field that is named counts by its number only in what belongs to an annotation") {
-		/** Something that names the object with [number], which holds [content], where an action has its target. */
-		fun naming(content: String, number: Long = 7) =
-			dictionary("D" to COSObject(dictionary("X" to name(content)), COSObjectKey(number, 0)))
+		/** Something that names the object with [number], which holds [content], as an action does under [key]. */
+		fun naming(content: String, number: Long = 7, key: String = "D") =
+			dictionary(key to COSObject(dictionary("X" to name(content)), COSObjectKey(number, 0)))
 
 		/** The fingerprint of [part] as an annotation. */
 		fun part(part: COSDictionary) = Fingerprints { true }.ofPart(part)
 
-		part(naming("a")) shouldBe part(naming("b"))
-		part(naming("a")) shouldNotBe part(naming("a", number = 8))
+		listOf("D", "T", "TA", "B").forEach { key ->
+			part(naming("a", key = key)) shouldBe part(naming("b", key = key))
+			part(naming("a", key = key)) shouldNotBe part(naming("a", number = 8, key = key))
+		}
+		part(naming("a", key = "JS")) shouldNotBe part(naming("b", key = "JS"))
 		fingerprint(naming("a")) shouldNotBe fingerprint(naming("b"))
 		fingerprint(dictionary("X" to naming("a"))) shouldNotBe fingerprint(dictionary("X" to naming("b")))
 		Fingerprints { true }.ofResource(naming("a")) shouldNotBe Fingerprints { true }.ofResource(naming("b"))
