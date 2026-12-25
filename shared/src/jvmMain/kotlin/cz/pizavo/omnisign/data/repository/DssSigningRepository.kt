@@ -1283,7 +1283,12 @@ class DssSigningRepository(
 	 * refused, as it is when the alias names two of them. The keystore [TokenInfo] is built by
 	 * [keystoreTokenInfo], shared with [keystoreCertificates] so the alias a client selects from the
 	 * listing matches here.
+	 *
+	 * The keystore is closed right after signing. When it holds no key for that certificate, or several,
+	 * or reading its keys fails or ends with a JVM [Error], it is closed at once, as [openAndSelectKey]
+	 * closes a token; when that fails as well, its failure is added to the first as a suppressed one.
 	 */
+	@Suppress("TooGenericExceptionCaught")
 	private suspend fun resolveKeyFromKeystore(
 		parameters: SigningParameters,
 	): OperationResult<ResolvedKey> {
@@ -1318,9 +1323,17 @@ class DssSigningRepository(
 		val dssToken = tokenService.getSigningToken(selected, password).getOrElse { return it.left() }
 			.getDssToken() as? AbstractSignatureTokenConnection
 			?: return SigningError.createSigningTokenFailed().left()
-		val key = selectSigningKeyByAlias(dssToken.keys, selected.alias, fileToken, selected.fingerprint)
-			.getOrElse { return it.left() }
-			?: return SigningError.noCertificateFound().left()
+		val chosen = try {
+			selectSigningKeyByAlias(dssToken.keys, selected.alias, fileToken, selected.fingerprint)
+		} catch (e: Throwable) {
+			runCatching { closeTransient(dssToken, pkcs11TokenId = null) }.exceptionOrNull()?.let(e::addSuppressed)
+			throw e
+		}
+		val key = chosen.getOrNull()
+		if (key == null) {
+			closeTransient(dssToken, pkcs11TokenId = null)
+			return (chosen.leftOrNull() ?: SigningError.noCertificateFound()).left()
+		}
 		return ResolvedKey(key, dssToken, TokenType.FILE).right()
 	}
 	
