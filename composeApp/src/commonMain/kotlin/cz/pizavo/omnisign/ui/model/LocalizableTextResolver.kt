@@ -257,6 +257,8 @@ internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.VALIDATION_TRUST_STORE_UNREADABLE to Res.string.validation_trust_store_unreadable,
 	MessageKey.VALIDATION_TRUSTED_CERTIFICATE_UNREADABLE to Res.string.validation_trusted_certificate_unreadable,
 	MessageKey.VALIDATION_STATE_NOT_COMPARED to Res.string.validation_state_not_compared,
+	MessageKey.VALIDATION_ATTACHMENTS_CHANGED to Res.string.validation_attachments_changed,
+	MessageKey.VALIDATION_SCRIPTS_CHANGED to Res.string.validation_scripts_changed,
 	MessageKey.REPORT_TITLE to Res.string.report_title,
 	MessageKey.REPORT_LABEL_DOCUMENT to Res.string.signature_label_document,
 	MessageKey.REPORT_LABEL_VALIDATION_TIME to Res.string.signature_label_validation_time,

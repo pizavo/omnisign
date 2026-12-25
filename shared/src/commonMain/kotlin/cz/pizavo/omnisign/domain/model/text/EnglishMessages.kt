@@ -611,6 +611,12 @@ internal object EnglishMessages {
 		MessageKey.VALIDATION_STATE_NOT_COMPARED ->
 			"OmniSign could not compare the document with what was signed or timestamped, so it cannot tell " +
 				"whether the document was changed afterwards."
+		MessageKey.VALIDATION_ATTACHMENTS_CHANGED ->
+			"The attachments of the document are not the same as when this signature or timestamp was made. " +
+				"They may have been added, exchanged or removed."
+		MessageKey.VALIDATION_SCRIPTS_CHANGED ->
+			"The scripts in the document are not the same as when this signature or timestamp was made. " +
+				"They can change what a program shows."
 		MessageKey.REPORT_TITLE ->
 			"OmniSign — Validation Report"
 		MessageKey.REPORT_LABEL_DOCUMENT ->

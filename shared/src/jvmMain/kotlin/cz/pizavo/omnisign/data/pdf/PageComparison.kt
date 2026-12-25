@@ -28,17 +28,26 @@ private val logger = KotlinLogging.logger {}
  * DSS leaves out documents of more than ten pages, as drawing is slow, and here all pages are compared. As with DSS,
  * what was added on top of a page after signing does not count, as other checks tell of it.
  *
+ * What the document carries besides its pages is compared too (see [CarriedPart]).
+ *
  * One comparison serves one validation, which compares each signature's state of the document with the last one.
  */
 class PageComparison : PdfDifferencesFinder by DefaultPdfDifferencesFinder() {
 
-	private var last: Pair<PdfDocumentReader, PageFingerprints>? = null
+	private var last: LastState? = null
 
 	/**
 	 * The ids that DSS gives the signatures and document timestamps whose state could not be compared with the last
 	 * one. All their pages count as changed, although nobody knows whether any was.
 	 */
 	val uncompared = mutableSetOf<String>()
+
+	/** What the document carries that changed after each signature and document timestamp, by the id DSS gives these. */
+	val carriedChanges = mutableMapOf<String, Set<CarriedPart>>()
+
+	/** What the document carries that is not in its last state as it was in the state that was compared with it last. */
+	var changedParts: Set<CarriedPart> = emptySet()
+		private set
 
 	/**
 	 * The pages that one of the two states lacks, and those that a program comes to in another way than before (see
@@ -61,19 +70,34 @@ class PageComparison : PdfDifferencesFinder by DefaultPdfDifferencesFinder() {
 		val signed = signedRevisionReader.ofPdfBox()
 		val final = finalRevisionReader.ofPdfBox()
 		val before = PageFingerprints(signed.pdDocument)
-		val now = last?.takeIf { it.first === final }?.second
-			?: PageFingerprints(final.pdDocument).also { last = final to it }
+		val now = last?.takeIf { it.reader === final } ?: LastState(final).also { last = it }
+		changedParts = changedParts(signed, now)
 		return (1..minOf(signed.numberOfPages, final.numberOfPages)).filter { number ->
 			DocumentWork.current()?.check()
 			try {
 				before.of(signed.getPDPage(number), annotationsBefore(number, signed, final), signed.partsAbove(number)) !=
-					now.of(final.getPDPage(number), annotationsKept(number, signed, final), final.partsAbove(number))
+					now.pages.of(final.getPDPage(number), annotationsKept(number, signed, final), final.partsAbove(number))
 			} catch (e: Exception) {
 				unreadable(number, e)
 			} catch (e: StackOverflowError) {
 				unreadable(number, e)
 			}
 		}.map { CommonPdfModification(it) }
+	}
+
+	/** What the document carries in [last] that is not as it was in [signed], which is all of it if nobody can tell. */
+	private fun changedParts(signed: PdfBoxDocumentReader, last: LastState): Set<CarriedPart> = try {
+		CarriedParts(signed.pdDocument.documentCatalog.cosObject).changedIn(last.parts)
+	} catch (e: Exception) {
+		allParts(e)
+	} catch (e: StackOverflowError) {
+		allParts(e)
+	}
+
+	/** Take all that the document carries for changed, as [cause] keeps it from being read. */
+	private fun allParts(cause: Throwable): Set<CarriedPart> {
+		logger.warn { "What the document carries cannot be compared with its signed state: ${cause.message ?: cause}" }
+		return CarriedPart.entries.toSet()
 	}
 
 	/** The reader that PDFBox gives the pages through, which a [WorkCheckingPdfReader] stands in front of. */
@@ -134,5 +158,12 @@ class PageComparison : PdfDifferencesFinder by DefaultPdfDifferencesFinder() {
 			val place = if (annotation.rectangle == null) null else places.next()
 			annotation to place?.apply { isSigned = FormField(annotation).isSigned }
 		}
+	}
+
+	/** The last state of the document, which [reader] reads, and what every state before it is compared with. */
+	private class LastState(val reader: PdfBoxDocumentReader) {
+		private val document = reader.pdDocument
+		val pages = PageFingerprints(document)
+		val parts by lazy { CarriedParts(document.documentCatalog.cosObject) }
 	}
 }

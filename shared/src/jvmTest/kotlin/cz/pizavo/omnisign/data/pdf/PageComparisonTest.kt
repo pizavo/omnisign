@@ -17,10 +17,13 @@ import org.apache.pdfbox.cos.COSDictionary
 import org.apache.pdfbox.cos.COSName
 import org.apache.pdfbox.pdfwriter.compress.CompressParameters
 import org.apache.pdfbox.pdmodel.PDDocument
+import org.apache.pdfbox.pdmodel.PDDocumentNameDictionary
+import org.apache.pdfbox.pdmodel.PDEmbeddedFilesNameTreeNode
 import org.apache.pdfbox.pdmodel.PDPage
 import org.apache.pdfbox.pdmodel.PDResources
 import org.apache.pdfbox.pdmodel.common.PDRectangle
 import org.apache.pdfbox.pdmodel.common.PDStream
+import org.apache.pdfbox.pdmodel.common.filespecification.PDComplexFileSpecification
 import org.apache.pdfbox.pdmodel.font.PDType1Font
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts.FontName
 import org.apache.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentGroup
@@ -332,25 +335,30 @@ class PageComparisonTest : FunSpec({
 		comparison.differences(hidden, hidden).shouldBeEmpty()
 	}
 
+	/**
+	 * A PDF of two pages, where the font of the first refers to an object that refers to another, too deep, and which
+	 * also has [entries] in its catalog. The object 5 is the first of them.
+	 */
+	fun tooDeep(entries: String = ""): ByteArray = buildString {
+		val offsets = mutableListOf<Int>()
+		append("%PDF-1.7\n")
+		val page = "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]"
+		val objects = listOf(
+			"<</Type/Catalog/Pages 2 0 R$entries>>", "<</Type/Pages/Count 2/Kids[3 0 R 4 0 R]>>",
+			"$page/Resources<</Font<</F 5 0 R>>>>>>", "$page>>",
+		) + (6..20_000).map { "<</Next $it 0 R>>" } + "<<>>"
+		objects.forEachIndexed { index, content ->
+			offsets += length
+			append("${index + 1} 0 obj$content endobj\n")
+		}
+		val table = length
+		append("xref\n0 ${objects.size + 1}\n0000000000 65535 f \n")
+		offsets.forEach { append("${it.toString().padStart(10, '0')} 00000 n \n") }
+		append("trailer<</Size ${objects.size + 1}/Root 1 0 R>>\nstartxref\n$table\n%%EOF")
+	}.encodeToByteArray()
+
 	test("a page that cannot be read in one of the states, or in both, counts as changed, unlike the page after it") {
-		/** A PDF of two pages, where the font of the first refers to an object that refers to another, too deep. */
-		val deep = buildString {
-			val offsets = mutableListOf<Int>()
-			append("%PDF-1.7\n")
-			val page = "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]"
-			val objects = listOf(
-				"<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Count 2/Kids[3 0 R 4 0 R]>>",
-				"$page/Resources<</Font<</F 5 0 R>>>>>>", "$page>>",
-			) + (6..20_000).map { "<</Next $it 0 R>>" } + "<<>>"
-			objects.forEachIndexed { index, content ->
-				offsets += length
-				append("${index + 1} 0 obj$content endobj\n")
-			}
-			val table = length
-			append("xref\n0 ${objects.size + 1}\n0000000000 65535 f \n")
-			offsets.forEach { append("${it.toString().padStart(10, '0')} 00000 n \n") }
-			append("trailer<</Size ${objects.size + 1}/Root 1 0 R>>\nstartxref\n$table\n%%EOF")
-		}.encodeToByteArray()
+		val deep = tooDeep()
 		val whole = pdf { repeat(2) { page(square) } }
 
 		/** [whole] in a reader that cannot get at the first page. */
@@ -367,5 +375,30 @@ class PageComparisonTest : FunSpec({
 				final.use { PageComparison().getVisualDifferences(signed, final).map { it.page } } shouldBe listOf(1)
 			}
 		}
+	}
+
+	test("what the document carries is compared with each state, and counts as changed when it cannot be read") {
+		/** What [this] finds to be changed in [final] of what [signed] carries. */
+		fun PageComparison.carried(signed: ByteArray, final: ByteArray): Set<CarriedPart> {
+			differences(signed, final)
+			return changedParts
+		}
+
+		/** A PDF of one page with an attachment that has [description]. */
+		fun attached(description: String) = pdf {
+			page(square)
+			documentCatalog.names = PDDocumentNameDictionary(documentCatalog).apply {
+				embeddedFiles = PDEmbeddedFilesNameTreeNode().apply {
+					names = mapOf("a" to PDComplexFileSpecification().apply { fileDescription = description })
+				}
+			}
+		}
+		val comparison = PageComparison()
+
+		comparison.carried(attached("1"), attached("1")).shouldBeEmpty()
+		comparison.carried(attached("1"), attached("2")) shouldBe setOf(CarriedPart.ATTACHMENTS)
+		comparison.carried(attached("2"), attached("2")).shouldBeEmpty()
+		tooDeep("/AF[5 0 R]").let { comparison.carried(it, it) } shouldBe CarriedPart.entries.toSet()
+		comparison.carried(attached("1"), tooDeep("/AF[5 0 R]")) shouldBe CarriedPart.entries.toSet()
 	}
 })

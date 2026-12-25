@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.repository
 
+import cz.pizavo.omnisign.data.pdf.CarriedPart
 import cz.pizavo.omnisign.data.pdf.PageComparison
 import cz.pizavo.omnisign.data.pdf.PageListReader
 import cz.pizavo.omnisign.data.pdf.UnpackingBudget
@@ -21,6 +22,7 @@ import eu.europa.esig.dss.pdf.pdfbox.visible.PdfBoxSignatureDrawerFactory
 import eu.europa.esig.dss.spi.signature.AdvancedSignature
 import eu.europa.esig.dss.spi.x509.tsp.TimestampToken
 import io.github.oshai.kotlinlogging.KotlinLogging
+import java.util.IdentityHashMap
 
 private val logger = KotlinLogging.logger {}
 
@@ -38,12 +40,16 @@ private val logger = KotlinLogging.logger {}
  * DSS would only log that a comparison failed, and its reports would then say nothing of any change, for this
  * signature and all after it. Here each signature and each document timestamp is compared on its own. Where that
  * fails and the document goes on after what was signed, all pages count as changed, so that the validation policy
- * decides as it does about changed pages. [PageComparison.uncompared] tells that nothing is known of a change.
+ * decides as it does about changed pages. [PageComparison.uncompared] tells that nothing is known of a change, and
+ * [PageComparison.carriedChanges] what is known of the attachments and scripts, which DSS has no place for.
  */
 class WorkCheckingPdfSignatureService(
 	mode: PDFServiceMode,
 	signatureDrawerFactory: PdfBoxSignatureDrawerFactory,
 ) : PdfBoxSignatureService(mode, signatureDrawerFactory) {
+
+	private val comparison get() = pdfDifferencesFinder as? PageComparison
+	private val carriedChanges = IdentityHashMap<PdfCMSRevision, Set<CarriedPart>>()
 
 	override fun computeDigest(toSignDocument: DSSDocument, parameters: PAdESCommonParameters): DSSMessageDigest {
 		UnpackingBudget.current?.countObjects(toSignDocument)
@@ -64,8 +70,8 @@ class WorkCheckingPdfSignatureService(
 		pwd: CharArray?,
 	) {
 		super.analyzePdfModifications(document, signatures, pwd)
-		signatures.forEach { countAsChanged(document, it.id, (it as PAdESSignature).pdfRevision, pwd) }
-		countAsChanged(document, signatures.flatMap { it.documentTimestamps }, pwd)
+		signatures.forEach { tell(document, it.id, (it as PAdESSignature).pdfRevision, pwd) }
+		tell(document, signatures.flatMap { it.documentTimestamps }, pwd)
 	}
 
 	override fun analyzeTimestampPdfModifications(
@@ -74,7 +80,7 @@ class WorkCheckingPdfSignatureService(
 		pwd: CharArray?,
 	) {
 		super.analyzeTimestampPdfModifications(document, timestamps, pwd)
-		countAsChanged(document, timestamps, pwd)
+		tell(document, timestamps, pwd)
 	}
 
 	/** Compare the state that [pdfRevision] covers with the last one, and leave it without a result if that fails. */
@@ -87,16 +93,26 @@ class WorkCheckingPdfSignatureService(
 		try {
 			super.analyzePdfModifications(document, pdfRevision, finalRevisionReader, pwd)
 			UnpackingBudget.current?.countKept(pdfRevision.modificationDetection.keptSize())
+			comparison?.let { carriedChanges[pdfRevision] = it.changedParts }
 		} catch (e: Exception) {
 			logger.warn { "Cannot compare the document with what was signed or timestamped: ${e.message ?: e}" }
 		}
 	}
 
-	/** [countAsChanged] for the document timestamps among [timestamps]. */
-	private fun countAsChanged(document: DSSDocument, timestamps: List<TimestampToken>, pwd: CharArray?) =
+	/** [tell] for the document timestamps among [timestamps]. */
+	private fun tell(document: DSSDocument, timestamps: List<TimestampToken>, pwd: CharArray?) =
 		timestamps.filterIsInstance<PdfTimestampToken>().forEach {
-			countAsChanged(document, it.dssIdAsString, it.pdfRevision, pwd)
+			tell(document, it.dssIdAsString, it.pdfRevision, pwd)
 		}
+
+	/**
+	 * Note in the [comparison] what was found out about the signature or document timestamp with [id], which covers
+	 * [revision], or that nothing was (see [countAsChanged]).
+	 */
+	private fun tell(document: DSSDocument, id: String, revision: PdfCMSRevision, pwd: CharArray?) {
+		carriedChanges[revision]?.takeIf { it.isNotEmpty() }?.let { comparison?.carriedChanges?.put(id, it) }
+		countAsChanged(document, id, revision, pwd)
+	}
 
 	/**
 	 * Take every page of the state that [revision] covers, that of the signature or document timestamp with [id], for
@@ -112,7 +128,7 @@ class WorkCheckingPdfSignatureService(
 			0
 		}
 		revision.modificationDetection = changesOfPages(maxOf(1, pages))
-		(pdfDifferencesFinder as? PageComparison)?.uncompared?.add(id)
+		comparison?.uncompared?.add(id)
 	}
 
 	/** The revisions of [document], unless what DSS does with them next takes too long (see [RevisionWorkCheck]). */

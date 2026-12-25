@@ -271,6 +271,7 @@ class DssValidationRepository(
 				val report = convertReports(reports, parameters.inputName, anchorTypes, trustSourcesOf) {
 					trustedByList(reports.diagnosticData, it)
 				}.withUncompared(comparison.uncompared, reports.detailedReport)
+					.withCarriedChanges(comparison.carriedChanges)
 				return reports to report.copy(
 					signatures = report.signatures.map { sig ->
 						annotateRevocationCoverage(

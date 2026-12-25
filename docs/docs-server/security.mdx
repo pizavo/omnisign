@@ -286,6 +286,11 @@ second signature or a timestamp. So a validation compares the document as it is 
 each signature and each document timestamp covers, and the report says when pages were added, or when
 anything of a page, a form field or a comment was changed.
 
+It also warns when the attachments or the scripts are others than they were, with
+`VALIDATION_ATTACHMENTS_CHANGED` or `VALIDATION_SCRIPTS_CHANGED` among the `warnings` of the signature
+or timestamp. That doesn't make the signature invalid, so a program that reads an attached file, such as
+the data of an electronic invoice, has to look for this warning before it relies on the file.
+
 One part of some forms isn't compared: a second description of the form in the XFA format, which a few
 programs, Adobe's above all, show instead of the pages. A program that signs such a form may write this
 part anew, so the server can't tell a harmless change from another. If you accept forms, refuse those

@@ -163,10 +163,10 @@ internal class PageFingerprints(document: PDDocument) {
 
 	private companion object {
 		/**
-		 * What a page has besides what it is drawn from and what it can take from above it, and what changes how it
-		 * looks: how it is mixed with what is below it, how large its units are, and what happens when it is opened.
+		 * What a page has besides what it is drawn from and what it can take from above it: how it is mixed with what
+		 * is below it, how large its units are, what happens when it is opened, and the files that belong to it.
 		 */
-		val ONLY_OF_PAGE = listOf(COSName.GROUP, COSName.USER_UNIT, COSName.AA)
+		val ONLY_OF_PAGE = listOf(COSName.GROUP, COSName.USER_UNIT, COSName.AA, COSName.AF)
 
 		/** What [of] looks at for itself. */
 		val COMPARED_OTHERWISE = listOf(COSName.AP, COSName.RECT, COSName.F, COSName.FF, COSName.DR)

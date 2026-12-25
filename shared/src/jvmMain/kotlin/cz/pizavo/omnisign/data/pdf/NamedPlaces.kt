@@ -4,7 +4,6 @@ import org.apache.pdfbox.cos.COSBase
 import org.apache.pdfbox.cos.COSDictionary
 import org.apache.pdfbox.cos.COSName
 import org.apache.pdfbox.cos.COSString
-import java.util.IdentityHashMap
 
 /**
  * The places in a document that its [catalog] has a name for, by which a link can lead there: in the tree of names of
@@ -29,26 +28,15 @@ internal class NamedPlaces(private val catalog: COSDictionary) {
 		/** Keep [place] under [name]. */
 		fun keep(name: COSBase?, place: COSBase?) {
 			val key = name.key() ?: return
-			meter.add(PLACE + key.length)
+			meter.add(key.length.toLong())
 			found.getOrPut(key) { ArrayList(1) } += place
 		}
 
-		catalog.getCOSDictionary(COSName.DESTS)?.entrySet()?.sortedBy { it.key }?.forEach { keep(it.key, it.value) }
-		val parts = ArrayDeque(listOfNotNull(catalog.getCOSDictionary(COSName.NAMES)?.getCOSDictionary(COSName.DESTS)))
-		val seen = IdentityHashMap<COSDictionary, Unit>()
-		while (parts.isNotEmpty()) {
-			val part = parts.removeFirst()
-			if (seen.put(part, Unit) != null) continue
-			part.getCOSArray(COSName.NAMES)?.let { names ->
-				for (index in 1 until names.size() step 2) keep(names.getObject(index - 1), names.get(index))
-			}
-			part.getCOSArray(COSName.KIDS)?.let { kids ->
-				for (index in 0 until kids.size()) {
-					meter.add(PLACE)
-					(kids.getObject(index) as? COSDictionary)?.let(parts::add)
-				}
-			}
+		catalog.getCOSDictionary(COSName.DESTS)?.entrySet()?.sortedBy { it.key }?.forEach { (name, place) ->
+			meter.add(PLACE)
+			keep(name, place)
 		}
+		NameTree(catalog.getCOSDictionary(COSName.NAMES)?.getCOSDictionary(COSName.DESTS)).forEach(meter, ::keep)
 		return found
 	}
 

@@ -810,6 +810,12 @@ enum class MessageKey {
 	 */
 	VALIDATION_STATE_NOT_COMPARED,
 
+	/** Validation: files were attached, exchanged or removed after a signature or a timestamp was made. No arguments. */
+	VALIDATION_ATTACHMENTS_CHANGED,
+
+	/** Validation: the scripts of the document were changed after a signature or a timestamp was made. No arguments. */
+	VALIDATION_SCRIPTS_CHANGED,
+
 	/** Text report: its title. */
 	REPORT_TITLE,
 

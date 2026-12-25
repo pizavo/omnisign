@@ -92,10 +92,12 @@ class PageFingerprintsTest : FunSpec({
 		).forEach { (what, change) ->
 			withClue(what) { fingerprints(adjust = change) shouldNotBe plain }
 		}
-		listOf("Group" to dictionary("K" to COSBoolean.TRUE), "UserUnit" to COSInteger.TWO, "AA" to dictionary())
-			.forEach { (key, value) ->
-				withClue(key) { fingerprints { it.cosObject.setItem(name(key), value) } shouldNotBe plain }
-			}
+		listOf(
+			"Group" to dictionary("K" to COSBoolean.TRUE), "UserUnit" to COSInteger.TWO, "AA" to dictionary(),
+			"AF" to COSArray(listOf(dictionary())),
+		).forEach { (key, value) ->
+			withClue(key) { fingerprints { it.cosObject.setItem(name(key), value) } shouldNotBe plain }
+		}
 	}
 
 	test("a page is told apart by all it can take from the parts of the page tree above it, whatever their type") {
