@@ -17,6 +17,7 @@ import org.bouncycastle.jcajce.util.BCJcaJceHelper
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.bouncycastle.util.CollectionStore
 import eu.europa.esig.dss.spi.DSSSecurityProvider
+import java.security.Provider
 import java.security.Security
 import java.security.cert.CertificateException
 import java.security.cert.CertificateFactory
@@ -106,6 +107,23 @@ class WorkCheckingCertificateFactoryTest : FunSpec({
 		DSSSecurityProvider.getSecurityProvider() shouldBeSameInstanceAs installed
 		SecurityProvider.getProvider() shouldBeSameInstanceAs installed
 		BCJcaJceHelper().createCertificateFactory("X.509").provider shouldBeSameInstanceAs installed
-		installLimitedProvider() shouldBeSameInstanceAs installed
+	}
+
+	test("once it is there, DSS, PDFBox and each operation leave it in its place") {
+		val installed = installLimitedProvider()
+		val later = object : Provider("Later", "1", "A provider that comes after it") {}
+		Security.addProvider(later)
+		try {
+			val providers = Security.getProviders().map { it.name }
+
+			installLimitedProvider() shouldBeSameInstanceAs installed
+			DSSSecurityProvider.initSystemProviders()
+			Security.addProvider(SecurityProvider.getProvider())
+
+			Security.getProviders().map { it.name } shouldBe providers
+			Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) shouldBeSameInstanceAs installed
+		} finally {
+			Security.removeProvider(later.name)
+		}
 	}
 })

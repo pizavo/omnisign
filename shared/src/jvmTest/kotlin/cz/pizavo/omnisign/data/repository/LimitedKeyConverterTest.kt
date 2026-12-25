@@ -190,16 +190,18 @@ class LimitedKeyConverterTest : FunSpec({
 		provider.getKeyInfoConverter(PKCSObjectIdentifiers.rsaEncryption).shouldBeInstanceOf<LimitedKeyConverter>()
 	}
 
-	test("the sizes BouncyCastle accepts are limited unless a limit was set") {
+	test("an app that starts limits the sizes BouncyCastle accepts, unless a limit was set, and what its keys are") {
 		val names = listOf("rsa", "dsa", "dh").map { "org.bouncycastle.$it.max_size" }
 		val earlier = names.associateWith { System.getProperty(it) }
 		try {
 			names.forEach(System::clearProperty)
 			System.setProperty(names.last(), "4096")
+			val provider = BouncyCastleProvider()
 
-			LimitedKeyConverter.limitModulusSizes()
+			LimitedKeyConverter.installAtStart()
 
 			names.map(System::getProperty) shouldBe listOf("8192", "8192", "4096")
+			provider.getKeyInfoConverter(PKCSObjectIdentifiers.rsaEncryption).shouldBeInstanceOf<LimitedKeyConverter>()
 		} finally {
 			earlier.forEach { (name, value) ->
 				if (value == null) System.clearProperty(name) else System.setProperty(name, value)

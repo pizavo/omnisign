@@ -456,8 +456,10 @@ real curve has becomes an `UnusableKey`: DSS still lists the certificate, but ve
 BouncyCastle has one table of converters for the whole process, and each new `BouncyCastleProvider`
 writes its own back, so never create one in product code. `installLimitedProvider()` creates the only
 one, which reads certificates through the `WorkCheckingCertificateFactory`, and gives it to DSS, PDFBox,
-BouncyCastle and Java. Keys read outside an operation, such as those of a trusted list, fall under the
-size limits that `LimitedKeyConverter.limitModulusSizes()` sets when an app starts.
+BouncyCastle and Java. Each app calls `LimitedKeyConverter.installAtStart()` at the top of its `main`,
+before anything touches DSS, PDFBox or a token: an exchange of the provider later would leave Java
+without one for a moment. That call also sets size limits for the keys read outside an operation, such
+as those of a trusted list.
 
 That provider also reads the parameters of RSASSA-PSS signatures through `LimitedPssParameters`, which
 refuses a salt of more than 1024 bytes. BouncyCastle would make room for two salts of the length the

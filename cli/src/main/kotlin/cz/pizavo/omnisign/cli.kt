@@ -255,7 +255,7 @@ fun main(args: Array<String>) {
 
 	useUtf8OutsideConsoles()
 	cz.pizavo.omnisign.data.repository.DssServiceFactory.enableAiaCaIssuerFetching()
-	cz.pizavo.omnisign.data.repository.LimitedKeyConverter.limitModulusSizes()
+	cz.pizavo.omnisign.data.repository.LimitedKeyConverter.installAtStart()
 	cz.pizavo.omnisign.data.util.routeJavaUtilLoggingToSlf4j()
 	cz.pizavo.omnisign.data.util.allowSystemKerberosLogin()
 	val proxyFallback = followProxyEnvironment()

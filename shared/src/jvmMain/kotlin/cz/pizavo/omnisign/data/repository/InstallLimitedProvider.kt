@@ -22,6 +22,11 @@ private val limitedProvider by lazy {
 /**
  * Have DSS, PDFBox, BouncyCastle and Java use [limitedProvider] from now on wherever they use BouncyCastle's
  * provider, and return it.
+ *
+ * Java knows a provider by its name and takes only one of each. So where another one of BouncyCastle's has come
+ * first, there is none for a moment while this exchanges them. Each app therefore calls this first of all
+ * ([LimitedKeyConverter.installAtStart]). From then on it is the one that DSS and PDFBox find, and nothing is
+ * exchanged.
  */
 internal fun installLimitedProvider(): BouncyCastleProvider {
 	if (Security.getProvider(limitedProvider.name) !== limitedProvider) {

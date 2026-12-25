@@ -81,12 +81,16 @@ class LimitedKeyConverter(
 		}
 
 		/**
-		 * Tell BouncyCastle the most bits a modulus may have, for the keys it reads outside a document operation,
-		 * unless whoever runs the app has set a limit. Call this once when the app starts.
+		 * Prepare BouncyCastle once when an app starts, before anything uses DSS, PDFBox or the key of a token.
+		 *
+		 * This tells it the most bits a modulus may have, for the keys it reads outside a document operation, unless
+		 * whoever runs the app has set a limit. And it does what [install] does while nothing uses a provider yet, so
+		 * that nothing has to be exchanged later (see [installLimitedProvider]).
 		 */
-		fun limitModulusSizes() {
+		fun installAtStart() {
 			MODULUS_PROPERTIES.filter { System.getProperty(it) == null }
 				.forEach { System.setProperty(it, MAX_MODULUS_BITS.toString()) }
+			install()
 		}
 
 		/**
