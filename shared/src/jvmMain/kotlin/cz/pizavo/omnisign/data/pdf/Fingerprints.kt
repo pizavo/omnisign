@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.pdf
 
+import cz.pizavo.omnisign.data.repository.DocumentWork
 import org.apache.pdfbox.cos.COSArray
 import org.apache.pdfbox.cos.COSBase
 import org.apache.pdfbox.cos.COSDictionary
@@ -21,11 +22,15 @@ import java.util.IdentityHashMap
  * What was read of a stream, and of a resource such as a font, is kept, since the pages of a document share them. The
  * objects of another state of the document are others, so they need [Fingerprints] of their own.
  *
+ * Whatever is added and whatever is read of a stream counts towards the computing time of the document, as many
+ * annotations can share one look that takes long to go through.
+ *
  * @param isEnabled Whether the document shows the contents of a layer. A layer that is switched on or off has another
  *   fingerprint, and so does all that refers to it.
  */
 internal class Fingerprints(private val isEnabled: (PDOptionalContentGroup) -> Boolean) {
 
+	private val work = DocumentWork.current()
 	private val streams = IdentityHashMap<COSStream, ByteArray>()
 	private val resources = IdentityHashMap<COSBase?, String>()
 
@@ -113,8 +118,9 @@ internal class Fingerprints(private val isEnabled: (PDOptionalContentGroup) -> B
 	/** Add [text] and its length. */
 	private fun MessageDigest.add(text: String) = add(text.encodeToByteArray())
 
-	/** Add [bytes] and how many there are. */
+	/** Add [bytes] and how many there are. Everything that is added passes here. */
 	private fun MessageDigest.add(bytes: ByteArray) {
+		work?.step()
 		update("${bytes.size}:".encodeToByteArray())
 		update(bytes)
 	}
@@ -124,7 +130,10 @@ internal class Fingerprints(private val isEnabled: (PDOptionalContentGroup) -> B
 		val digest = MessageDigest.getInstance(ALGORITHM)
 		stream.createRawInputStream().use { input ->
 			val buffer = ByteArray(BUFFER_SIZE)
-			generateSequence { input.read(buffer).takeIf { it >= 0 } }.forEach { digest.update(buffer, 0, it) }
+			generateSequence { input.read(buffer).takeIf { it >= 0 } }.forEach { size ->
+				work?.step()
+				digest.update(buffer, 0, size)
+			}
 		}
 		digest.digest()
 	}

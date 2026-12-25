@@ -506,7 +506,8 @@ but for the few bytes that show that an empty signature field had no look. A loo
 every program would read it that way: one with odd filters, damaged data or a comment that is not known
 counts like any other. So documents of any number of pages are compared, where DSS stops at ten. In
 return a page that was written anew and looks the same counts as changed, and so does one that cannot be
-read.
+read. Annotations can share what takes long to go through, so the comparison asks the `DocumentWork`
+too, for each object, piece of a stream and field above another. `CostlyPagesTest` checks that.
 
 ## How a DSS warning becomes a sentence
 
