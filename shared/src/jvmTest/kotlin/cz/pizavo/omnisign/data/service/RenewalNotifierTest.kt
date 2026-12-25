@@ -262,6 +262,36 @@ class RenewalNotifierTest : FunSpec({
 		verify(exactly = 0) { notificationService.notify(any(), any(), any()) }
 	}
 
+	test("announces newly lost signatures by a notification of their own, in every language") {
+		val titles = mutableListOf<String>()
+		val bodies = mutableListOf<String>()
+		val result = RenewBatchResult(
+			jobs = listOf(
+				RenewJobResult(name = "job", newlyUnrecoverable = 1, newlyLostSignatures = 2, notify = true),
+				RenewJobResult(name = "silent", newlyLostSignatures = 1, notify = false),
+				RenewJobResult(name = "calm", notify = true),
+			),
+		)
+
+		listOf(notifier, czechNotifier, slovakNotifier).forEach { it.notify(result) }
+
+		verify(exactly = 6) {
+			notificationService.notify(capture(titles), capture(bodies), eq(NotificationUrgency.CRITICAL))
+		}
+		titles.filterIndexed { index, _ -> index % 2 == 1 } shouldBe listOf(
+			"OmniSign — Signatures can no longer be preserved: job",
+			"OmniSign – Podpisy již nelze uchovat: job",
+			"OmniSign – Podpisy už nemožno uchovať: job",
+		)
+		bodies.filterIndexed { index, _ -> index % 2 == 1 }.zip(
+			listOf(
+				"2 signature(s) passed the deadline",
+				"platnosti podpisového certifikátu: 2.",
+				"platnosti podpisového certifikátu: 2.",
+			),
+		).forEach { (body, part) -> body shouldContain part }
+	}
+
 	test("sends a single critical staleness notification when renewal has gone too long without success") {
 		notifier.notify(RenewBatchResult(stalenessAlert = StalenessAlert(daysWithoutSuccess = 21)))
 		verify(exactly = 1) {

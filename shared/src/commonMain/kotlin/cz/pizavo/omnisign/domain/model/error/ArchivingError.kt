@@ -36,6 +36,26 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 	) : ArchivingError
 
 	/**
+	 * The extension was refused because the level asked for would add nothing to the document.
+	 */
+	data class TargetLevelNotHigher(
+		override val text: LocalizableText,
+		override val details: String? = null,
+		override val cause: Throwable? = null,
+	) : ArchivingError
+
+	/**
+	 * The extension to B-T was refused because its timestamp would leave a signature that holds long-term
+	 * validation data without all of the data it then needs, and so below B-LT. An extension to B-LT or
+	 * B-LTA adds that data.
+	 */
+	data class LongTermDataLost(
+		override val text: LocalizableText,
+		override val details: String? = null,
+		override val cause: Throwable? = null,
+	) : ArchivingError
+
+	/**
 	 * The timestamp server could not be reached or returned an error during extension.
 	 *
 	 * @property kind How the request failed, or `null` when the caller did not classify it. A batch
@@ -91,11 +111,44 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 		override val cause: Throwable? = null,
 	) : ArchivingError
 
+	/**
+	 * The document would take up more memory than one document may, for what it unpacks to or for the
+	 * number of its objects, so it was neither extended nor inspected.
+	 */
+	data class OversizedDocument(
+		override val text: LocalizableText,
+		override val details: String? = null,
+		override val cause: Throwable? = null,
+	) : ArchivingError
+
+	/**
+	 * Checking or extending the document takes more computing time than one document may, so it was stopped. The
+	 * document is at fault: it holds far more certificates, revocation data, signatures or references than an
+	 * honest one does.
+	 */
+	data class DocumentTooCostly(
+		override val text: LocalizableText,
+		override val details: String? = null,
+		override val cause: Throwable? = null,
+	) : ArchivingError
+
 	companion object {
 
-		/** Extension target level is not higher than the document's current level. */
-		fun targetLevelNotHigher(): ExtensionFailed =
-			ExtensionFailed(LocalizableText.of(MessageKey.ARCHIVING_TARGET_LEVEL_NOT_HIGHER))
+		/** Checking or extending the document takes more computing time than one document may. */
+		fun documentTooCostly(details: String? = null, cause: Throwable? = null): DocumentTooCostly =
+			DocumentTooCostly(LocalizableText.of(MessageKey.DOCUMENT_TOO_COSTLY), details, cause)
+
+		/** Extension to B-B was asked for, the level every signature has at least. */
+		fun targetLevelNotHigher(): TargetLevelNotHigher =
+			TargetLevelNotHigher(LocalizableText.of(MessageKey.ARCHIVING_TARGET_LEVEL_NOT_HIGHER))
+
+		/** Every signature of the document is above the extension's target level already. */
+		fun signaturesAboveTarget(cause: Throwable? = null): TargetLevelNotHigher =
+			TargetLevelNotHigher(LocalizableText.of(MessageKey.ARCHIVING_SIGNATURES_ABOVE_TARGET), cause = cause)
+
+		/** The timestamp of an extension to B-T takes long-term validation data away from a signature that had some. */
+		fun longTermDataLost(cause: Throwable? = null): LongTermDataLost =
+			LongTermDataLost(LocalizableText.of(MessageKey.ARCHIVING_LONG_TERM_DATA_LOST), cause = cause)
 
 		/** Extension to [targetLevel] needs a timestamp server, but none is configured. */
 		fun timestampServerRequired(targetLevel: String): ExtensionFailed =
@@ -104,6 +157,10 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 		/** The input PDF is encrypted or password-protected. */
 		fun pdfEncrypted(details: String? = null, cause: Throwable? = null): EncryptedDocument =
 			EncryptedDocument(LocalizableText.of(MessageKey.ARCHIVING_PDF_ENCRYPTED), details, cause)
+
+		/** The document would take up more memory than one document may. */
+		fun unpacksTooLarge(): OversizedDocument =
+			OversizedDocument(LocalizableText.of(MessageKey.DOCUMENT_UNPACKS_TOO_LARGE))
 
 		/** The input is not a valid PDF or could not be parsed. */
 		fun malformedPdf(details: String? = null, cause: Throwable? = null): MalformedDocument =

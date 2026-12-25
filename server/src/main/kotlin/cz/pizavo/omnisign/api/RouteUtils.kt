@@ -7,7 +7,9 @@ import cz.pizavo.omnisign.api.exception.FileTooLargeException
 import cz.pizavo.omnisign.api.exception.FormFieldsTooLargeException
 import cz.pizavo.omnisign.api.exception.MalformedMultipartException
 import cz.pizavo.omnisign.api.exception.MultipleFilePartsException
+import cz.pizavo.omnisign.api.exception.RequestTooSlowException
 import cz.pizavo.omnisign.api.exception.TooManyPartsException
+import cz.pizavo.omnisign.api.exception.UploadTooSlowException
 import cz.pizavo.omnisign.api.model.FilePartData
 import cz.pizavo.omnisign.api.model.FormFieldData
 import cz.pizavo.omnisign.api.model.responses.ApiError
@@ -41,7 +43,7 @@ const val MAX_MULTIPART_PARTS = 32
  * The largest request body the server accepts when a file may be up to [maxFileSize] bytes:
  * [maxFileSize] plus [FORM_FIELDS_ALLOWANCE] for the form fields that come with the file.
  *
- * The server holds every request body to it (see
+ * The server holds every multipart body to it, and any other to much less (see
  * [configureRequestBodyLimit][cz.pizavo.omnisign.plugins.configureRequestBodyLimit]).
  */
 fun requestBodyLimit(maxFileSize: Long): Long =
@@ -71,6 +73,7 @@ fun requestBodyLimit(maxFileSize: Long): Long =
  * @throws FileTooLargeException If the file part exceeds [maxFileSize].
  * @throws MultipleFilePartsException If more than one file part is present.
  * @throws TooManyPartsException If the request carries more than [MAX_MULTIPART_PARTS] parts.
+ * @throws UploadTooSlowException If the body stops arriving, or arrives too slowly.
  * @throws PayloadTooLargeException If the request body exceeds [requestBodyLimit].
  */
 suspend fun RoutingCall.receiveParts(maxFileSize: Long): List<Any> {
@@ -100,6 +103,26 @@ private fun RoutingCall.multipartBoundary(): String {
 	return contentType.parameter("boundary")
 		?: throw MalformedMultipartException("The multipart Content-Type names no boundary.")
 }
+
+/**
+ * Read the JSON object in the request's body, for a route that can also be called without one.
+ *
+ * A body that did not arrive in time is no missing one: nobody knows what it would have said, so the
+ * route must not answer as if the client had sent nothing. Ktor hides the reason in the cause of a
+ * [BadRequestException] once some of the body has arrived.
+ *
+ * @return The object, or `null` when the request has no body or one that holds no such object, that
+ *   is no JSON or that is larger than the server takes.
+ * @throws RequestTooSlowException If the body did not arrive whole in the time it has (see
+ *   [configureRequestBodyLimit][cz.pizavo.omnisign.plugins.configureRequestBodyLimit]).
+ */
+internal suspend inline fun <reified T : Any> RoutingCall.receiveJsonOrNull(): T? =
+	try {
+		receive<T>()
+	} catch (e: Exception) {
+		generateSequence<Throwable>(e) { it.cause }.firstOrNull { it is RequestTooSlowException }?.let { throw it }
+		null
+	}
 
 /**
  * Delete the temp files backing every [FilePartData] in [this] list, ignoring individual
@@ -163,7 +186,7 @@ suspend fun RoutingCall.requireKnownProfile(profileName: String?, appConfig: App
  * Check that the request does not name a profile in its query string and, if it does, respond with
  * `400 Bad Request` and an [ApiError] with code `PROFILE_IN_QUERY`. An operation reads its profile
  * only from the `profile` form field, so it would otherwise leave such a profile out and run on the
- * global defaults. The check reads no body, so an operation makes it before [receiveParts], and the
+ * global defaults. The check reads no body, so [documentPost] makes it before [receiveParts], and the
  * upload of a refused request is never stored.
  *
  * @return `true` if the query string names no profile, and the handler may proceed; `false` if the
@@ -218,6 +241,29 @@ fun <E : Enum<E>> parseEnumField(
 			error = errorCode,
 			message = "Unknown value for field '$fieldName': $name. " +
 				"Valid values: ${entries.joinToString { it.name }}.",
+		).left()
+}
+
+/**
+ * Read a multipart field that is `true` or `false`, as [parseEnumField] reads the name of an enum: the
+ * value is trimmed and matched case-insensitively.
+ *
+ * A missing or blank field says nothing, so the caller's default applies. Any other value, such as `yes`
+ * or `1`, is an error to answer with `400 BadRequest`, and never counts as `false`: the caller meant to
+ * ask for something.
+ *
+ * @param parts Collected multipart parts from [receiveParts].
+ * @param fieldName Form field name to read.
+ * @param errorCode [ApiError.error] code to use for any other value.
+ * @return The value, `null` when the field says nothing, or the error to answer with.
+ */
+fun parseBooleanField(parts: List<Any>, fieldName: String, errorCode: String): Either<ApiError, Boolean?> {
+	val value = extractTextField(parts, fieldName)?.trim().orEmpty()
+	if (value.isEmpty()) return null.right()
+	return value.lowercase().toBooleanStrictOrNull()?.right()
+		?: ApiError(
+			error = errorCode,
+			message = "Unknown value for field '$fieldName': $value. Valid values: true, false.",
 		).left()
 }
 

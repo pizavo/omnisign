@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.plugins
 
 import cz.pizavo.omnisign.api.model.responses.ApiError
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.inspectors.forAll
 import io.kotest.matchers.shouldBe
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
@@ -30,19 +31,21 @@ import kotlin.time.toJavaDuration
 /**
  * Verifies that [configureRequestBodyLimit] holds request bodies to its limit whether or not they
  * declare a length: a body that declares more is refused before the route reads any of it, a chunked
- * one fails once it passes the limit, and both are answered with `413 PAYLOAD_TOO_LARGE`. A call
- * whose route reads only part of its body still completes, with nothing left reading the body.
+ * one fails once it passes the limit, and both are answered with `413 PAYLOAD_TOO_LARGE`. A body that
+ * is no multipart one may be much smaller only. A call whose route reads only part of its body still
+ * completes, with nothing left reading the body.
  */
 class RequestBodyLimitTest : FunSpec({
 
 	/**
-	 * Install the limit of [LIMIT] bytes in front of a route `/length`, which answers with the length of the
-	 * body, and a route `/unread`, which answers without reading the body.
+	 * Install a limit of [uploads] bytes for multipart bodies, and the limit there is for others, in front of a
+	 * route `/length`, which answers with the length of the body, and a route `/unread`, which answers without
+	 * reading the body.
 	 */
-	fun ApplicationTestBuilder.limitedApp() {
+	fun ApplicationTestBuilder.limitedApp(uploads: Long = LIMIT) {
 		application {
 			configureSerialization()
-			configureRequestBodyLimit(LIMIT)
+			configureRequestBodyLimit(uploads)
 			configureStatusPages()
 			routing {
 				post("/length") { call.respondText(call.receiveText().length.toString()) }
@@ -63,7 +66,7 @@ class RequestBodyLimitTest : FunSpec({
 	test("a body as large as the limit is received whole") {
 		testApplication {
 			limitedApp()
-			val response = client.post("/length") { setBody("a".repeat(LIMIT.toInt())) }
+			val response = client.post("/length") { setBody(upload(LIMIT.toInt())) }
 			response.status shouldBe HttpStatusCode.OK
 			response.bodyAsText() shouldBe LIMIT.toString()
 		}
@@ -72,7 +75,7 @@ class RequestBodyLimitTest : FunSpec({
 	test("a body that declares more than the limit is refused before the route reads any of it") {
 		testApplication {
 			limitedApp()
-			client.post("/unread") { setBody("a".repeat(LIMIT.toInt() + 1)) }.shouldBePayloadTooLarge()
+			client.post("/unread") { setBody(upload(LIMIT.toInt() + 1)) }.shouldBePayloadTooLarge()
 		}
 	}
 
@@ -92,10 +95,56 @@ class RequestBodyLimitTest : FunSpec({
 		}
 	}
 
+	test("a body that is no multipart one is held to 64 KiB, however large an upload may be") {
+		testApplication {
+			limitedApp(uploads = 4L * SMALL_BODY_BYTES)
+			val types = listOf(ContentType.Application.Json, ContentType.Text.Plain, ContentType.Application.FormUrlEncoded)
+
+			types.forEach { type ->
+				client.post("/length") { setBody(chunked(SMALL_BODY_BYTES, type)) }
+					.bodyAsText() shouldBe SMALL_BODY_BYTES.toString()
+				client.post("/length") { setBody(chunked(SMALL_BODY_BYTES + 1, type)) }.shouldBePayloadTooLarge()
+				client.post("/unread") {
+					setBody(ByteArrayContent(ByteArray(SMALL_BODY_BYTES + 1), type))
+				}.shouldBePayloadTooLarge()
+			}
+			client.post("/unread") { setBody(ByteArrayContent(ByteArray(SMALL_BODY_BYTES + 1))) }.shouldBePayloadTooLarge()
+			client.post("/length") { setBody(chunked(4 * SMALL_BODY_BYTES)) }
+				.bodyAsText() shouldBe (4 * SMALL_BODY_BYTES).toString()
+		}
+	}
+
+	test("of several content types in one header the last one says whether a body is an upload, as for Ktor") {
+		testApplication {
+			limitedApp(uploads = 4L * SMALL_BODY_BYTES)
+
+			/** The status of the answer to a body of more than 64 KiB whose `Content-Type` header is [type] as it stands. */
+			suspend fun answerTo(type: String): HttpStatusCode = client.post("/length") {
+				setBody(
+					object : OutgoingContent.ByteArrayContent() {
+						override val headers = headersOf(HttpHeaders.ContentType, type)
+
+						override fun bytes(): ByteArray = ByteArray(SMALL_BODY_BYTES + 1)
+					}
+				)
+			}.status
+
+			listOf(
+				"multipart/form-data" to HttpStatusCode.OK,
+				" Multipart/Mixed; boundary=a" to HttpStatusCode.OK,
+				"application/json, multipart/form-data" to HttpStatusCode.OK,
+				"multipart/form-data, application/json" to HttpStatusCode.PayloadTooLarge,
+				"multipart/x;q=1, text/plain" to HttpStatusCode.PayloadTooLarge,
+				"multipart" to HttpStatusCode.BadRequest,
+				"multipart/" to HttpStatusCode.BadRequest,
+			).forAll { (type, answer) -> answerTo(type) shouldBe answer }
+		}
+	}
+
 	test("on Netty, a call whose route reads only the start of its body completes") {
 		val callJob = CompletableDeferred<Job>()
 		val server = embeddedServer(Netty, port = 0, host = "127.0.0.1") {
-			configureRequestBodyLimit(PARTLY_READ_LIMIT)
+			configureRequestBodyLimit(PARTLY_READ_LIMIT, maxSmallBytes = PARTLY_READ_LIMIT)
 			routing {
 				post("/first-byte") {
 					callJob.complete(call.coroutineContext.job)
@@ -123,15 +172,21 @@ class RequestBodyLimitTest : FunSpec({
 }) {
 	companion object {
 
-		/** The body limit the test application installs, in bytes. */
+		/** The limit for multipart bodies the test application installs unless a test sets another, in bytes. */
 		private const val LIMIT = 4096L
 
+		/** The most a body of any other kind may have, in bytes. */
+		private const val SMALL_BODY_BYTES = 64 * 1024
+
 		/**
-		 * A body of [size] bytes that declares no length, so the client sends it chunked, written in
-		 * small pieces the way a streaming upload arrives.
+		 * A body of [size] bytes of the given [type] that declares no length, so the client sends it
+		 * chunked, written in small pieces the way a streaming upload arrives.
 		 */
-		fun chunked(size: Int): OutgoingContent = object : OutgoingContent.WriteChannelContent() {
-			override val contentType = ContentType.Text.Plain
+		fun chunked(
+			size: Int,
+			type: ContentType = ContentType.MultiPart.FormData,
+		): OutgoingContent = object : OutgoingContent.WriteChannelContent() {
+			override val contentType = type
 
 			override suspend fun writeTo(channel: ByteWriteChannel) {
 				val piece = ByteArray(PIECE_BYTES) { 'a'.code.toByte() }
@@ -143,6 +198,10 @@ class RequestBodyLimitTest : FunSpec({
 				}
 			}
 		}
+
+		/** A multipart body of [size] bytes that declares its length. */
+		fun upload(size: Int): OutgoingContent =
+			TextContent("a".repeat(size), ContentType.MultiPart.FormData)
 
 		/** Size in bytes of each piece [chunked] writes. */
 		private const val PIECE_BYTES = 512

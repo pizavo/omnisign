@@ -393,6 +393,9 @@ class ValidationReportTextTest : FunSpec({
 			errors = listOf(LocalizableText.Literal(forge)),
 			warnings = listOf(LocalizableText.Literal(forge)),
 			infos = listOf(forge),
+			qualificationErrors = listOf(forge),
+			qualificationWarnings = listOf(forge),
+			qualificationInfos = listOf(forge),
 			chain = listOf(link),
 		)
 		val forgedSignature = SignatureValidationResult(

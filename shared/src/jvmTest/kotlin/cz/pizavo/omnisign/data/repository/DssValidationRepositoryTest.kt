@@ -40,6 +40,8 @@ import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.e2e.TestPki
 import eu.europa.esig.dss.alert.StatusAlert
 import eu.europa.esig.dss.alert.status.ObjectStatus
+import eu.europa.esig.dss.detailedreport.jaxb.XmlConclusion
+import eu.europa.esig.dss.detailedreport.jaxb.XmlMessage
 import eu.europa.esig.dss.detailedreport.jaxb.XmlTimestamp
 import eu.europa.esig.dss.detailedreport.jaxb.XmlValidationTimestampQualification
 import eu.europa.esig.dss.enumerations.DigestAlgorithm
@@ -113,6 +115,7 @@ import java.util.Locale
 import java.util.Properties
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.writeText
+import kotlin.time.Duration
 
 /**
  * Verifies the critical invariants of [DssServiceFactory] and [DssValidationRepository]
@@ -154,7 +157,8 @@ import kotlin.io.path.writeText
  * cannot be read, or gives only a part of what it holds, vouches for nothing, and the report says so once,
  * in its notices.
  *
- * A timestamp's qualification is the short name DSS gives it, and missing when DSS could not tell.
+ * A timestamp's qualification is the short name DSS gives it, and missing when DSS could not tell. The reasons DSS
+ * gives for it are the timestamp's, each once, whether it stands inside a signature or beside one.
  *
  * A raw report DSS cannot write is missing from the report, which keeps its verdict, and logged.
  */
@@ -253,7 +257,7 @@ class DssValidationRepositoryTest : FunSpec({
 		}
 	}
 
-	test("validateDocument returns InvalidDocument, with DSS's reason, for a document that is not a PDF") {
+	test("validateDocument returns InvalidDocument, with the reason, for a document that is not a PDF") {
 		mapOf(
 			"text.pdf" to "this is not a PDF".encodeToByteArray(),
 			"empty.pdf" to ByteArray(0),
@@ -262,6 +266,7 @@ class DssValidationRepositoryTest : FunSpec({
 			"keystore.pdf" to DssValidationRepositoryTest::class.java.getResourceAsStream("/e2e/signer.test.p12")
 				.shouldNotBeNull().readBytes(),
 			"late-header.pdf" to "junk\n".encodeToByteArray() + unsignedPdf("late-header-source.pdf").readBytes(),
+			"signature.p7m" to CostlyDocuments().signatureFile(timestamps = 1),
 		).forEach { (name, bytes) ->
 			withClue(name) {
 				val error = repository.validateDocument(ValidationParameters(inputBytes = bytes, inputName = name))
@@ -913,6 +918,44 @@ class DssValidationRepositoryTest : FunSpec({
 		shownFor(null).shouldBeNull()
 	}
 
+	test("a timestamp that is no qualified one says why, once, inside a signature and beside it") {
+		val timestamps = listOf(
+			converted(dssReports(signedPdf(timestamps = offlineTsp))).signatures.single().timestamps.single(),
+			converted(dssReports(timestampedPdf())).timestamps.single(),
+		)
+		val reason = "Unable to build a certificate chain up to a trusted list!"
+		timestamps.forAll { timestamp ->
+			timestamp.qualification.shouldBeNull()
+			timestamp.qualificationErrors.count { it == reason } shouldBe 1
+			timestamp.qualificationErrors shouldBe timestamp.qualificationErrors.distinct()
+			(timestamp.errors + timestamp.warnings).map { it.english() } shouldNotContain reason
+			timestamp.infos shouldNotContain reason
+		}
+	}
+
+	test("what DSS says of a timestamp's qualification is read by its kind, and apart from its validation") {
+		/** A message of DSS that reads [text]. */
+		fun message(text: String): XmlMessage = XmlMessage().apply { value = text }
+
+		val reports = dssReports(timestampedPdf())
+		reports.detailedReportJaxb.signatureOrTimestampOrEvidenceRecord.filterIsInstance<XmlTimestamp>().single()
+			.validationTimestampQualification = XmlValidationTimestampQualification().apply {
+			timestampQualification = TimestampQualification.TSA
+			conclusion = XmlConclusion().apply {
+				errors += message("It is not granted.")
+				errors += message("It is not granted.")
+				warnings += message("The list is old.")
+				infos += message("The list is from 2026.")
+			}
+		}
+
+		val timestamp = converted(reports).timestamps.single()
+
+		timestamp.qualificationErrors shouldBe listOf("It is not granted.")
+		timestamp.qualificationWarnings shouldBe listOf("The list is old.")
+		timestamp.qualificationInfos shouldBe listOf("The list is from 2026.")
+	}
+
 	/** The lines [DssValidationRepository] logs while [action] runs. */
 	suspend fun logged(action: suspend () -> Unit): List<String> {
 		val logger = LoggerFactory.getLogger("cz.pizavo.omnisign.data.repository.DssValidationRepository") as Logger
@@ -1060,6 +1103,21 @@ class DssValidationRepositoryTest : FunSpec({
 		)
 		offlineRepository.extractRawReports(reports, setOf(RawReportFormat.XML_DIAGNOSTIC)).keys shouldBe
 			setOf(RawReportFormat.XML_DIAGNOSTIC)
+	}
+
+	test("the report and each raw report are made only while the time for the document is not used up") {
+		val signed = dssReports(signedPdf())
+		val timestamped = dssReports(timestampedPdf())
+		val raw = mockk<Reports> { every { xmlSimpleReport } returns "<SimpleReport/>" }
+
+		/** Whether [make] ends an operation whose time is used up. */
+		fun isRefused(make: () -> Unit): Boolean = runCatching {
+			DocumentWork(DocumentWorkLimits(Duration.ZERO), WorkClock()).run(make)
+		}.exceptionOrNull() is DocumentTooCostlyError
+
+		isRefused { converted(signed) } shouldBe true
+		isRefused { converted(timestamped) } shouldBe true
+		isRefused { offlineRepository.extractRawReports(raw, setOf(RawReportFormat.XML_SIMPLE)) } shouldBe true
 	}
 
 	test("a disabled hash algorithm is warned of on a signature that uses it, whichever algorithm it is") {

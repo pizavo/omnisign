@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.e2e
 
 import org.bouncycastle.asn1.ASN1GeneralizedTime
 import org.bouncycastle.asn1.ASN1ObjectIdentifier
+import org.bouncycastle.asn1.ocsp.OCSPObjectIdentifiers
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.AccessDescription
 import org.bouncycastle.asn1.x509.AuthorityInformationAccess
@@ -12,6 +13,7 @@ import org.bouncycastle.asn1.x509.DistributionPoint
 import org.bouncycastle.asn1.x509.DistributionPointName
 import org.bouncycastle.asn1.x509.ExtendedKeyUsage
 import org.bouncycastle.asn1.x509.Extension
+import org.bouncycastle.asn1.x509.Extensions
 import org.bouncycastle.asn1.x509.GeneralName
 import org.bouncycastle.asn1.x509.GeneralNames
 import org.bouncycastle.asn1.x509.KeyPurposeId
@@ -220,6 +222,7 @@ class TestPki(
 	 * @param thisUpdate When the response claims its status was known to be correct.
 	 * @param nextUpdate When newer status information will be available.
 	 * @param responder A certificate the CA issued to sign responses in its place, and its key.
+	 * @param archiveCutoff Since when the responder answers for certificates that have expired, when it says so.
 	 * @return The DER encoding of the response, as an OCSP responder would send it.
 	 */
 	fun buildOcspResponse(
@@ -228,13 +231,19 @@ class TestPki(
 		thisUpdate: Date,
 		nextUpdate: Date,
 		responder: Leaf? = null,
+		archiveCutoff: Date? = null,
 	): ByteArray {
 		val caHolder = JcaX509CertificateHolder(caCert)
 		val signerHolder = responder?.let { JcaX509CertificateHolder(it.certificate) } ?: caHolder
 		val signer = JcaContentSignerBuilder(SIGNATURE_ALGORITHM).setProvider(BC).build(responder?.privateKey ?: caKey)
 		val digestCalculator = JcaDigestCalculatorProviderBuilder().setProvider(BC).build().get(CertificateID.HASH_SHA1)
+		val extensions = archiveCutoff?.let {
+			Extensions(Extension(OCSPObjectIdentifiers.id_pkix_ocsp_archive_cutoff, false, ASN1GeneralizedTime(it).encoded))
+		}
 		val basic = BasicOCSPRespBuilder(RespID(signerHolder.subject))
-			.addResponse(CertificateID(digestCalculator, caHolder, certificate.serialNumber), status, thisUpdate, nextUpdate)
+			.addResponse(
+				CertificateID(digestCalculator, caHolder, certificate.serialNumber), status, thisUpdate, nextUpdate, extensions,
+			)
 			.build(signer, arrayOf(signerHolder), thisUpdate)
 		return OCSPRespBuilder().build(OCSPRespBuilder.SUCCESSFUL, basic).encoded
 	}

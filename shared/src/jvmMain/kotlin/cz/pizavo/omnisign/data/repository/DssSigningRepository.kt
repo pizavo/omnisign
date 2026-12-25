@@ -110,6 +110,7 @@ class DssSigningRepository(
 	private val signingKeyExpirationChecker: SigningKeyExpirationChecker,
 	private val listingLimit: TokenListingLimit<List<CertificateEntry>?> = TokenListingLimit(),
 	private val libraryNames: SunPkcs11LibraryNames = SunPkcs11LibraryNames(),
+	private val workLimits: DocumentWorkLimits = DocumentWorkLimits.FOR_ANYONES_DOCUMENTS,
 ) : SigningRepository {
 	
 	private var discoveredTokens: List<TokenInfo> = emptyList()
@@ -189,12 +190,29 @@ class DssSigningRepository(
 	 * remedy when the server refused the hash algorithm it is set to. Without a timestamp server in
 	 * the resolved configuration no failure is blamed on one, as none can have caused it.
 	 *
+	 * Fails with [SigningError.OversizedDocument] when the document's streams unpack to too much data (see
+	 * [withinUnpackingLimits]).
+	 *
+	 * Fails with [SigningError.DocumentTooCostly] when the document takes more computing time than
+	 * [workLimits] allow (see [DocumentWork]): the signature itself takes little, but DSS reads the signatures
+	 * the document already carries, and at B-LT and B-LTA checks their certificates to embed what they need.
+	 *
 	 * An exception that stops a signature whose caller was cancelled by then, such as the one a login given up
 	 * on the token's PIN pad ends with, ends it cancelled rather than with an error, and so does finding no key
 	 * by then, as when its PIN dialog was closed without a PIN.
 	 */
+	override suspend fun signDocument(parameters: SigningParameters): OperationResult<SigningResult> =
+		withinWorkLimits(workLimits, { SigningError.documentTooCostly(details = it.message, cause = it) }) {
+			withinUnpackingLimits(parameters.inputBytes.size.toLong(), SigningError.unpacksTooLarge()) {
+				sign(parameters)
+			}
+		}
+
+	/**
+	 * Do what [signDocument] describes, except for the limits on what the document unpacks to.
+	 */
 	@Suppress("TooGenericExceptionCaught", "CyclomaticComplexMethod", "LongMethod", "ReturnCount")
-	override suspend fun signDocument(parameters: SigningParameters): OperationResult<SigningResult> {
+	private suspend fun sign(parameters: SigningParameters): OperationResult<SigningResult> {
 		var tsaUrl: String? = null
 		var tsaHashAlgorithm: HashAlgorithm? = null
 		return try {
@@ -1656,7 +1674,7 @@ class DssSigningRepository(
 				null
 			}
 
-			AlgorithmStatus.VALID -> null
+			AlgorithmStatus.VALID, AlgorithmStatus.EXPIRED_SILENT -> null
 		}
 	}
 

@@ -6,6 +6,7 @@ import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.ades.policy.AdESPolicy
 import cz.pizavo.omnisign.data.file.isReadableDataFile
+import cz.pizavo.omnisign.data.pdf.PageComparison
 import cz.pizavo.omnisign.data.trust.certFingerprint
 import cz.pizavo.omnisign.data.util.extractCertificateDetails
 import cz.pizavo.omnisign.data.util.readableDistinguishedName
@@ -138,6 +139,7 @@ class DssValidationRepository(
 	private val trustStore: TrustStore,
 	private val warningSanitizer: DssWarningSanitizer,
 	private val documentInputErrorDetector: DocumentInputErrorDetector,
+	private val workLimits: DocumentWorkLimits = DocumentWorkLimits.FOR_ANYONES_DOCUMENTS,
 ) : ValidationRepository {
 	
 	private val adeSPolicy = AdESPolicy()
@@ -195,15 +197,23 @@ class DssValidationRepository(
 	 * the document is read, instead of a report made under the default policy.
 	 *
 	 * A document that is not a PDF, or is one that cannot be read, gives a
-	 * [ValidationError.InvalidDocument] (see [DocumentInputErrorDetector.isUnreadable]).
+	 * [ValidationError.InvalidDocument] (see [DocumentInputErrorDetector.isUnreadable]), and one whose streams unpack
+	 * to too much data a [ValidationError.OversizedDocument] (see [withinUnpackingLimits]).
+	 *
+	 * A document that takes more computing time than [workLimits] allow gives a
+	 * [ValidationError.DocumentTooCostly] (see [DocumentWork]).
 	 *
 	 * A JVM [Error], which [Either.catch] lets pass, is returned as a [ValidationError] (see [loggedDetailsOf]).
 	 */
 	override suspend fun validateDocument(parameters: ValidationParameters): OperationResult<ValidationReport> =
-		try {
-			validate(parameters)
-		} catch (e: Error) {
-			ValidationError.validationFailed(details = loggedDetailsOf(e), cause = e).left()
+		withinWorkLimits(workLimits, { ValidationError.documentTooCostly(details = it.message, cause = it) }) {
+			withinUnpackingLimits(parameters.inputBytes.size.toLong(), ValidationError.unpacksTooLarge()) {
+				try {
+					validate(parameters)
+				} catch (e: Error) {
+					ValidationError.validationFailed(details = loggedDetailsOf(e), cause = e).left()
+				}
+			}
 		}
 
 	/**
@@ -224,16 +234,17 @@ class DssValidationRepository(
 				parameters.resolvedConfig, storedTrust.anchors
 			) { statusAlert }
 			cv.rememberDownloads()
-			val validator = SignedDocumentValidator.fromDocument(document)
+			val comparison = PageComparison()
+			val validator = validatorFor(document, policy)
 				.apply {
 					setCertificateVerifier(cv)
 					setValidationContextExecutor(validationContextExecutor)
+					setProcessExecutor(WorkCheckingProcessExecutor())
 					setTokenExtractionStrategy(TokenExtractionStrategy.EXTRACT_CERTIFICATES_ONLY)
 					val requested = parameters.language?.let { Locale.forLanguageTag(it) } ?: Locale.getDefault()
 					setLocale(dssMessageLocale(requested))
-					if (this is PDFDocumentValidator) {
-						setPdfObjFactory(dssServiceFactory.buildPdfObjectFactory())
-					}
+					val pdf = dssServiceFactory.buildPdfObjectFactory()
+					setPdfObjFactory(pdf.apply { setPdfDifferencesFinder(comparison) })
 				}
 
 			val disabledHash = parameters.resolvedConfig?.disabledHashAlgorithms ?: emptySet()
@@ -259,7 +270,8 @@ class DssValidationRepository(
 				}
 				val report = convertReports(reports, parameters.inputName, anchorTypes, trustSourcesOf) {
 					trustedByList(reports.diagnosticData, it)
-				}
+				}.withUncompared(comparison.uncompared, reports.detailedReport)
+					.withCarriedChanges(comparison.carriedChanges)
 				return reports to report.copy(
 					signatures = report.signatures.map { sig ->
 						annotateRevocationCoverage(
@@ -512,6 +524,7 @@ class DssValidationRepository(
 		trustSourcesOf: (CertificateWrapper) -> List<CertificateTrustSource>,
 		trustedByList: (CertificateWrapper) -> Boolean,
 	): TimestampValidationResult {
+		DocumentWork.current()?.check()
 		val id = tsw.id
 		
 		var rawIndication: Indication? = simpleReport.getIndication(id)
@@ -581,6 +594,9 @@ class DssValidationRepository(
 			errors = if (policyUntrusted) errors + LocalizableText.of(MessageKey.VALIDATION_TIMESTAMP_POLICY_UNTRUSTED) else errors,
 			warnings = warnings,
 			infos = infos,
+			qualificationErrors = detailedReport.getQualificationErrors(id).map { it.value },
+			qualificationWarnings = detailedReport.getQualificationWarnings(id).map { it.value },
+			qualificationInfos = detailedReport.getQualificationInfos(id).map { it.value },
 			policyUntrusted = policyUntrusted,
 			chain = buildCertificateChain(tsw.certificateChain, trustSourcesOf),
 		)
@@ -609,6 +625,7 @@ class DssValidationRepository(
 		trustSourcesOf: (CertificateWrapper) -> List<CertificateTrustSource>,
 		trustedByList: (CertificateWrapper) -> Boolean,
 	): SignatureValidationResult {
+		DocumentWork.current()?.check()
 		val indication = when (simpleReport.getIndication(signatureId)) {
 			Indication.TOTAL_PASSED, Indication.PASSED -> ValidationIndication.TOTAL_PASSED
 			Indication.TOTAL_FAILED, Indication.FAILED -> ValidationIndication.TOTAL_FAILED
@@ -721,6 +738,7 @@ class DssValidationRepository(
 		trustSourcesOf: (CertificateWrapper) -> List<CertificateTrustSource>,
 	): List<CertificateChainLink> =
 		chain.orEmpty().mapNotNull { cert ->
+			DocumentWork.current()?.check()
 			val der = cert.binaries ?: return@mapNotNull null
 			val details = extractCertificateDetails(der)
 			CertificateChainLink(
@@ -968,6 +986,7 @@ class DssValidationRepository(
 		formats: Set<RawReportFormat>,
 	): Map<RawReportFormat, String> = buildMap {
 		for (format in formats) {
+			DocumentWork.current()?.check()
 			runCatching {
 				when (format) {
 					RawReportFormat.XML_DETAILED -> reports.xmlDetailedReport

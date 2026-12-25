@@ -101,15 +101,6 @@ interface RefreshTokenStore {
     suspend fun deleteLogin(token: String): Boolean
 
     /**
-     * Delete every refresh token issued to [userId].
-     *
-     * Used to implement "log out of all my devices" / forced-revocation flows.
-     *
-     * @return The number of rows deleted.
-     */
-    suspend fun deleteAllFor(userId: String): Int
-
-    /**
      * Delete every refresh token whose expiry is in the past, except a used one that is still
      * recognised when it comes back (see [rotate]).
      *

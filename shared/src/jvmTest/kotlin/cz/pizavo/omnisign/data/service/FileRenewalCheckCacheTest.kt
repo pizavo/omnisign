@@ -4,6 +4,7 @@ import cz.pizavo.omnisign.data.file.canMarkFiles
 import cz.pizavo.omnisign.data.file.isMarked
 import cz.pizavo.omnisign.data.file.mark
 import cz.pizavo.omnisign.data.loggedText
+import cz.pizavo.omnisign.domain.model.result.LostSignature
 import cz.pizavo.omnisign.domain.model.result.RenewalCheckCacheEntry
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
@@ -70,6 +71,7 @@ class FileRenewalCheckCacheTest : FunSpec({
 			profile = "corp",
 			profileRecorded = true,
 			algorithmDates = "ab12",
+			lostSignatures = listOf(LostSignature("S-1", "Jane", Instant.parse("2026-05-01T00:00:00Z"))),
 		)
 		val cache = FileRenewalCheckCache(cacheFile)
 
@@ -336,6 +338,7 @@ class FileRenewalCheckCacheTest : FunSpec({
 		entry.terminal shouldBe true
 		entry.profileRecorded shouldBe false
 		entry.algorithmDates.shouldBeNull()
+		entry.lostSignatures shouldBe emptyList()
 	}
 
 	test("prunes entries for files that no longer exist on load") {

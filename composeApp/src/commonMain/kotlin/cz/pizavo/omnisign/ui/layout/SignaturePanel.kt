@@ -604,11 +604,46 @@ private fun SignatureTimestampAccordion(index: Int, total: Int, timestamp: Times
             timestamp.tsaSubjectDN?.let { LabelValue(label = stringResource(Res.string.signature_label_tsa), value = it) }
             ViewFullCertificateAction(chain = timestamp.chain, trustRole = TrustedCertificateType.TSA)
 
-            MessageList(title = stringResource(Res.string.signature_label_errors), messages = timestamp.errors.localizedMessages(), color = LumoTheme.colors.error)
-            MessageList(title = stringResource(Res.string.signature_label_warnings), messages = timestamp.warnings.localizedMessages(), color = LumoTheme.colors.warning)
-            MessageList(title = stringResource(Res.string.signature_label_information), messages = timestamp.infos, color = LumoTheme.colors.textSecondary)
+            TimestampMessages(timestamp)
         }
     }
+}
+
+/**
+ * What the validation says of a [timestamp] and of its qualification, in the order a signature's messages have.
+ */
+@Composable
+private fun TimestampMessages(timestamp: TimestampValidationResult) {
+    MessageList(
+        title = stringResource(Res.string.signature_label_errors),
+        messages = timestamp.errors.localizedMessages(),
+        color = LumoTheme.colors.error,
+    )
+    MessageList(
+        title = stringResource(Res.string.signature_label_warnings),
+        messages = timestamp.warnings.localizedMessages(),
+        color = LumoTheme.colors.warning,
+    )
+    MessageList(
+        title = stringResource(Res.string.signature_label_qualification_errors),
+        messages = timestamp.qualificationErrors,
+        color = LumoTheme.colors.error,
+    )
+    MessageList(
+        title = stringResource(Res.string.signature_label_qualification_warnings),
+        messages = timestamp.qualificationWarnings,
+        color = LumoTheme.colors.warning,
+    )
+    MessageList(
+        title = stringResource(Res.string.signature_label_information),
+        messages = timestamp.infos,
+        color = LumoTheme.colors.textSecondary,
+    )
+    MessageList(
+        title = stringResource(Res.string.signature_label_qualification_information),
+        messages = timestamp.qualificationInfos,
+        color = LumoTheme.colors.textSecondary,
+    )
 }
 
 /**
@@ -672,9 +707,7 @@ private fun TimestampAccordion(
             timestamp.tsaSubjectDN?.let { LabelValue(label = stringResource(Res.string.signature_label_tsa), value = it) }
             ViewFullCertificateAction(chain = timestamp.chain, trustRole = TrustedCertificateType.TSA)
 
-            MessageList(title = stringResource(Res.string.signature_label_errors), messages = timestamp.errors.localizedMessages(), color = LumoTheme.colors.error)
-            MessageList(title = stringResource(Res.string.signature_label_warnings), messages = timestamp.warnings.localizedMessages(), color = LumoTheme.colors.warning)
-            MessageList(title = stringResource(Res.string.signature_label_information), messages = timestamp.infos, color = LumoTheme.colors.textSecondary)
+            TimestampMessages(timestamp)
         }
     }
 }

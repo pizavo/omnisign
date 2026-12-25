@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.api.routes
 import cz.pizavo.omnisign.api.DocumentOperationLimiter
 import cz.pizavo.omnisign.api.clientKey
 import cz.pizavo.omnisign.api.deleteFileParts
+import cz.pizavo.omnisign.api.documentPost
 import cz.pizavo.omnisign.api.exception.OperationException
 import cz.pizavo.omnisign.api.extractTextField
 import cz.pizavo.omnisign.api.model.FilePartData
@@ -11,8 +12,6 @@ import cz.pizavo.omnisign.api.parseEnumSetField
 import cz.pizavo.omnisign.api.preferredLanguageTag
 import cz.pizavo.omnisign.api.receiveParts
 import cz.pizavo.omnisign.api.requireKnownProfile
-import cz.pizavo.omnisign.api.requireNoQueryProfile
-import cz.pizavo.omnisign.api.requireOperation
 import cz.pizavo.omnisign.api.withShownTrustedListSources
 import cz.pizavo.omnisign.config.AllowedOperation
 import cz.pizavo.omnisign.config.ServerConfig
@@ -62,7 +61,9 @@ import org.koin.ktor.ext.inject
  * future expansion of the override pipeline cannot accidentally widen the API surface.
  *
  * The file is read and validated through the [DocumentOperationLimiter], off the engine's call
- * threads, when it is the turn of the client that sent it ([clientKey]).
+ * threads, when it is the turn of the client that sent it ([clientKey]). A request that comes while
+ * the client or the server already has as many documents here as it may is refused before its body
+ * is read ([documentPost]).
  *
  * On success the response is a JSON validation report, whose raw reports show the addresses of the
  * configured trusted lists without credentials and whose warnings name the lists' files without their
@@ -74,10 +75,7 @@ fun Route.validationRoutes() {
 	val serverConfig by inject<ServerConfig>()
 	val operationLimiter by inject<DocumentOperationLimiter>()
 
-	post("/api/v1/validate") {
-		if (!call.requireOperation(AllowedOperation.VALIDATE, serverConfig)) return@post
-		if (!call.requireNoQueryProfile()) return@post
-
+	documentPost("/api/v1/validate", AllowedOperation.VALIDATE) post@{
 		val parts = call.receiveParts(serverConfig.maxFileSize)
 
 		try {

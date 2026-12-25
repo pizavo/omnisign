@@ -66,7 +66,7 @@ class TrustedListRefreshSignalTest : FunSpec({
 		val signal = TrustedListRefreshSignal()
 		signal.lastFailure.value shouldBe null
 
-		val failure = TrustedListRefreshFailure.CustomList("My Custom List", Clock.System.now())
+		val failure = TrustedListRefreshFailure.CustomList("My Custom List", "refused", Clock.System.now())
 		signal.reportFailure(failure)
 		signal.lastFailure.value shouldBe failure
 		signal.lastRefreshAt.value shouldBe null
@@ -74,7 +74,7 @@ class TrustedListRefreshSignalTest : FunSpec({
 
 	test("markRefreshed and reportFailure are tracked independently for a mixed cycle") {
 		val signal = TrustedListRefreshSignal()
-		val failure = TrustedListRefreshFailure.EuLotl(Clock.System.now())
+		val failure = TrustedListRefreshFailure.EuLotl("offline", Clock.System.now())
 		signal.reportFailure(failure)
 
 		val refreshedAt = Clock.System.now()

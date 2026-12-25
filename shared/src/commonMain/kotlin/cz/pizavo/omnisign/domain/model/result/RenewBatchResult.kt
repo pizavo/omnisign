@@ -16,6 +16,8 @@ package cz.pizavo.omnisign.domain.model.result
  *   advancing over a condition nobody can fix.
  * @property unrecoverablePaths The files behind [unrecoverable], carried into the run record so the
  *   next run can tell which of them it has already reported.
+ * @property lostSignatures The identifiers of the lost signatures ([LostSignature]) found, by the path of
+ *   their document, carried into the run record for the same reason.
  * @property dryRun Whether this was a dry-run (no files were modified).
  * @property jobs Per-job breakdown of file outcomes.
  * @property alreadyRunning `true` when the run was skipped because another renewal process held
@@ -39,6 +41,7 @@ data class RenewBatchResult(
     val errors: Int = 0,
     val unrecoverable: Int = 0,
     val unrecoverablePaths: List<String> = emptyList(),
+    val lostSignatures: Map<String, List<String>> = emptyMap(),
     val dryRun: Boolean = false,
     val jobs: List<RenewJobResult> = emptyList(),
     val alreadyRunning: Boolean = false,

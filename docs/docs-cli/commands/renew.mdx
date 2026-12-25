@@ -31,6 +31,29 @@ Only the last row is the "wait until it is nearly expiring" case, and only it us
 buffer. The rows above it are **due immediately**: the material they need is available now and will
 not be later, so waiting only shrinks the window.
 
+A document with several signatures is as far as the lowest of them, as when a contract that was archived
+is signed again. Its step brings every signature to the level named, and none loses the one it has.
+Only the signatures that still lack something set its deadline, so an archived one whose certificate has
+expired since does no harm. An archival timestamp that is due comes first, though, whatever else the
+document needs, as the protection of the signatures it covers would end with it.
+
+A signature that is at none of the four levels, such as the plain PKCS#7 ones many programs make, counts
+as if it were at the one whose timestamps and revocation data it has, and goes through the same steps.
+
+A signature is **lost** when its certificate expired before revocation data that counts for it was
+embedded, and none can be had any more. Data its authority issued after that says nothing about it,
+unless the authority states in it that it goes on reporting on expired certificates. `renew` looks for
+such data before it gives a signature up, and looks again in the next run as long as one of the
+addresses in the certificate, that of the revocation list or of the OCSP responder, gives no answer.
+A lost signature is then set aside: the document is still renewed for the other signatures, on the dates
+that apply to them. The run that finds it says so once, naming the signer and the date, on stderr, in the
+job's log and with a notification.
+
+Two kinds of document are terminal all the same. One holds nothing but lost signatures. The other holds
+a signature that never had a timestamp (B-B) and whose certificate has expired: no timestamp can be
+added to such a document any more, not even for an archived signature beside that one, unless the
+configuration [allows expired certificates](sign#expired-certificates).
+
 An algorithm ages out on its date in the default validation policy, or on the one an
 [expiration date override](../configuration/overview#expiration-date-overrides) gives it in the job's
 profile or the global configuration, as in validation. The date counts whatever severity an expired
@@ -59,16 +82,21 @@ signature was made, so it is refreshed before the document is sealed.
 An OCSP response whose signer may not answer for the certificate, as described under
 [`validate`](../commands/validate#certificate-chain), says nothing either and is replaced as well.
 
-:::warning[The signing certificate is the deadline that cannot be extended]
-Once a signing certificate expires, its issuer stops vouching for that certificate's revocation
-status, and no acceptable revocation data for it can be obtained again — the standards forbid using
-data issued after expiry, and DSS enforces that. A document still at B-T when its signing certificate
-expires can therefore **never** reach B-LT. `renew` reports such a file as terminal (`[TERMINAL]`)
-rather than retrying it, because no later run can succeed either.
+:::warning[The signing certificate is the deadline you cannot count on extending]
+Once a signing certificate expires, its issuer may stop vouching for that certificate's revocation
+status. The standards forbid using data issued after the expiry, and DSS enforces that, unless the data
+says that it covers expired certificates too (`expiredCertsOnCRL` in a CRL, `archiveCutoff` in an
+OCSP response), which not every authority does. A document still at B-T when its signing certificate
+expires can then **never** reach B-LT. `renew` asks the authority once more, and without data that
+counts it reports the file as terminal (`[TERMINAL]`) and stops retrying it, because no later run can
+succeed either.
 
 This is why enrolling a document in a renewal job while its certificate is still valid matters, and
 why a B-T document is reported as due on its first run rather than years later when some timestamp
 approaches expiry.
+
+Where such a signature stands beside others that can be preserved, the document is renewed for those, as
+described above.
 :::
 
 Renewal is coverage-aware at B-LTA: a timestamp already sealed by a current document timestamp does
@@ -98,7 +126,9 @@ a successful run of every job does. A run of one job that fails counts as unsucc
 
 A job may decline to bring up documents that carry no long-term validation material, with
 `schedule job add --no-promote` (see [`schedule job add`](schedule#schedule-job-add-options)). Such files are
-then reported as skipped by policy, never silently ignored.
+then reported as skipped by policy, never silently ignored. One in which an archival timestamp is due,
+such as an archived contract that was signed again, is renewed all the same, or the protection the
+timestamp gives would end. As its step covers every signature, the later one is brought up with it.
 
 ## Examples
 
@@ -126,8 +156,12 @@ without the certificates you trust, and the renewal it may need would fail for t
 | `[REFRESHED]` | Stale revocation data was replaced; the document is at B-LT and will be sealed next run |
 | `[RENEWED]`   | Existing B-LTA protection was re-timestamped                                            |
 | `[SKIP]`      | Nothing was due, or the job declines this document's step                               |
-| `[TERMINAL]`  | The deadline has passed — reported once, then left alone                                |
+| `[TERMINAL]`  | The deadline has passed for the whole document — reported once, then left alone         |
 | `[ERROR]`     | The step failed; **the original file is left untouched**                                |
+
+A document that takes more than 15 minutes of [computing time](validate#computing-time) to check or
+extend is an `[ERROR]` as well, and the run goes on with the next one. No ordinary document needs that
+long, so find out where it comes from before you keep it in the archive.
 
 A dry run tags each file with the step it would take, as a renewal tags it with the step it took, and
 says what that step is:
@@ -140,9 +174,9 @@ A job's [log file](schedule#schedule-job-add-options) has the same tags with the
 be extended to: `[DRY-RUN] [PROMOTED] /archive/a.pdf — would be extended to PADES_BASELINE_LTA`.
 
 With the global `--quiet` flag, as in `omnisign --quiet renew`, a run prints only its `[ERROR]` and
-`[TERMINAL]` lines and the warnings of renewed files, each job's name above its own. It leaves out
-the other files, the summary and the notes that another run is in progress or that no job is
-configured, so a run with nothing to report prints nothing. The exit status, the
+`[TERMINAL]` lines and every file's warnings, each job's name above its own. It leaves out the other
+files, the summary and the notes that another run is in progress or that no job is configured, so a run
+with nothing to report prints nothing. The exit status, the
 [notifications](#os-notifications) and the [JSON output](#json-output) stay as they are.
 
 A renewal only overwrites a file once the output is confirmed to have delivered: the extension must
@@ -150,7 +184,9 @@ report that it embedded the revocation data the target level needs, and the leve
 the produced bytes must have reached that target. A level that cannot be established counts as not
 confirmed. Otherwise the original stays as it was and the run reports an error — replacing an archive
 with a weaker document would also reset the renewal clock, hiding the gap until the new timestamp
-itself ages.
+itself ages. In a document with several signatures, one that is lost, or that cannot be brought up
+today, does not stand in the way of the others: the output is kept when it helped them, took nothing
+from any signature, and hides no gap that a later run could still close.
 
 Terminal files are counted separately from errors, and do not make a run unsuccessful. Nothing
 failed, and treating them as failures would leave the run permanently reporting itself as broken over
@@ -163,11 +199,17 @@ in one step, so a run that fails or is stopped part way leaves the original as i
 first takes the original's owner, group and permissions, or on Windows its access control list and
 its hidden and system flags, so the people and programs that read the archive can still read it. For
 that moment the disk holds both files, so it needs room for the renewed one beside the original.
+
+On Windows, the new file also takes the mark of a document that came from the internet (its
+`Zone.Identifier` stream), by which some PDF readers open it in a protected view. Any other
+alternate data stream of the original is lost, unless the document is written in place, as described
+below.
+
 On Linux and macOS, the new file does not take the original's access control list entries, those
 that `setfacl` (or `chmod +a` on macOS) adds, nor its extended attributes, so a renewed document
-loses them unless it is written in place, as described next. On Linux, the group permissions of a
-document with such entries are their mask, the most the entries may grant, so the renewed document
-gives its owning group the mask's permissions, which may include writing.
+loses them unless it is written in place too. On Linux, the group permissions of a document with such
+entries are their mask, the most the entries may grant, so the renewed document gives its owning
+group the mask's permissions, which may include writing.
 
 A file no new file can stand in for is written in place instead, which keeps all of that: one with
 other names (hard links), which then all name the renewed document, and one whose owner the account
@@ -187,8 +229,9 @@ The backups belong to the document, not to the job that made them. Where two job
 the job that keeps fewer deletes the older backups of the other too, so give both the same `--backups`.
 
 An empty `.bak` file is no backup. A run that is stopped just before it writes its copy can leave one,
-which holds the copy's name. It does not count among the backups, and a later renewal of the document
-by a job that keeps backups deletes it once the time in its name is more than an hour past.
+which holds the copy's name. It does not count among the backups, and the next run of a job that
+covers the document deletes it once the time in its name is more than an hour past, whether the job
+keeps backups or not. A `--dry-run` deletes nothing.
 
 The copy is made before the timestamp server is called, so a document whose copy cannot be written,
 as on a full disk, is reported without a timestamp being paid for. A renewal that ends before its
@@ -248,8 +291,8 @@ as `System Volume Information` at the root of a Windows drive, cannot be read by
 
 A glob follows symbolic links to folders and to files, and Windows junctions too, so a folder that is
 a link, such as `/srv/archive` linked to a share mounted elsewhere, and an archive put together from
-links are searched through them. A symbolic link whose target is gone, or that leads back to a
-folder the search is already in, is logged and skipped like a folder that cannot be read.
+links are searched through them. A symbolic link or junction whose target is gone, or that leads back
+to a folder the search is already in, is logged and skipped like a folder that cannot be read.
 
 ## Documents kept in the cloud
 
@@ -366,6 +409,8 @@ notification after the job completes:
   deadline has passed. Only *newly* terminal documents are announced; a file already reported is not
   announced again, also after runs that did not check it, such as a run of another job alone, since
   the condition cannot be acted on and cannot change.
+- **Lost signatures** — raised in the same way, and once for each signature, when a run finds signatures
+  that can no longer be preserved in documents it goes on renewing for the others.
 
 Two further notifications are run-wide rather than per-job, so they ignore the per-job opt-in:
 

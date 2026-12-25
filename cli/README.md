@@ -191,8 +191,8 @@ the keys of each.
 
 With `--quiet`, `sign` and `timestamp` leave out their result summary, `validate` prints nothing
 unless the document cannot be validated (the exit status gives the verdict), and `renew` prints only
-the files that failed or whose deadline has passed, each under its job's name, and the warnings of
-renewed files. `config tl add` and `remove` and `config tl build compile`, `delete`, `tsp add` and
+the files that failed or whose deadline has passed, each under its job's name, and every file's
+warnings. `config tl add` and `remove` and `config tl build compile`, `delete`, `tsp add` and
 `remove` and `service add` and `remove` leave out their confirmations and keep their warnings, on
 stderr. Other commands print as usual, and `--json` output stays complete. A command that passes
 `--quiet` with `--verbose`, `--debug` or `--debug-extended` stops with a usage error and status 1.
@@ -420,7 +420,8 @@ omnisign renew [options]
 
 Checks each PDF the configured renewal jobs match and updates in place those that need it: a file
 at B-LTA is re-timestamped when its archival timestamp is nearing expiry, and one below B-LTA is
-brought up to it. A job added with `--no-promote` leaves B-B and B-T files as they are.
+brought up to it. A job added with `--no-promote` leaves B-B and B-T files as they are, unless an
+archival timestamp in them is due.
 Intended to be invoked daily by the OS scheduler registered via `schedule install`,
 but can also be run manually at any time.
 
@@ -980,7 +981,7 @@ with which settings (TSA profile, buffer window, notification behavior).
 | `--profile <name>`      | Named configuration profile to use for TSA and revocation settings                                       |
 | `--log-file <path>`     | Path to an append-only log file for this job's renewal output. A relative one is read from the current directory and stored as an absolute path |
 | `--no-notify`           | Disable OS desktop notifications for this job (recommended for headless deployments)                     |
-| `--no-promote`          | Leave documents without long-term validation material (B-B, B-T) as they are, reported as skipped by policy |
+| `--no-promote`          | Leave documents without long-term validation material (B-B, B-T) as they are, reported as skipped by policy, unless an archival timestamp in them is due |
 
 **Examples:**
 

@@ -98,14 +98,16 @@ private val logger = KotlinLogging.logger {}
  *    the login that requested it ([PkceService] explains why a confidential client needs
  *    that). Four of Ktor's hooks share the work, keyed by the OAuth `state`:
  *    - `onStateCreated` runs on the redirect leg as soon as Ktor has generated the `state`.
- *      It sets the login cookie, stores a fresh verifier, keeps the matching challenge in the
- *      call's attributes, and parks any [LoginRequest] the caller asked for into
- *      [LoginRequestStore]. It suspends, so these database writes do not hold a call thread.
+ *      It stores a fresh verifier, keeps the matching challenge in the call's attributes, parks
+ *      any [LoginRequest] the caller asked for into [LoginRequestStore], and then sets the login
+ *      cookie, so that a login the database cannot store leaves none. It suspends, so these
+ *      database writes do not hold a call thread.
  *    - `authorizeUrlInterceptor` appends that challenge to the authorize URL as
  *      `code_challenge` + `code_challenge_method=S256`.
  *    - `verifyState` runs first on the callback leg. It hands the `state` to the nonce
  *      manager, then requires the login cookie and clears it (see `acceptsLoginState`).
- *      When it refuses, the callback is answered `401` without exchanging the code.
+ *      When it refuses, the callback is answered `401` without exchanging the code, and the log
+ *      says why.
  *    - `extraTokenParametersProvider` runs on the callback leg only after `verifyState` has
  *      accepted the `state`, and takes the verifier for the token-exchange POST. A forged or
  *      expired `state`, or one the browser holds no cookie for, therefore spends no verifier.
@@ -184,9 +186,9 @@ fun Application.configureAuthentication(config: AuthConfig?, externalUrl: String
                     },
                     nonceManager = oauthNonceManager,
                     onStateCreated = { call, state ->
-                        call.response.setLoginFlowCookie(state, secureCookies)
                         if (provider.pkce) call.attributes.put(PKCE_CHALLENGE, pkceService.begin(state))
                         call.requestedLoginHandoff()?.let { loginRequestStore.put(state, it, LOGIN_FLOW_TTL) }
+                        call.response.setLoginFlowCookie(state, secureCookies)
                     },
                     verifyState = { call, state ->
                         call.acceptsLoginState(state, oauthNonceManager, provider.name, secureCookies)
@@ -238,9 +240,11 @@ fun Application.configureAuthentication(config: AuthConfig?, externalUrl: String
 
 /**
  * Check that the login with [state] is one this server issued within the login flow's lifetime and this browser
- * started, spending its cookie, and note it as accepted (see [acceptLoginState]).
+ * started, spending its cookie, and note it as accepted (see [acceptLoginState]). When it is not, the log says why, and
+ * nothing of what the callback's query says, since anyone can write such a query.
  *
- * @param state The `state` the callback returned, or `null` when it returned none.
+ * @param state The `state` the callback returned, or `null` when it returned none, which [loginCallbackFilter] has
+ *   refused before.
  * @param nonceManager Checks that this server issued the `state`.
  * @param providerName The provider's configured name, for the log.
  * @param secure Whether the cookie was set with `Secure` and so named with the `__Host-` prefix.
@@ -252,9 +256,17 @@ private suspend fun ApplicationCall.acceptsLoginState(
     providerName: String,
     secure: Boolean,
 ): Boolean {
-    val accepted = state != null && nonceManager.verifyNonce(state) && spendLoginFlowCookie(state, providerName, secure)
-    if (accepted) acceptLoginState(state)
-    return accepted
+    if (state == null) return false
+    if (!nonceManager.verifyNonce(state)) {
+        logger.info {
+            "Refused a login callback for provider '$providerName': its state is older than $LOGIN_FLOW_TTL or " +
+                "was not issued with this server's auth.oauthStateSecret"
+        }
+        return false
+    }
+    if (!spendLoginFlowCookie(state, providerName, secure)) return false
+    acceptLoginState(state)
+    return true
 }
 
 /**
@@ -318,10 +330,11 @@ private suspend fun ApplicationCall.answerFailedLogin(
         }
         return
     }
+    if (!hasAcceptedLoginState()) {
+        respondLoginOver()
+        return
+    }
     val message = when {
-        !hasAcceptedLoginState() ->
-            "This sign-in is over, or it was started in another browser or with cookies blocked. Start a new one."
-
         refusal == LoginRefusal.PROXY_FAILED -> OUTBOUND_PROXY_FAILURE_MESSAGE
 
         refusal == LoginRefusal.ACCESS_DENIED ->
@@ -336,6 +349,21 @@ private suspend fun ApplicationCall.answerFailedLogin(
                 "operator of this server."
     }
     respond(HttpStatusCode.Unauthorized, ApiError(error = refusal.name, message = message))
+}
+
+/**
+ * Answer a callback that belongs to no login under way in this browser with `401`: its `state` is missing, has expired,
+ * was not issued by this server or was used already, or the browser lacks the login's cookie.
+ */
+internal suspend fun ApplicationCall.respondLoginOver() {
+    respond(
+        HttpStatusCode.Unauthorized,
+        ApiError(
+            error = LoginRefusal.OAUTH_FAILED.name,
+            message = "This sign-in is over, or it was started in another browser or with cookies blocked. " +
+                "Start a new one.",
+        ),
+    )
 }
 
 /**
@@ -382,12 +410,12 @@ private fun ApplicationCall.spendLoginFlowCookie(state: String, providerName: St
  * hand-off is a thing to honour. The `returnTo` is one of `auth.allowedRedirectUris`, since
  * [loginReturnFilter] has refused any other before the login starts.
  *
- * Read whenever Ktor starts a login, which in practice is the redirect leg: the identity
- * provider's callback carries `code` and `state` and nothing this server sent it.
+ * Read on the redirect leg alone, where a login starts, and once more when it cannot be started,
+ * to tell the app (see [failedLoginReturn]).
  *
  * @return The requested hand-off, or `null` when this is not a hand-off login.
  */
-private fun ApplicationCall.requestedLoginHandoff(): LoginRequest? {
+internal fun ApplicationCall.requestedLoginHandoff(): LoginRequest? {
     val returnTo = request.queryParameters[RETURN_TO_PARAMETER]?.takeIf { it.isNotBlank() } ?: return null
     val challenge = request.queryParameters[HANDOFF_CHALLENGE_PARAMETER]?.takeIf { it.isNotBlank() } ?: return null
     if (returnTo.length > MAX_RETURN_TO_LENGTH || challenge.length > MAX_HANDOFF_CHALLENGE_LENGTH) {

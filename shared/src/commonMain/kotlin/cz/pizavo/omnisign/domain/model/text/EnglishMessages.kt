@@ -31,6 +31,12 @@ internal object EnglishMessages {
 	private fun template(key: MessageKey): String = when (key) {
 		MessageKey.ARCHIVING_TARGET_LEVEL_NOT_HIGHER ->
 			"Cannot extend to B-B: target level must be higher than the current level"
+		MessageKey.ARCHIVING_SIGNATURES_ABOVE_TARGET ->
+			"Every signature in the document is already above the level asked for, so there is nothing to extend"
+		MessageKey.ARCHIVING_LONG_TERM_DATA_LOST ->
+			"The document was not extended to B-T, because a signature in it that has long-term validation data " +
+				"would lose it: the new timestamp calls for revocation data that an extension to B-T does not add. " +
+				"Extend the document to B-LT or B-LTA instead"
 		MessageKey.ARCHIVING_TSA_REQUIRED ->
 			"A timestamp server must be configured for extension to %1\$s"
 		MessageKey.ARCHIVING_PDF_ENCRYPTED ->
@@ -129,6 +135,13 @@ internal object EnglishMessages {
 			"The server does not permit this operation. Reload the page to see which operations it permits"
 		MessageKey.SERVER_RATE_LIMIT_EXCEEDED ->
 			"The server has received too many requests from your network address. Wait a minute and try again"
+		MessageKey.SERVER_TOO_MANY_DOCUMENTS ->
+			"The server is still working on as many documents as it takes from one user or network address at a " +
+				"time. Wait until some of them are done and try again"
+		MessageKey.SERVER_BUSY ->
+			"The server has as many documents as it takes at a time. Wait a moment and try again"
+		MessageKey.SERVER_UPLOAD_TOO_SLOW ->
+			"The upload of the document stopped or was too slow. Check your connection and try again"
 		MessageKey.SERVER_TIMESTAMP_FAILED ->
 			"The server could not obtain a timestamp. Try again later, or ask the server's administrator to " +
 				"check the timestamp server it uses"
@@ -229,12 +242,16 @@ internal object EnglishMessages {
 		MessageKey.TIMESTAMP_SHA256_REJECTED ->
 			"Timestamp server (%1\$s) rejected the request: %2\$s. The server does not accept SHA256, the hash " +
 				"algorithm set for the timestamp server; set another one it supports."
+		MessageKey.DOCUMENT_TOO_COSTLY ->
+			"The document takes too much computing time to check"
 		MessageKey.VALIDATION_VALIDATION_FAILED ->
 			"Validation failed"
 		MessageKey.VALIDATION_REMOTE_VALIDATION_FAILED ->
 			"Remote validation failed"
 		MessageKey.VALIDATION_INVALID_DOCUMENT ->
 			"The file could not be read: it is not a valid PDF, it is damaged, or it needs a password to open"
+		MessageKey.DOCUMENT_UNPACKS_TOO_LARGE ->
+			"The document would take up too much memory, so it was not processed"
 		MessageKey.VALIDATION_POLICY_FILE_NOT_SET ->
 			"A custom validation policy is selected, but no policy file is set"
 		MessageKey.VALIDATION_POLICY_FILE_UNREADABLE ->
@@ -591,6 +608,15 @@ internal object EnglishMessages {
 		MessageKey.VALIDATION_TRUSTED_CERTIFICATE_UNREADABLE ->
 			"The trusted certificate %1\$s could not be read, so this report was made without it. A signature " +
 				"or timestamp that relies on it counts as not trusted here."
+		MessageKey.VALIDATION_STATE_NOT_COMPARED ->
+			"OmniSign could not compare the document with what was signed or timestamped, so it cannot tell " +
+				"whether the document was changed afterwards."
+		MessageKey.VALIDATION_ATTACHMENTS_CHANGED ->
+			"The attachments of the document are not the same as when this signature or timestamp was made. " +
+				"They may have been added, exchanged or removed."
+		MessageKey.VALIDATION_SCRIPTS_CHANGED ->
+			"The scripts or other actions in the document are not the same as when this signature or timestamp was " +
+				"made. They can change what a program shows."
 		MessageKey.REPORT_TITLE ->
 			"OmniSign — Validation Report"
 		MessageKey.REPORT_LABEL_DOCUMENT ->

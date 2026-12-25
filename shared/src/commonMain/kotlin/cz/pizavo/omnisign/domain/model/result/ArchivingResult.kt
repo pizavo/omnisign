@@ -45,6 +45,10 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
  *   repeating the operation now will achieve just as little; [annotatedWarnings] carries the time
  *   after which it will not. Only ever set for a target of B-LT or higher, the levels for which
  *   revocation data is the thing being asked for.
+ * @property missingDataUnobtainable Whether [revocationDataMissing] is set only for certificates that no
+ *   later extension gets data for either: signing certificates that have expired, and what a signature
+ *   lost for that reason ([LostSignature]) uses alone. The other signatures lack nothing, so renewal
+ *   keeps the document for their sake.
  */
 data class ArchivingResult(
     val outputBytes: ByteArray,
@@ -55,6 +59,7 @@ data class ArchivingResult(
     val revocationDataMissing: Boolean = false,
     override val achievedLevel: SignatureLevel? = null,
     val revocationNotRefreshed: Boolean = false,
+    val missingDataUnobtainable: Boolean = false,
 ) : LevelOutcome {
     /**
      * Plain-text English warning summaries derived from [annotatedWarnings] for backward-compatible
@@ -86,7 +91,8 @@ data class ArchivingResult(
                 rawWarnings == other.rawWarnings &&
                 revocationDataMissing == other.revocationDataMissing &&
                 achievedLevel == other.achievedLevel &&
-                revocationNotRefreshed == other.revocationNotRefreshed
+                revocationNotRefreshed == other.revocationNotRefreshed &&
+                missingDataUnobtainable == other.missingDataUnobtainable
     }
 
     /**
@@ -101,6 +107,7 @@ data class ArchivingResult(
         result = 31 * result + revocationDataMissing.hashCode()
         result = 31 * result + achievedLevel.hashCode()
         result = 31 * result + revocationNotRefreshed.hashCode()
+        result = 31 * result + missingDataUnobtainable.hashCode()
         return result
     }
 }

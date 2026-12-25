@@ -169,7 +169,7 @@ class TrustedListRefreshScheduler(
 	suspend fun refreshNow(): TrustedListRefreshFailure? {
 		logger.info { "Manual hard trusted-list refresh requested" }
 		try {
-			prime()
+			prime(beforeHardRefresh = true)
 			val failure = factory.forceRefreshTrustedSources()
 			logger.info { "Manual hard trusted-list refresh completed" }
 			return failure
@@ -199,10 +199,16 @@ class TrustedListRefreshScheduler(
 	 * @param announce Whether to log what is warmed at INFO, as the start and [refreshNow] do; the
 	 *   checks [run] makes while it waits log it at DEBUG, so as not to fill the log, and apply the
 	 *   proxy only when it changed.
+	 * @param beforeHardRefresh Whether [refreshNow] calls it, whose hard refresh reports the sources that
+	 *   cannot be loaded itself.
 	 * @param onInterval Receives the resolved refresh interval, in milliseconds, before the sources
 	 *   are acquired, so that a source that cannot be does not keep the interval from applying.
 	 */
-	private suspend fun prime(announce: Boolean = true, onInterval: (Long) -> Unit = {}) {
+	private suspend fun prime(
+		announce: Boolean = true,
+		beforeHardRefresh: Boolean = false,
+		onInterval: (Long) -> Unit = {},
+	) {
 		val appConfig = configRepository.getCurrentConfig()
 		val intervalHours = appConfig.global.trustedListRefreshIntervalHours.coerceAtLeast(MIN_INTERVAL_HOURS)
 		val intervalMillis = intervalHours.hours.inWholeMilliseconds
@@ -218,7 +224,7 @@ class TrustedListRefreshScheduler(
 		val warming = "Warming trusted lists (EU LOTL=$useEuLotl, ${customTls.size} custom), " +
 				"refresh every ${intervalHours}h"
 		if (announce) logger.info { warming } else logger.debug { warming }
-		factory.warmUpTrustedSources(useEuLotl, customTls)
+		factory.warmUpTrustedSources(useEuLotl, customTls, beforeHardRefresh)
 	}
 
 	/**

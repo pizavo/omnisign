@@ -1,8 +1,10 @@
 package cz.pizavo.omnisign.di
 
+import cz.pizavo.omnisign.api.DocumentRequestPlaces
 import cz.pizavo.omnisign.auth.IdTokenVerifier
 import cz.pizavo.omnisign.config.AllowedOperation
 import cz.pizavo.omnisign.config.CorsConfig
+import cz.pizavo.omnisign.config.DocumentRequestsConfig
 import cz.pizavo.omnisign.config.ListenConfig
 import cz.pizavo.omnisign.config.OperationsConfig
 import cz.pizavo.omnisign.config.ServerConfig
@@ -42,13 +44,14 @@ import org.koin.test.verify.injectedParameters
  * the graph, but [serverModule] hands several of them literal values closed over from its own
  * arguments: [Sensitive] and [Map] reach `ServerSecrets`, [SessionConfig] reaches `JwtSessionService`,
  * and [HttpClientEngine] reaches the outbound `HttpClient`. [Boolean] reaches `AiaFetchPolicy`, and
- * [Duration] `RevocationDownloadLimits`, which `jvmRepositoryModule` and the server's override both build
- * from literals. Each would otherwise be
- * reported missing. Whitelisting them is safe precisely because nothing declares them: no definition
- * could resolve one from the graph even if it asked. `Pkcs11DiagnosticsService` is given
+ * [Duration] `RevocationDownloadLimits` and `DocumentWorkLimits`, which `jvmRepositoryModule` and the
+ * server's overrides both build from literals. Each would otherwise be reported missing. Whitelisting them
+ * is safe precisely because nothing declares them: no definition could resolve one from the graph even if it
+ * asked. `Pkcs11DiagnosticsService` is given
  * `ProcessBuilder::start` as a literal, a function with no default, so its definition alone is declared
  * to take a `Function1`, as in [cz.pizavo.omnisign.di.JvmKoinGraphTest]. [IdTokenVerifier] is given the function
- * that fetches a provider's keys in the same way, and [OutboundHttpClient] the proxy of `server.yml`.
+ * that fetches a provider's keys in the same way, [OutboundHttpClient] the proxy of `server.yml`, and
+ * [DocumentRequestPlaces] its `documentRequests` block.
  *
  * Note what this therefore does *not* reach. A definition written as `single<SomeInterface> { Impl() }`
  * has the interface as its primary type, and an interface has no constructor to reflect over, so the
@@ -98,6 +101,7 @@ class ServerKoinGraphTest : FunSpec({
 	val serverInjections = injectedParameters(
 		definition<IdTokenVerifier>(Function1::class),
 		definition<OutboundHttpClient>(HttpProxyConfig::class),
+		definition<DocumentRequestPlaces>(DocumentRequestsConfig::class),
 	)
 
 	test("the server graph resolves every dependency it declares") {

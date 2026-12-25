@@ -212,7 +212,9 @@ requests without one, which a proxy that asks for one refuses.
   Validation then always uses that file: while the path is empty, or the file is missing, unreadable
   or not a validation policy, validation fails with an error that says so instead of falling back to
   the default policy. The file may lie in a folder that OneDrive or another cloud store synchronises:
-  when its data is only in the cloud, Windows downloads it as the policy is read.
+  when its data is only in the cloud, Windows downloads it as the policy is read. Documents are checked
+  against PDF/A only when the file asks for it, with `AcceptablePDFAProfiles` or `PDFACompliant` in its
+  `PDFAConstraints`.
 - **Revocation checking** — enable or disable CRL/OCSP checking during validation. Signing uses it
   too: while it is on, signing refuses a certificate that has been revoked (see
   [Signing → Sign](signing.mdx#5-sign)).
@@ -247,6 +249,10 @@ requests without one, which a proxy that asks for one refuses.
   goes once a refresh of the EU LOTL downloads them. While the refresh
   runs, a **Loading trusted lists…** progress bar appears below the row — indeterminate until the
   member-state and custom lists are known, then a determinate *"loaded of N"* count.
+
+When the EU LOTL or a custom list could not be refreshed, the application's log says why in a warning
+that starts with *Could not refresh*: the answer of the list's server, for instance, or a signature
+that could not be verified. [Troubleshooting](../troubleshooting.mdx) describes how to export the log.
 
 :::note
 While a trusted list the active configuration depends on is being refreshed, the validation
@@ -409,9 +415,9 @@ Each job defines:
 | Field         | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 |---------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | Name          | Unique identifier for the renewal job.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| Glob patterns | File path patterns to watch (e.g. `/data/signed/**/*.pdf`, which takes the PDFs directly in `/data/signed` as well as those in its subfolders, as does the pattern the **Pre-select folder** button fills in). Press Enter to add what you typed. Several patterns can be typed at once, separated by `,` or `;`: a comma or semicolon separates two patterns only where the next one starts from a root, `/`, `\` or a drive such as `C:/`, so one anywhere else stays in its pattern, as in `C:/Clients/Smith, John/**/*.pdf` or `/data/{in,out}/*.pdf`. Letter case counts, except on Windows. On macOS, whose usual volumes ignore it, it counts only from the first name with a wildcard on: the folders before that name, and a path with no wildcard, are looked up by the file system. A pattern is rejected if it is not an absolute path, if it has no wildcard and names no existing file (a bare directory, say), or if the platform cannot parse it — an unclosed `[` or `{`. A `[`, `{`, `*` or `?` in a folder or file name is read as a wildcard too: write it as `[[]`, `[{]`, `[*]` or `[?]` to mean the character itself, as **Select files**, **Pre-select folder** and the [renewal job offer](signing.mdx#7-renewal-job-offer) do in the paths they add, so `C:/Contracts [[]2026]/**/*.pdf` takes the PDFs in and below `C:\Contracts [2026]`. A run takes a pattern it cannot parse that names an existing file, as earlier versions could store, as that file. A pattern whose directory does not exist, or that can only match files with an extension other than `.pdf`, is accepted but shown in amber with a warning. A run reports a directory that does not exist or cannot be read, and a listed file that is no longer there, as an error, while the job's other patterns still run. It follows symbolic links to folders and to files, and Windows junctions, and logs and skips a symbolic link whose target is gone or that leads back to a folder it is already searching. |
+| Glob patterns | File path patterns to watch (e.g. `/data/signed/**/*.pdf`, which takes the PDFs directly in `/data/signed` as well as those in its subfolders, as does the pattern the **Pre-select folder** button fills in). Press Enter to add what you typed. Several patterns can be typed at once, separated by `,` or `;`: a comma or semicolon separates two patterns only where the next one starts from a root, `/`, `\` or a drive such as `C:/`, so one anywhere else stays in its pattern, as in `C:/Clients/Smith, John/**/*.pdf` or `/data/{in,out}/*.pdf`. Letter case counts, except on Windows. On macOS, whose usual volumes ignore it, it counts only from the first name with a wildcard on: the folders before that name, and a path with no wildcard, are looked up by the file system. A pattern is rejected if it is not an absolute path, if it has no wildcard and names no existing file (a bare directory, say), or if the platform cannot parse it — an unclosed `[` or `{`. A `[`, `{`, `*` or `?` in a folder or file name is read as a wildcard too: write it as `[[]`, `[{]`, `[*]` or `[?]` to mean the character itself, as **Select files**, **Pre-select folder** and the [renewal job offer](signing.mdx#7-renewal-job-offer) do in the paths they add, so `C:/Contracts [[]2026]/**/*.pdf` takes the PDFs in and below `C:\Contracts [2026]`. A run takes a pattern it cannot parse that names an existing file, as earlier versions could store, as that file. A pattern whose directory does not exist, or that can only match files with an extension other than `.pdf`, is accepted but shown in amber with a warning. A run reports a directory that does not exist or cannot be read, and a listed file that is no longer there, as an error, while the job's other patterns still run. It follows symbolic links to folders and to files, and Windows junctions, and logs and skips a symbolic link or junction whose target is gone or that leads back to a folder it is already searching. |
 | Buffer (days) | Re-timestamp when the archival timestamp expires within this window.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| Backups       | How many timestamped `.bak` copies of a document, as it was before renewal, to keep beside it (default: 3); after each successful renewal the oldest beyond this number are deleted, never the one just made. They are counted per document, so where two jobs renew one document, the one that keeps fewer deletes the older copies of the other too. A copy is named after the document and the UTC time it was made at, such as `contract.pdf.20260614T020000Z.bak`, and never replaces a file that is already there: where that name is taken, a number follows the time, as in `contract.pdf.20260614T020000Z_2.bak`. With `0` none is kept, though a renewal still copies the document beside it until the renewed one has been written. The copy is made before the timestamp server is called, and deleted again when the renewal ends before its write, or when the write fails and the document is found as it was; when a failed write may have changed the document, the copy is kept, and the error names it, to restore the document from. |
+| Backups       | How many timestamped `.bak` copies of a document, as it was before renewal, to keep beside it (default: 3); after each successful renewal the oldest beyond this number are deleted, never the one just made. They are counted per document, so where two jobs renew one document, the one that keeps fewer deletes the older copies of the other too. A copy is named after the document and the UTC time it was made at, such as `contract.pdf.20260614T020000Z.bak`, and never replaces a file that is already there: where that name is taken, a number follows the time, as in `contract.pdf.20260614T020000Z_2.bak`. With `0` none is kept, though a renewal still copies the document beside it until the renewed one has been written. An empty `.bak` file, which a run that is stopped just before it writes its copy can leave, is no backup, and a later run deletes it. The copy is made before the timestamp server is called, and deleted again when the renewal ends before its write, or when the write fails and the document is found as it was; when a failed write may have changed the document, the copy is kept, and the error names it, to restore the document from. |
 | Profile       | Optional profile whose settings are used for the renewal operation. Without one, the job uses the profile active when it runs. A run reports a job whose profile no longer exists as a configuration error and renews none of its files, rather than renewing them under the global settings.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Log file      | Optional absolute path of an append-only log file for this job's renewal output. **Add** refuses a relative path, as a scheduled run does not start in a folder of your choosing.                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | Notify        | Whether to send OS notifications on completion or failure.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -454,14 +460,16 @@ dialog opens, except on Linux without a systemd user instance, where no save cou
 On Linux the scheduler runs in your own systemd service manager, which stops when you log out
 unless lingering is enabled for your account. Without lingering, renewal does not run while you are
 logged out, and a run missed meanwhile is made up at your next login; a warning below the
-installation status then says so. To let renewal run while you are logged out, run
+installation status then says so. While renewal jobs wait for the save that sets the scheduler up,
+a line there names what lingering needs. To let renewal run while you are logged out, run
 `loginctl enable-linger` in a terminal (where the system does not let you, an administrator can
 enable it for your account), and the warning is gone the next time you open Settings.
 
-On Windows the scheduler starts renewal only while you are logged on, and that goes for the run that
-makes up a missed one too. Microsoft's documentation does not say whether a run missed while you were
-logged out is made up as soon as you log on again or the next one comes at the usual time. To let
-renewal run while nobody is logged on, change the task that OmniSign registered:
+On Windows the scheduler starts renewal only while you are logged on, as a line below the installation
+status says, and that goes for the run that makes up a missed one too. Microsoft's documentation does
+not say whether a run missed while you were logged out is made up as soon as you log on again or the
+next one comes at the usual time. To let renewal run while nobody is logged on, change the task that
+OmniSign registered:
 
 1. Open Windows' Task Scheduler and select `omnisign-renewal` in the **Task Scheduler Library**.
 2. Open its **Properties**, and on the **General** tab choose **Run whether user is logged on or not**.
@@ -483,9 +491,9 @@ OmniSign registers the task anew, which undoes this change, when you save the se
 configuration while there are renewal jobs, and when it sets the scheduler up again after an upgrade
 or a move. Make the change again afterwards.
 
-On macOS renewal runs only while you are logged in to the Mac's desktop, and logging out stops one
-that is in progress. As it runs each time you log in, your next login makes up a run missed meanwhile.
-Stay logged in on a Mac that is to renew documents unattended.
+On macOS renewal runs only while you are logged in to the Mac's desktop, as the same line says there,
+and logging out stops one that is in progress. As it runs each time you log in, your next login makes
+up a run missed meanwhile. Stay logged in on a Mac that is to renew documents unattended.
 
 At the scheduled time the scheduler launches OmniSign in **headless renewal mode** (no window):
 it checks every configured renewal job and renews each file that owes a preservation step — a file
@@ -495,10 +503,11 @@ algorithm of its archival timestamp expires within the job's buffer window, by t
 file when one is set. A
 renewed file replaces the original as a document you save over does (see
 [Output file](signing.mdx#output-file)), and keeps the original's owner, group and permissions, or
-on Windows its access control list and its hidden and system flags. On Linux and macOS it does not
-keep the original's access control list entries or extended attributes, unless it is overwritten
-directly, and on Linux the group permissions of a document with such entries are their mask, so the
-renewed one gives its owning group the mask's permissions, which may include writing. A document
+on Windows its access control list, its hidden and system flags, and the mark of a document that came
+from the internet. On Linux and macOS it does not keep the original's access control list entries or
+extended attributes, unless it is overwritten directly, and on Linux the group permissions of a
+document with such entries are their mask, so the renewed one gives its owning group the mask's
+permissions, which may include writing. A document
 that is read-only, or that may not be written to, is reported as an error
 before the timestamp server is called, so no timestamp is paid for that could not be kept. A
 document that another program saves, moves or deletes while it is being renewed is left as that
@@ -507,6 +516,13 @@ lands in the moment between that check and the write is still lost. Jobs
 with **Notify** enabled raise an OS notification on completion or failure, so unattended renewals
 stay visible; on Windows one that reports a problem stays on screen until you dismiss it. (This is
 the same batch OmniSign runs when started with the `renew` argument.)
+
+A document with several signatures is renewed as a whole. A signature whose certificate expired before
+the revocation data for it was added can no longer be preserved, but the document is still renewed for
+the others: OmniSign announces such a signature once, with a notification and in the job's log file,
+which names the signer. When no signature is left to preserve, or when a signature that never had a
+timestamp has expired, so that no timestamp can be added to the document any more, the whole document is
+reported as past its deadline instead.
 
 A document in a folder that OneDrive or another cloud store synchronises is renewed like any other,
 also when its data is only in the cloud, which Windows Explorer shows as a cloud beside its name.

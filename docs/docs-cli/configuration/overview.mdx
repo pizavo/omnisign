@@ -238,6 +238,9 @@ revocation data, evidence records and certificates a `Cryptographic` section wit
 their own: a severity, the policy update date and each
 [expiration date override](#expiration-date-overrides) set here apply in every such section too.
 
+Documents are checked against PDF/A only when the policy file asks for it, with
+`AcceptablePDFAProfiles` or `PDFACompliant` in its `PDFAConstraints`. The default policy does not.
+
 ### Expiration date overrides
 
 `--algo-expiry-override` changes the date on which the validation policy stops accepting an
@@ -307,8 +310,9 @@ Every hash algorithm `--hash-algorithm` offers can be set, and before a timestam
 checked as the signature's algorithm is. A disabled one refuses the operation, and so does one the
 validation policy has expired, as it has `RIPEMD160` and `WHIRLPOOL`, while the expiration level is
 `FAIL`, unless an [expiration date override](#expiration-date-overrides) moves its date; under `WARN`
-it is used with a warning. `config set` refuses to disable the algorithm the timestamp server is set
-to, so to disable `SHA512`, set another one for the timestamp server first, or in the same command.
+it is used with a warning, and under `INFORM` and `IGNORE` without one. `config set` refuses to
+disable the algorithm the timestamp server is set to, so to disable `SHA512`, set another one for the
+timestamp server first, or in the same command.
 A profile sets the algorithm for its own timestamp server, and `--timestamp-hash-algorithm` on
 `sign` or `timestamp` sets it for one operation.
 

@@ -201,11 +201,19 @@ class DssArchivingRepositoryAlgorithmDatesTest : FunSpec({
 		}
 	}
 
-	/** A signature DSS reads at [format], whose certificate expired yesterday. */
+	/**
+	 * A signature DSS reads at [format], whose certificate expired yesterday, with no revocation data for it and no
+	 * timestamp of its own.
+	 */
 	fun signatureAt(format: SignatureLevel): SignatureWrapper = mockk {
+		every { id } returns "S-1"
 		every { signatureFormat } returns format
+		every { documentTimestamps } returns emptyList()
+		every { signatureTimestamps } returns emptyList()
 		every { signingCertificate } returns mockk {
+			every { readableCertificateName } returns "Signer"
 			every { notAfter } returns Date((Clock.System.now() - 1.days).toEpochMilliseconds())
+			every { certificateRevocationData } returns emptyList()
 		}
 	}
 
@@ -402,13 +410,22 @@ class DssArchivingRepositoryAlgorithmDatesTest : FunSpec({
 	test("a verdict that a document can no longer be renewed is replayed under the same dates only") {
 		val file = document("terminal.pdf")
 		val cache = newCache()
-		validatorFinds(signatureAt(SignatureLevel.PAdES_BASELINE_T))
+		validatorFinds(signatureAt(SignatureLevel.PAdES_BASELINE_B))
 		repository(cache).assess(file, configWith()).need shouldBe RenewalNeed.UNRECOVERABLE
 		validatorFinds(signature = null)
 
 		repository(cache).assess(file, configWith()).need shouldBe RenewalNeed.UNRECOVERABLE
 		repository(cache).assess(file, configWith(mapOf("SHA512" to inDays(400)))).need shouldBe
 			RenewalNeed.NO_SIGNATURE
+	}
+
+	test("a verdict that a document can no longer be renewed is not kept when no newer revocation data could be sought") {
+		val file = document("not-sought.pdf")
+		val cache = newCache()
+		validatorFinds(signatureAt(SignatureLevel.PAdES_BASELINE_T))
+
+		repository(cache).assess(file, configWith()).need shouldBe RenewalNeed.UNRECOVERABLE
+		cache.get(file.absolutePath).shouldBeNull()
 	}
 
 	test("a verdict cached by a version that did not record the dates is judged again, then replayed") {

@@ -2,10 +2,10 @@ package cz.pizavo.omnisign.data.repository
 
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.error.TimestampFailureKind
-import cz.pizavo.omnisign.domain.model.text.LEFT_OUT_OF_URL
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.text.shownUrl
+import cz.pizavo.omnisign.domain.model.text.withShownUrl
 import org.bouncycastle.asn1.cmp.PKIFailureInfo
 import java.net.URISyntaxException
 import kotlin.time.Instant
@@ -301,29 +301,15 @@ class TspErrorDetector {
 
 	/**
 	 * The message of [exception], which stopped an operation that may ask the server at [tsaUrl] for a
-	 * timestamp, with that URL as [shownUrl] shows it wherever the message names it, as DSS's data
-	 * loader does for every request it could not complete. It goes with the error as its details, which
-	 * the server sends to its clients in development mode.
-	 *
-	 * Where [shownUrl] cannot tell what in the URL is secret and shows its scheme alone, the message ends
-	 * with it: the reason DSS writes after the URL may name the host the request went to, which is then a
-	 * part of the user information.
+	 * timestamp, with that URL written as [withShownUrl] writes it. It goes with the error as its details,
+	 * which the server sends to its clients in development mode.
 	 *
 	 * @param exception The caught exception, whether the timestamp request failed or something else.
 	 * @param tsaUrl The URL of the configured timestamp server, or `null` when there is none.
 	 * @return The message, or `null` when the exception carries none.
 	 */
-	fun details(exception: Throwable, tsaUrl: String?): String? {
-		val url = tsaUrl?.trim().orEmpty()
-		val shown = shownUrl(url)
-		val message = exception.message
-		return when {
-			message == null || shown == url -> message
-			shown.substringAfter("://") == LEFT_OUT_OF_URL && message.contains(url, ignoreCase = true) ->
-				message.take(message.indexOf(url, ignoreCase = true)) + shown
-			else -> message.replace(url, shown, ignoreCase = true)
-		}
-	}
+	fun details(exception: Throwable, tsaUrl: String?): String? =
+		exception.message?.let { withShownUrl(it, tsaUrl?.trim().orEmpty()) }
 
 	/**
 	 * Whether the first PKIFailureInfo code in the [exception]'s cause chain names `badAlg`: the

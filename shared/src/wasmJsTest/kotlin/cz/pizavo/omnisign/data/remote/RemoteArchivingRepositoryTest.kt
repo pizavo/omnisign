@@ -309,6 +309,22 @@ class RemoteArchivingRepositoryTest : FunSpec({
 		listOf(encrypted, malformed).map { it.details } shouldBe listOf(null, null)
 	}
 
+	test("says that every signature is above the level asked for when the server refuses the extension for that") {
+		val error = extensionRefusal("TARGET_LEVEL_NOT_HIGHER", HttpStatusCode.UnprocessableEntity)
+
+		error.shouldBeInstanceOf<ArchivingError.TargetLevelNotHigher>()
+		error.text shouldBe LocalizableText.of(MessageKey.ARCHIVING_SIGNATURES_ABOVE_TARGET)
+		error.details shouldBe null
+	}
+
+	test("says that a signature would lose its long-term data when the server refuses the extension for that") {
+		val error = extensionRefusal("LONG_TERM_DATA_LOST", HttpStatusCode.UnprocessableEntity)
+
+		error.shouldBeInstanceOf<ArchivingError.LongTermDataLost>()
+		error.text shouldBe LocalizableText.of(MessageKey.ARCHIVING_LONG_TERM_DATA_LOST)
+		error.details shouldBe null
+	}
+
 	test("says that the server cannot read its trusted certificates when it extends no document for that") {
 		val error = extensionRefusal("TRUST_STORE_FAILED", HttpStatusCode.InternalServerError)
 

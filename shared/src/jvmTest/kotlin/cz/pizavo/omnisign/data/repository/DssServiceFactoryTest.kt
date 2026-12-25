@@ -42,6 +42,7 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -309,6 +310,16 @@ class DssServiceFactoryTest : FunSpec({
 		result.verifier.ocspSource shouldNotBe null
 		result.verifier.crlSource shouldNotBe null
 		result.verifier.isCheckRevocationForUntrustedChains shouldBe false
+	}
+
+	test("no verifier that signs or extends stops at a signature with a higher level, whatever the configuration") {
+		listOf(null, minimalConfig(checkRevocation = false), minimalConfig(checkRevocation = true)).forEach { config ->
+			listOf(factory.buildSigningCertificateVerifier(config), factory.buildExtendCertificateVerifier(config))
+				.forEach {
+					it.verifier.augmentationAlertOnHigherSignatureLevel
+						.shouldBeInstanceOf<EmbeddedEvidenceRecordAlert>()
+				}
+		}
 	}
 
 	test("extend verifier with revocation disabled suppresses every alert") {

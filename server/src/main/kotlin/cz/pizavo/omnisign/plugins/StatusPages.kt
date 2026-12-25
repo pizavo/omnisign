@@ -5,7 +5,11 @@ import cz.pizavo.omnisign.api.exception.FormFieldsTooLargeException
 import cz.pizavo.omnisign.api.exception.MalformedMultipartException
 import cz.pizavo.omnisign.api.exception.MultipleFilePartsException
 import cz.pizavo.omnisign.api.exception.OperationException
+import cz.pizavo.omnisign.api.exception.RequestTooSlowException
+import cz.pizavo.omnisign.api.exception.ServerBusyException
+import cz.pizavo.omnisign.api.exception.TooManyDocumentRequestsException
 import cz.pizavo.omnisign.api.exception.TooManyPartsException
+import cz.pizavo.omnisign.api.exception.UploadTooSlowException
 import cz.pizavo.omnisign.api.model.responses.ApiError
 import cz.pizavo.omnisign.domain.model.error.*
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
@@ -57,13 +61,21 @@ internal const val MALFORMED_URL =
 	"The URL of the request is not encoded correctly: each % in it has to be followed by two hexadecimal digits"
 
 /**
+ * After how many seconds `Retry-After` tells a client to send a document again that the server had no
+ * place for. Most documents are answered within seconds, and each answer frees a place.
+ */
+internal const val DOCUMENT_RETRY_AFTER_SECONDS = 10
+
+/**
  * Install Ktor [StatusPages] plugin that maps domain [OperationError] subtypes and
  * common exceptions to structured JSON error responses with appropriate HTTP status codes.
  *
  * In addition to exception handlers, a status-code handler for [HttpStatusCode.TooManyRequests]
  * ensures that responses produced by the [io.ktor.server.plugins.ratelimit.RateLimit] plugin
  * also carry a JSON [ApiError] body consistent with the rest of the API. The standard
- * `Retry-After` and `X-RateLimit-*` headers set by the rate limiter are preserved.
+ * `Retry-After` and `X-RateLimit-*` headers set by the rate limiter are preserved. Ktor calls no such
+ * handler for the answer to an exception, so the 429 of a [TooManyDocumentRequestsException] keeps its
+ * own code and message.
  *
  * Ktor's own request exceptions — [BadRequestException], [NotFoundException],
  * [UnsupportedMediaTypeException], [CannotTransformContentToTypeException], and
@@ -147,6 +159,20 @@ fun Application.configureStatusPages(development: Boolean = false) {
 				),
 			)
 		}
+		exception<TooManyDocumentRequestsException> { call, cause ->
+			call.response.header(HttpHeaders.RetryAfter, DOCUMENT_RETRY_AFTER_SECONDS)
+			call.respondRequestError(HttpStatusCode.TooManyRequests, "TOO_MANY_DOCUMENT_REQUESTS", cause)
+		}
+		exception<ServerBusyException> { call, cause ->
+			call.response.header(HttpHeaders.RetryAfter, DOCUMENT_RETRY_AFTER_SECONDS)
+			call.respondRequestError(HttpStatusCode.ServiceUnavailable, "SERVER_BUSY", cause)
+		}
+		exception<UploadTooSlowException> { call, cause ->
+			call.respondRequestError(HttpStatusCode.RequestTimeout, "UPLOAD_TOO_SLOW", cause)
+		}
+		exception<RequestTooSlowException> { call, cause ->
+			call.respondRequestError(HttpStatusCode.RequestTimeout, "REQUEST_TOO_SLOW", cause)
+		}
 		exception<BadRequestException> { call, cause ->
 			call.respondRequestError(HttpStatusCode.BadRequest, "BAD_REQUEST", cause)
 		}
@@ -177,8 +203,8 @@ fun Application.configureStatusPages(development: Boolean = false) {
 }
 
 /**
- * Answer a request that Ktor rejected with [cause] with [status] and an [ApiError] carrying
- * [errorCode] and the cause's message, which Ktor itself would send as the response body, or
+ * Answer a request that Ktor or the server itself rejected with [cause] with [status] and an [ApiError]
+ * carrying [errorCode] and the cause's message, which Ktor itself would send as the response body, or
  * [MALFORMED_URL] when [status] is `400` and the request's URL cannot be decoded. That is read off the
  * URL, since Ktor's exceptions about it have no type in common. The log gets one line with the same words.
  */
@@ -218,17 +244,25 @@ private suspend fun ApplicationCall.respondOperationError(error: OperationError,
 		is SigningError.EncryptedDocument -> HttpStatusCode.UnprocessableEntity to "ENCRYPTED_DOCUMENT"
 		is SigningError.LockedDocument -> HttpStatusCode.UnprocessableEntity to "LOCKED_DOCUMENT"
 		is SigningError.MalformedDocument -> HttpStatusCode.BadRequest to "MALFORMED_DOCUMENT"
+		is SigningError.OversizedDocument -> HttpStatusCode.UnprocessableEntity to "OVERSIZED_DOCUMENT"
+		is SigningError.DocumentTooCostly -> HttpStatusCode.UnprocessableEntity to "DOCUMENT_TOO_COSTLY"
 
 		is ValidationError.InvalidDocument -> HttpStatusCode.BadRequest to "INVALID_DOCUMENT"
+		is ValidationError.OversizedDocument -> HttpStatusCode.UnprocessableEntity to "OVERSIZED_DOCUMENT"
+		is ValidationError.DocumentTooCostly -> HttpStatusCode.UnprocessableEntity to "DOCUMENT_TOO_COSTLY"
 		is ValidationError.InvalidPolicy -> HttpStatusCode.InternalServerError to "INVALID_POLICY"
 		is ValidationError.ValidationFailed -> HttpStatusCode.InternalServerError to "VALIDATION_FAILED"
 
 		is ArchivingError.RevocationInfoError -> HttpStatusCode.BadGateway to "REVOCATION_INFO_ERROR"
 		is ArchivingError.ExtensionFailed -> HttpStatusCode.InternalServerError to "EXTENSION_FAILED"
+		is ArchivingError.TargetLevelNotHigher -> HttpStatusCode.UnprocessableEntity to "TARGET_LEVEL_NOT_HIGHER"
+		is ArchivingError.LongTermDataLost -> HttpStatusCode.UnprocessableEntity to "LONG_TERM_DATA_LOST"
 		is ArchivingError.TimestampFailed -> HttpStatusCode.BadGateway to "TIMESTAMP_FAILED"
 		is ArchivingError.RenewalStatusUndeterminable -> HttpStatusCode.UnprocessableEntity to "RENEWAL_STATUS_UNDETERMINABLE"
 		is ArchivingError.EncryptedDocument -> HttpStatusCode.UnprocessableEntity to "ENCRYPTED_DOCUMENT"
 		is ArchivingError.MalformedDocument -> HttpStatusCode.BadRequest to "MALFORMED_DOCUMENT"
+		is ArchivingError.OversizedDocument -> HttpStatusCode.UnprocessableEntity to "OVERSIZED_DOCUMENT"
+		is ArchivingError.DocumentTooCostly -> HttpStatusCode.UnprocessableEntity to "DOCUMENT_TOO_COSTLY"
 
 		is ConfigurationError.LoadFailed -> HttpStatusCode.InternalServerError to "CONFIG_LOAD_FAILED"
 		is ConfigurationError.SaveFailed -> HttpStatusCode.InternalServerError to "CONFIG_SAVE_FAILED"

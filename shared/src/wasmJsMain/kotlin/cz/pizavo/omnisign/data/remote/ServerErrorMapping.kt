@@ -40,11 +40,13 @@ suspend fun Throwable.serverErrorCode(): String? {
  * on, a [profileName] the server has no profile for, an upload larger than the server accepts (as a
  * file, `FILE_TOO_LARGE`, or as a whole request, `PAYLOAD_TOO_LARGE`, which a browser's upload meets
  * first, as it declares its length), which names the [maxFileSize] the server accepts when it is
- * known, and the server's rate limit — and for trusted certificates the server cannot read, which only
- * its administrator can put right. Returns `null` for every other code (operation-specific
- * refusals, unclassified server or DSS failures, transport errors), signalling the caller to map it
- * itself or to use its own generic remote-failure message; either way the server's free-form text is
- * never surfaced.
+ * known, a document that would take up more of the server's memory than one may, a document that takes
+ * the server too much computing time to check, the server's rate limit, its limits on how many documents
+ * it takes at a time, from one client (`TOO_MANY_DOCUMENT_REQUESTS`) and in all (`SERVER_BUSY`), and an
+ * upload it gave up as too slow — and for trusted certificates the server cannot read, which only its
+ * administrator can put right. Returns `null` for every other code (operation-specific refusals,
+ * unclassified server or DSS failures, transport errors), signalling the caller to map it itself or to
+ * use its own generic remote-failure message; either way the server's free-form text is never surfaced.
  *
  * @param code The server's error code, as [serverErrorCode] reads it.
  * @param profileName The profile the failed request named, which a `PROFILE_NOT_FOUND` rejection
@@ -61,7 +63,12 @@ fun serverErrorText(code: String?, profileName: String? = null, maxFileSize: Lon
         in UPLOAD_TOO_LARGE_CODES -> maxFileSize
             ?.let { LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE_AT_MOST, byteSizeText(it)) }
             ?: LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE)
+        "OVERSIZED_DOCUMENT" -> LocalizableText.of(MessageKey.DOCUMENT_UNPACKS_TOO_LARGE)
+        "DOCUMENT_TOO_COSTLY" -> LocalizableText.of(MessageKey.DOCUMENT_TOO_COSTLY)
         "RATE_LIMIT_EXCEEDED" -> LocalizableText.of(MessageKey.SERVER_RATE_LIMIT_EXCEEDED)
+        "TOO_MANY_DOCUMENT_REQUESTS" -> LocalizableText.of(MessageKey.SERVER_TOO_MANY_DOCUMENTS)
+        "SERVER_BUSY" -> LocalizableText.of(MessageKey.SERVER_BUSY)
+        "UPLOAD_TOO_SLOW" -> LocalizableText.of(MessageKey.SERVER_UPLOAD_TOO_SLOW)
         "TRUST_STORE_FAILED" -> LocalizableText.of(MessageKey.SERVER_TRUST_STORE_FAILED)
         "PROFILE_NOT_FOUND" -> profileName?.let { LocalizableText.of(MessageKey.CONFIG_PROFILE_NOT_FOUND, it) }
         else -> null

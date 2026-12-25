@@ -19,7 +19,8 @@ import kotlinx.coroutines.withContext
  * [Dispatchers.IO] has threads to spare for blocking work, but it would lift the bound that the call
  * threads used to set on how many operations run at once, and each operation holds its document, of
  * up to `maxFileSize`, and what DSS builds from it in memory. The operations are therefore held to
- * [maxConcurrent]; any further ones wait, suspended, for a turn, with their uploads still on disk.
+ * [maxConcurrent]; any further ones wait, suspended, for a turn, with their uploads still on disk. How
+ * many there can be is up to the [DocumentRequestPlaces].
  *
  * A free turn goes to the waiting client with the fewest operations running, and among equals to the
  * one that has waited longest, whose requests take its turns in the order they came. A client's wait

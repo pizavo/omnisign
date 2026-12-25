@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.repository
 
+import cz.pizavo.omnisign.data.pdf.ObjectChangesFilter
 import cz.pizavo.omnisign.data.repository.DssServiceFactory.Companion.AIA_CA_ISSUERS_PROPERTY
 import cz.pizavo.omnisign.data.repository.DssServiceFactory.Companion.ALLOWED_AIA_LOCATIONS_PROPERTY
 import cz.pizavo.omnisign.data.repository.DssServiceFactory.Companion.DIGICERT_AIA_REPOSITORY
@@ -28,6 +29,8 @@ import eu.europa.esig.dss.model.tsl.TLInfo
 import eu.europa.esig.dss.model.tsl.TLValidationJobSummary
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
 import eu.europa.esig.dss.pdf.PdfMemoryUsageSetting
+import eu.europa.esig.dss.pdf.modifications.DefaultPdfDifferencesFinder
+import eu.europa.esig.dss.pdf.modifications.DefaultPdfObjectModificationsFinder
 import eu.europa.esig.dss.pdf.pdfbox.PdfBoxNativeObjectFactory
 import eu.europa.esig.dss.service.http.commons.*
 import eu.europa.esig.dss.service.http.proxy.ProxyConfig
@@ -342,6 +345,9 @@ class DssServiceFactory(
 	/**
 	 * Shared body of [buildSigningCertificateVerifier] and [buildExtendCertificateVerifier].
 	 *
+	 * Signing at B-LT or higher extends every signature the document holds, as an extension does, so
+	 * neither stops because one of them already has a higher level (see [EmbeddedEvidenceRecordAlert]).
+	 *
 	 * @param reportMissingRevocationData Whether the two revocation alerts stay active. `false` for
 	 *   signing, where they precede the step that embeds the data; `true` for augmentation, where
 	 *   they are the only signal that the step achieved nothing.
@@ -352,7 +358,8 @@ class DssServiceFactory(
 		alertFactory: () -> StatusAlert,
 		reportMissingRevocationData: Boolean,
 	): CertificateVerifierResult {
-		val cv = CommonCertificateVerifier()
+		val cv = newVerifier()
+		cv.augmentationAlertOnHigherSignatureLevel = EmbeddedEvidenceRecordAlert()
 		if (config?.validation?.allowExpiredCertificate == true) {
 			cv.alertOnExpiredCertificate = null
 		}
@@ -429,7 +436,7 @@ class DssServiceFactory(
 		directAnchors: List<cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor> = emptyList(),
 		alertFactory: () -> StatusAlert = { LogOnStatusAlert(Level.WARN) },
 	): CertificateVerifierResult {
-		val cv = CommonCertificateVerifier()
+		val cv = newVerifier()
 		cv.silenceAlertsCoveredByTheReport()
 		val proxy = proxyFor(config)
 		cv.aiaSource = buildAiaSource(aiaTimeout(config), proxy)
@@ -494,7 +501,7 @@ class DssServiceFactory(
 	 *
 	 * The anchors also decide whose OCSP answers count: [cv] gets an [OcspResponderVerifier], so that an
 	 * answer whose signer may not answer for the certificate does not keep newer revocation data from being
-	 * downloaded.
+	 * downloaded. It checks the current [DocumentWork] as well.
 	 *
 	 * @return The loading warnings of the trusted lists [config] uses; none without a config.
 	 */
@@ -553,7 +560,7 @@ class DssServiceFactory(
 		config: ResolvedConfig?,
 		directAnchors: List<cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor> = emptyList(),
 	): CertificateVerifierResult {
-		val cv = CommonCertificateVerifier().apply {
+		val cv = newVerifier().apply {
 			silenceAlertsCoveredByTheReport()
 			alertOnUncoveredPOE = null
 			alertOnNoRevocationAfterBestSignatureTime = null
@@ -648,6 +655,13 @@ class DssServiceFactory(
 	}
 
 	/**
+	 * A verifier with DSS's defaults, through which DSS checks the current [DocumentWork] on its way. The one of
+	 * its parts that also depends on the trust anchors comes from [composeTrust].
+	 */
+	private fun newVerifier(): CommonCertificateVerifier =
+		CommonCertificateVerifier().apply { addAdjunctCertSources(WorkCheckingCertificateSource()) }
+
+	/**
 	 * Have every timestamp [parameters] may request — the signature timestamp of B-T, the document
 	 * timestamp of an extension and the archive timestamp of B-LTA — digest what it timestamps with
 	 * [hashAlgorithm], the [TimestampServerConfig.hashAlgorithm] of the server that will answer.
@@ -665,14 +679,27 @@ class DssServiceFactory(
 	/**
 	 * Build a memory-efficient [PdfBoxNativeObjectFactory] that spills large documents to a
 	 * temporary file once the in-heap limit is exceeded, and whose services check a document's
-	 * permissions with a [SignatureRestrictionChecker].
+	 * permissions with a [SignatureRestrictionChecker] and the current [DocumentWork] as they read it.
+	 *
+	 * DSS would draw the pages of a signed document to compare how they look now with their signed
+	 * state, with whatever memory they ask for. The factory turns that off. Only a validation report
+	 * says what the comparison finds, so [DssValidationRepository] alone sets another, which draws
+	 * nothing: [PageComparison][cz.pizavo.omnisign.data.pdf.PageComparison].
+	 *
+	 * What DSS finds changed in the objects of a document goes through an [ObjectChangesFilter].
 	 */
 	fun buildPdfObjectFactory(): PdfBoxNativeObjectFactory =
-		PdfBoxNativeObjectFactory().apply {
+		WorkCheckingPdfObjectFactory().apply {
 			setPdfMemoryUsageSetting(
 				PdfMemoryUsageSetting.mixed(MEMORY_LIMIT_BYTES, TEMP_FILE_LIMIT_BYTES)
 			)
 			setPdfPermissionsChecker(SignatureRestrictionChecker())
+			setPdfDifferencesFinder(
+				DefaultPdfDifferencesFinder().apply { setMaximalPagesAmountForVisualComparison(0) }
+			)
+			setPdfObjectModificationsFinder(
+				DefaultPdfObjectModificationsFinder().apply { pdfObjectModificationsFilter = ObjectChangesFilter() }
+			)
 		}
 	
 	/**
@@ -689,10 +716,14 @@ class DssServiceFactory(
 	 *
 	 * [useEuLotl] and [customTls] must name every source the configuration uses, its profiles'
 	 * included, because the sources retained for anything else are let go of (see
-	 * [TrustedSourceRegistry.warmUp]).
+	 * [TrustedSourceRegistry.warmUp]). [beforeHardRefresh] tells that a manual hard refresh follows.
 	 */
-	fun warmUpTrustedSources(useEuLotl: Boolean, customTls: List<CustomTrustedListConfig>) {
-		trustedSources.warmUp(useEuLotl, customTls)
+	fun warmUpTrustedSources(
+		useEuLotl: Boolean,
+		customTls: List<CustomTrustedListConfig>,
+		beforeHardRefresh: Boolean = false,
+	) {
+		trustedSources.warmUp(useEuLotl, customTls, beforeHardRefresh)
 	}
 	
 	/**

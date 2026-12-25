@@ -8,6 +8,7 @@ import cz.pizavo.omnisign.data.file.IncompleteWriteException
 import cz.pizavo.omnisign.data.file.WriteRefusedException
 import cz.pizavo.omnisign.data.file.moveOver
 import cz.pizavo.omnisign.data.file.replaceFileContentsIfUnchanged
+import cz.pizavo.omnisign.data.file.withJunction
 import cz.pizavo.omnisign.data.file.withPlaceholder
 import cz.pizavo.omnisign.data.file.withReparseTag
 import cz.pizavo.omnisign.data.file.withSocketFile
@@ -25,7 +26,9 @@ import cz.pizavo.omnisign.domain.model.error.ArchivingError
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.TimestampFailureKind
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
+import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
 import cz.pizavo.omnisign.domain.model.result.ArchivingResult
+import cz.pizavo.omnisign.domain.model.result.LostSignature
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.RenewBatchResult
 import cz.pizavo.omnisign.domain.model.result.RenewFileStatus
@@ -53,11 +56,13 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.comparables.shouldBeGreaterThanOrEqualTo
 import io.kotest.matchers.comparables.shouldBeLessThanOrEqualTo
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldEndWith
 import io.kotest.matchers.string.shouldMatch
 import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.string.shouldStartWith
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -96,6 +101,7 @@ import kotlin.io.path.readText
 import kotlin.io.path.setPosixFilePermissions
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
@@ -125,6 +131,7 @@ class RenewBatchUseCaseTest : FunSpec({
     } catch (_: UnsupportedOperationException) {
         false
     }
+    val windows = System.getProperty("os.name", "").startsWith("Windows")
     val archivingRepository: ArchivingRepository = mockk()
     val configRepository: ConfigRepository = mockk()
 
@@ -694,6 +701,13 @@ class RenewBatchUseCaseTest : FunSpec({
             outputBytes = "unreadable output".toByteArray(),
             outputName = file.name,
             newSignatureLevel = SignatureLevel.PADES_BASELINE_LTA.name,
+            annotatedWarnings = listOf(
+                AnnotatedWarning(
+                    LocalizableText.of(
+                        MessageKey.WARNING_LEVEL_UNCONFIRMED, SignatureLevel.PADES_BASELINE_LTA.name,
+                    ),
+                ),
+            ),
             achievedLevel = null,
         ).right()
 
@@ -869,6 +883,36 @@ class RenewBatchUseCaseTest : FunSpec({
         result.renewed shouldBe 0
         result.skipped shouldBe 1
         result.errors shouldBe 1
+    }
+
+    test("a document that takes too much computing time is an error in its row, and the run goes on") {
+        val dir = subDir("costly")
+        val (checked, extended, good) = listOf("a-checked.pdf", "b-extended.pdf", "c-good.pdf")
+            .map { name -> File(dir, name).also { it.writeText("original") } }
+        val refusal = ArchivingError.documentTooCostly(details = "It takes more than 15m of computing time.").left()
+
+        coEvery { archivingRepository.needsArchivalRenewal(checked.absolutePath, any(), any()) } returns refusal
+        coEvery { archivingRepository.needsArchivalRenewal(extended.absolutePath, any(), any()) } returns
+            RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING).right()
+        coEvery { archivingRepository.extendDocument(match { it.inputName == extended.name }) } returns refusal
+        coEvery { archivingRepository.needsArchivalRenewal(good.absolutePath, any(), any()) } returns
+            RenewalAssessment.notNeeded().right()
+
+        val log = File(dir, "renewal.log")
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), logFile = log.absolutePath)
+        val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))()
+
+        result.shouldNotBeNull()
+        val rows = result.jobs.single().files.associateBy { File(it.path).name }
+        listOf(checked, extended).forEach { file ->
+            val row = rows.getValue(file.name)
+            row.status shouldBe RenewFileStatus.Status.ERROR
+            row.message.shouldNotBeNull() shouldContain "The document takes too much computing time to check"
+            log.readText() shouldContain "[ERROR] ${file.absolutePath}"
+            file.readText() shouldBe "original"
+        }
+        rows.getValue(good.name).status shouldBe RenewFileStatus.Status.SKIPPED
+        result.success shouldBe false
     }
 
     test("renewal buffer from job is forwarded to check use case") {
@@ -1460,6 +1504,96 @@ class RenewBatchUseCaseTest : FunSpec({
         resolved.unreachable.shouldBeEmpty()
         log.readText() shouldContain
             "[WARN] skipped link: $link — what it points to does not exist or cannot be reached"
+    }
+
+    test("resolveGlobs logs a junction that leads back to a folder above it and searches that folder once more")
+        .config(enabledIf = { windows }, timeout = 60.seconds) {
+            val root = subDir("junction-loop")
+            val doc = File(root, "doc.pdf").also { it.createNewFile() }
+            val log = File(tmpDir, "junction-loop.log")
+            val glob = root.absolutePath.replace('\\', '/') + "/**/*.pdf"
+
+            withJunction(File(root, "sub").also { it.mkdirs() }.toPath().resolve("loop"), root.toPath()) { loop ->
+                val resolved = useCaseWith(baseConfig).resolveGlobs(listOf(glob), log.absolutePath).shouldBeRight()
+
+                resolved.files shouldContainExactly listOf(doc, loop.resolve("doc.pdf").toFile())
+                resolved.unreachable.shouldBeEmpty()
+                val warning = log.readLines().single()
+                warning shouldContain "[WARN] skipped link: ${loop.resolve("sub").resolve("loop")} — it leads " +
+                    "back to a folder the search is already in (FileSystemLoopException)"
+            }
+        }
+
+    test("resolveGlobs searches the folder that a junction leads to, below the root of a glob and as that root")
+        .config(enabledIf = { windows }, timeout = 60.seconds) {
+            val root = subDir("junction-folder")
+            val elsewhere = subDir("junction-folder-target")
+            File(elsewhere, "doc.pdf").createNewFile()
+
+            withJunction(File(root, "more").toPath(), elsewhere.toPath()) { junction ->
+                val uc = useCaseWith(baseConfig)
+                val below = root.absolutePath.replace('\\', '/') + "/**/*.pdf"
+
+                listOf(below, globDir(junction.toFile())).forEach { glob ->
+                    val resolved = uc.resolveGlobs(listOf(glob)).shouldBeRight()
+                    resolved.files shouldContainExactly listOf(junction.resolve("doc.pdf").toFile())
+                    resolved.unreachable.shouldBeEmpty()
+                }
+            }
+        }
+
+    test("resolveGlobs follows a junction in the folder another leads to, and finds one there that leads back")
+        .config(enabledIf = { windows }, timeout = 60.seconds) {
+            val root = subDir("junction-chain")
+            val second = subDir("junction-chain-second")
+            val third = subDir("junction-chain-third")
+            File(second, "doc.pdf").createNewFile()
+            File(third, "doc.pdf").createNewFile()
+            val log = File(tmpDir, "junction-chain.log")
+            val glob = root.absolutePath.replace('\\', '/') + "/**/*.pdf"
+
+            withJunction(File(root, "more").toPath(), second.toPath()) { more ->
+                withJunction(File(second, "inner").toPath(), third.toPath()) {
+                    withJunction(File(third, "back").toPath(), second.toPath()) {
+                        val inner = more.resolve("inner")
+                        val resolved = useCaseWith(baseConfig).resolveGlobs(listOf(glob), log.absolutePath)
+                            .shouldBeRight()
+
+                        resolved.files shouldContainExactly
+                            listOf(more.resolve("doc.pdf").toFile(), inner.resolve("doc.pdf").toFile())
+                        log.readLines().single() shouldContain
+                            "[WARN] skipped link: ${inner.resolve("back")} — it leads back to a folder"
+                    }
+                }
+            }
+        }
+
+    test("resolveGlobs logs a junction whose target is gone, also behind another").config(
+        enabledIf = { windows },
+        timeout = 60.seconds,
+    ) {
+        val root = subDir("junction-gone")
+        val elsewhere = subDir("junction-gone-target")
+        val missing = File(root, "missing").toPath()
+        val log = File(tmpDir, "junction-gone.log")
+        val glob = root.absolutePath.replace('\\', '/') + "/**/*.pdf"
+
+        withJunction(File(root, "a").toPath(), missing) { gone ->
+            withJunction(File(elsewhere, "gone").toPath(), missing) {
+                withJunction(File(root, "b").toPath(), elsewhere.toPath()) { junction ->
+                    val resolved = useCaseWith(baseConfig).resolveGlobs(listOf(glob), log.absolutePath)
+                        .shouldBeRight()
+
+                    resolved.files.shouldBeEmpty()
+                    resolved.unreachable.shouldBeEmpty()
+                    val problem = "what it points to does not exist or cannot be reached (NoSuchFileException)"
+                    val warnings = log.readLines()
+                    warnings shouldHaveSize 2
+                    warnings[0] shouldContain "[WARN] skipped link: $gone — $problem"
+                    warnings[1] shouldContain "[WARN] skipped link: ${junction.resolve("gone")} — $problem"
+                }
+            }
+        }
     }
 
     test("resolveGlobs takes a document that cloud storage keeps as a placeholder") {
@@ -2156,22 +2290,94 @@ class RenewBatchUseCaseTest : FunSpec({
         backupsIn(dir).values.sorted() shouldBe (newest + foreign + otherDocument.readText()).sorted()
     }
 
-    test("pruneBackups counts no empty file as a backup, and deletes one whose name is more than an hour old") {
+    test("pruneBackups counts no empty file as a backup") {
         val dir = subDir("backup-prune-empty")
         val file = File(dir, "doc.pdf")
         val kept = listOf("20260601T000000Z", backupSecond)
-        val reserved = listOf(
-            "20260614T010001Z", "20260614T015959Z_2", "20260614T030000Z", "20260614T040000Z", "99999999T999999Z",
-        )
-        val abandoned = listOf("20260613T000000Z", "20260614T010000Z", "20260614T010000Z_2")
+        val reserved = listOf("20260613T000000Z", "20260614T015959Z_2", "99999999T999999Z")
         (kept + "20260101T000000Z").forEach { File(dir, "doc.pdf.$it.bak").writeText(it) }
-        (reserved + abandoned).forEach { File(dir, "doc.pdf.$it.bak").createNewFile() }
+        reserved.forEach { File(dir, "doc.pdf.$it.bak").createNewFile() }
 
         useCaseWith(baseConfig, stoppedClock).pruneBackups(file, 2, File(dir, "doc.pdf.$backupSecond.bak"))
 
         backupsIn(dir) shouldBe
             kept.associate { "doc.pdf.$it.bak" to it } + reserved.associate { "doc.pdf.$it.bak" to "" }
     }
+
+    listOf(0, 3).forEach { retention ->
+        test("a run of a job keeping $retention backups deletes the empty files killed runs left under their names") {
+            val dir = subDir("backup-abandoned-$retention")
+            val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+            val abandoned = listOf("20260613T000000Z", "20260614T010000Z", "20260614T010000Z_2")
+            val reserved = listOf(
+                "20260614T010001Z", "20260614T015959Z_2", "20260614T030000Z", "20260614T040000Z", "99999999T999999Z",
+            )
+            val foreign = listOf(
+                "doc.pdf.20260613T000000Z_1.bak", "doc.pdf.20260613T000000Z-2.bak", "doc.pdf.bak",
+                "other.pdf.x.20260613T000000Z.bak", "docxpdf.20260613T000000Z.bak",
+            )
+            val backup = File(dir, "doc.pdf.20260612T000000Z.bak").apply { writeText("OLDER") }
+            (abandoned + reserved).forEach { File(dir, "doc.pdf.$it.bak").createNewFile() }
+            foreign.forEach { File(dir, it).createNewFile() }
+            val folder = File(dir, "doc.pdf.20260611T000000Z.bak").also { it.mkdirs() }
+            coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
+                RenewalAssessment.notNeeded().right()
+            val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = retention)
+
+            val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)), stoppedClock)().shouldNotBeNull()
+
+            result.skipped shouldBe 1
+            result.errors shouldBe 0
+            dir.list()!!.toList() shouldContainExactlyInAnyOrder
+                reserved.map { "doc.pdf.$it.bak" } + foreign + listOf(file.name, backup.name, folder.name)
+            backup.readText() shouldBe "OLDER"
+        }
+    }
+
+    test("a dry run leaves the empty files killed runs left under the names of backups") {
+        val dir = subDir("backup-abandoned-dry-run")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        val abandoned = File(dir, "doc.pdf.20260613T000000Z.bak").also { it.createNewFile() }
+        coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
+            RenewalAssessment.notNeeded().right()
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+
+        useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)), stoppedClock)(dryRun = true).shouldNotBeNull()
+
+        abandoned.exists() shouldBe true
+    }
+
+    test("the empty files of killed runs are deleted in every folder a job covers, for the documents there alone") {
+        val dir = subDir("backup-abandoned-folders")
+        val documents = listOf("a/one.pdf", "a/two.pdf", "b/three.pdf").map { File(dir, it) }
+        documents.forEach { it.parentFile.mkdirs() }
+        val abandoned = documents.map { File("$it.20260613T000000Z.bak") }.onEach { it.createNewFile() }
+        val elsewhere = File(dir, "b/one.pdf.20260613T000000Z.bak").also { it.createNewFile() }
+
+        useCaseWith(baseConfig, stoppedClock).deleteAbandonedReservations(documents)
+
+        abandoned.filter { it.exists() }.shouldBeEmpty()
+        elsewhere.exists() shouldBe true
+    }
+
+    test("a link with the name of a reserved copy is not deleted, whatever it points to")
+        .config(enabledIf = { links }) {
+            val dir = subDir("backup-abandoned-link")
+            val document = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+            val empty = File(dir, "empty").also { it.createNewFile() }
+            val linked = File(dir, "doc.pdf.20260613T000000Z.bak")
+            linked.toPath().createSymbolicLinkPointingTo(empty.toPath())
+            val dangling = File(dir, "doc.pdf.20260612T000000Z.bak")
+            dangling.toPath().createSymbolicLinkPointingTo(File(dir, "gone").toPath())
+            val abandoned = File(dir, "doc.pdf.20260611T000000Z.bak").also { it.createNewFile() }
+
+            useCaseWith(baseConfig, stoppedClock).deleteAbandonedReservations(listOf(document))
+
+            linked.toPath().isSymbolicLink() shouldBe true
+            dangling.toPath().isSymbolicLink() shouldBe true
+            empty.exists() shouldBe true
+            abandoned.exists() shouldBe false
+        }
 
     test("pruneBackups keeps only the newest N and ignores unrelated files") {
         val dir = subDir("backup-prune")
@@ -3657,6 +3863,276 @@ class RenewBatchUseCaseTest : FunSpec({
         uc().shouldNotBeNull().jobs.single { it.name == "b" }.newlyUnrecoverable shouldBe 1
         uc(jobName = "a").shouldNotBeNull()
         uc().shouldNotBeNull().jobs.single { it.name == "b" }.newlyUnrecoverable shouldBe 0
+    }
+
+    /** A signature of [signer] that is lost, whose identifier is the signer's name in lower case. */
+    fun lostSignatureOf(signer: String) =
+        LostSignature(signer.lowercase(), signer, Instant.parse("2026-05-01T00:00:00Z"))
+
+    /** What an extension that reached [achieved] produced: a document that holds [output]. */
+    fun extensionTo(
+        achieved: SignatureLevel,
+        output: String = "RENEWED",
+        dataMissing: Boolean = false,
+        unobtainable: Boolean = false,
+    ) = ArchivingResult(
+        outputBytes = output.toByteArray(),
+        outputName = "doc.pdf",
+        newSignatureLevel = achieved.name,
+        achievedLevel = achieved,
+        revocationDataMissing = dataMissing,
+        missingDataUnobtainable = unobtainable,
+    )
+
+    /**
+     * The row of a document that is assessed as [before], comes out of its extension as [result] and is then assessed
+     * as [after], with whether the result was written.
+     */
+    suspend fun rowOf(
+        name: String,
+        before: RenewalAssessment,
+        result: ArchivingResult,
+        after: RenewalAssessment,
+    ): Pair<RenewFileStatus, Boolean> {
+        val dir = subDir(name)
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns before.right()
+        coEvery { archivingRepository.needsArchivalRenewal(match { it.contains(".verify.") }, any(), any()) } returns
+            after.right()
+        coEvery { archivingRepository.extendDocument(any()) } returns result.right()
+        val row = renewIn(dir).jobs.single().files.single()
+        return row to (file.readText() == "RENEWED")
+    }
+
+    test("a result that helped some signatures is kept although others gained nothing from it") {
+        val lost = listOf(lostSignatureOf("B"))
+        val aging = RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING)
+        val belowLt = RenewalAssessment.needed(RenewalReason.BELOW_LT)
+        val short = extensionTo(SignatureLevel.PADES_BASELINE_T, dataMissing = true)
+        val current = RenewalAssessment.notNeeded()
+
+        listOf(
+            Triple(aging.copy(lostSignatures = lost), short, current.copy(lostSignatures = lost)),
+            Triple(
+                aging.copy(signaturesBelowLt = setOf("b")), short, belowLt.copy(signaturesBelowLt = setOf("b")),
+            ),
+            Triple(
+                aging.copy(signaturesBelowLt = setOf("b")),
+                extensionTo(SignatureLevel.PADES_BASELINE_LTA, dataMissing = true, unobtainable = true),
+                current,
+            ),
+            Triple(
+                belowLt.copy(signaturesBelowLt = setOf("a"), lostSignatures = lost),
+                extensionTo(SignatureLevel.PADES_BASELINE_T, dataMissing = true, unobtainable = true),
+                current.copy(lostSignatures = lost),
+            ),
+            Triple(
+                belowLt.copy(signaturesBelowLt = setOf("a")),
+                extensionTo(SignatureLevel.PADES_BASELINE_LTA, dataMissing = true, unobtainable = true),
+                current,
+            ),
+        ).forEachIndexed { index, (before, result, after) ->
+            withClue("case $index") {
+                val (row, written) = rowOf("kept-$index", before, result, after)
+
+                row.status shouldBe RenewFileStatus.Status.RENEWED
+                written shouldBe true
+            }
+        }
+    }
+
+    test("a result that took a level from a signature or hides a gap is not kept, whatever it brought the others") {
+        val lost = listOf(lostSignatureOf("B"))
+        val aging = RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING)
+        val belowLt = RenewalAssessment.needed(RenewalReason.BELOW_LT)
+        val short = extensionTo(SignatureLevel.PADES_BASELINE_T, dataMissing = true)
+        val nothingMore = extensionTo(SignatureLevel.PADES_BASELINE_T, dataMissing = true, unobtainable = true)
+        val current = RenewalAssessment.notNeeded()
+        val fellShort = "produced a PADES_BASELINE_T document"
+        val noData = "could not embed the revocation data"
+
+        listOf(
+            listOf(
+                aging.copy(lostSignatures = lost), short,
+                belowLt.copy(signaturesBelowLt = setOf("a"), lostSignatures = lost), fellShort,
+            ),
+            listOf(
+                aging.copy(lostSignatures = lost), short,
+                current.copy(lostSignatures = lost + lostSignatureOf("A")), fellShort,
+            ),
+            listOf(aging.copy(lostSignatures = lost), short, current, fellShort),
+            listOf(
+                aging.copy(signaturesBelowLt = setOf("b")),
+                extensionTo(SignatureLevel.PADES_BASELINE_LTA, dataMissing = true), current, noData,
+            ),
+            listOf(
+                belowLt.copy(signaturesBelowLt = setOf("a"), lostSignatures = lost), short,
+                current.copy(lostSignatures = lost), noData,
+            ),
+            listOf(
+                belowLt.copy(signaturesBelowLt = setOf("a"), lostSignatures = lost), nothingMore,
+                belowLt.copy(signaturesBelowLt = setOf("a"), lostSignatures = lost), noData,
+            ),
+            listOf(
+                belowLt.copy(signaturesBelowLt = setOf("a")), nothingMore,
+                RenewalAssessment.unrecoverable(RenewalReason.BELOW_LT), noData,
+            ),
+        ).forEachIndexed { index, (before, result, after, message) ->
+            withClue("case $index") {
+                val (row, written) = rowOf(
+                    "refused-$index",
+                    before as RenewalAssessment, result as ArchivingResult, after as RenewalAssessment,
+                )
+
+                row.status shouldBe RenewFileStatus.Status.ERROR
+                row.message shouldContain message as String
+                written shouldBe false
+            }
+        }
+    }
+
+    test("a seal due on arrival is kept where it brought up a signature, but no document is sealed for it alone") {
+        val dir = subDir("due-seal-below")
+        val deadline = Clock.System.now() + 30.days
+        val aging = RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING, deadline)
+        val files = listOf("a-below", "b-below", "c-archived").map { name ->
+            File(dir, "$name.pdf").apply { writeText("ORIGINAL") }
+        }
+        files.forEach { file ->
+            val below = if (file.name.contains("below")) setOf(file.name) else emptySet()
+            coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
+                aging.copy(signaturesBelowLt = below).right()
+        }
+        coEvery { archivingRepository.needsArchivalRenewal(match { it.contains(".verify.") }, any(), any()) } returns
+            aging.right()
+        coEvery { archivingRepository.extendDocument(any()) } returns
+            extensionTo(SignatureLevel.PADES_BASELINE_LTA).right()
+
+        val rows = renewIn(dir).jobs.single().files
+
+        rows.map { it.status } shouldContainExactly
+            listOf(RenewFileStatus.Status.RENEWED, RenewFileStatus.Status.RENEWED, RenewFileStatus.Status.ERROR)
+        rows.last().message shouldContain "did not call it again"
+        coVerify(exactly = 2) { archivingRepository.extendDocument(any()) }
+    }
+
+    test("a refreshed document with a lost signature is sealed in the same run, unless the seal lowers another") {
+        val lost = listOf(lostSignatureOf("B"))
+        val refreshable = RenewalAssessment.needed(RenewalReason.LT_REFRESH_NEEDED).copy(lostSignatures = lost)
+        val unsealed = RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED).copy(lostSignatures = lost)
+        val lowered = RenewalAssessment.needed(RenewalReason.BELOW_LT)
+            .copy(signaturesBelowLt = setOf("a"), lostSignatures = lost)
+
+        listOf(
+            RenewalAssessment.notNeeded().copy(lostSignatures = lost) to "SEALED",
+            lowered to "REFRESHED",
+        ).forEach { (sealed, written) ->
+            val dir = subDir("lost-refresh-$written")
+            val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+            val log = File(tmpDir, "lost-refresh-$written.log")
+            coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
+                refreshable.right()
+            coEvery {
+                archivingRepository.needsArchivalRenewal(match { it.contains(".verify.") }, any(), any())
+            } returns unsealed.right() andThen sealed.right()
+            listOf(SignatureLevel.PADES_BASELINE_LT to "REFRESHED", SignatureLevel.PADES_BASELINE_LTA to "SEALED")
+                .forEach { (target, output) ->
+                    coEvery { archivingRepository.extendDocument(match { it.targetLevel == target }) } returns
+                        extensionTo(SignatureLevel.PADES_BASELINE_T, output, dataMissing = true, unobtainable = true)
+                            .right()
+                }
+            val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), logFile = log.absolutePath)
+
+            useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull().renewed shouldBe 1
+
+            file.readText() shouldBe written
+            val level = if (written == "SEALED") "PADES_BASELINE_LTA" else "PADES_BASELINE_LT"
+            log.readText() shouldContain "now $level, except for 1 signature(s) still below B-LT"
+        }
+    }
+
+    test("a lost signature is told of once, whatever becomes of its document, also across a run of another job") {
+        val dirA = subDir("lost-a")
+        val dirB = subDir("lost-b")
+        val log = File(tmpDir, "lost.log")
+        dueForRenewal(File(dirA, "other.pdf").apply { writeText("ORIGINAL") })
+        val file = File(dirB, "contract.pdf").apply { writeText("ORIGINAL") }
+        val store = FileRenewalRunRecordStore(File(tmpDir, "lost-once.json").toPath())
+        coEvery { configRepository.getCurrentConfig() } returns baseConfig.copy(
+            renewalJobs = mapOf(
+                "a" to RenewalJob(name = "a", globs = listOf(globDir(dirA)), backupRetention = 0),
+                "b" to RenewalJob(name = "b", globs = listOf(globDir(dirB)), logFile = log.absolutePath),
+            )
+        )
+        val run = RenewBatchUseCase(checkRenewal, extend, configRepository, grantingLock, store)
+
+        /** The row of the contract, assessed as [assessment], and how many lost signatures its job told of. */
+        suspend fun told(assessment: RenewalAssessment): Pair<RenewFileStatus, Int> {
+            coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
+                assessment.right()
+            val job = run().shouldNotBeNull().jobs.single { it.name == "b" }
+            return job.files.single() to job.newlyLostSignatures
+        }
+
+        val first = lostSignatureOf("Jane")
+        val warning = "contract.pdf: the signature of Jane can no longer be preserved, as its signing certificate " +
+            "expired on 2026-05-01T00:00:00Z before revocation data that counts for it was embedded; the document " +
+            "is still renewed for its other signatures"
+
+        told(RenewalAssessment.notNeeded().copy(lostSignatures = listOf(first))) shouldBe
+            (RenewFileStatus(file.absolutePath, RenewFileStatus.Status.SKIPPED, warnings = listOf(warning)) to 1)
+        store.load().shouldNotBeNull().warnings shouldContainExactly listOf(warning)
+        run(jobName = "a").shouldNotBeNull()
+        store.load().shouldNotBeNull().lostSignatures shouldBe mapOf(file.absolutePath to listOf("jane"))
+        told(RenewalAssessment.notNeeded().copy(lostSignatures = listOf(first))) shouldBe
+            (RenewFileStatus(file.absolutePath, RenewFileStatus.Status.SKIPPED) to 0)
+
+        coEvery { archivingRepository.extendDocument(any()) } returns ArchivingError.malformedPdf().left()
+        val both = listOf(first, LostSignature("x", null, first.expiredAt))
+        val (row, count) = told(
+            RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING).copy(lostSignatures = both),
+        )
+        count shouldBe 1
+        row.status shouldBe RenewFileStatus.Status.ERROR
+        row.warnings.single() shouldStartWith "contract.pdf: a signature can no longer be preserved"
+        log.readLines().count { "[WARN]" in it } shouldBe 2
+
+        told(RenewalAssessment.notNeeded()).second shouldBe 0
+        store.load().shouldNotBeNull().lostSignatures shouldBe emptyMap()
+    }
+
+    test("an extension of a document without a baseline level is written when it delivered what B-LTA adds") {
+        val dir = subDir("no-baseline-level")
+        val log = File(tmpDir, "no-baseline-level.log")
+        val file = File(dir, "pkcs7.pdf").also { it.writeText("ORIGINAL") }
+        dueForRenewal(file)
+        coEvery { archivingRepository.extendDocument(any()) } returns
+            extensionTo(SignatureLevel.PADES_BASELINE_LTA).copy(achievedLevel = null).right()
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), logFile = log.absolutePath)
+
+        useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull().renewed shouldBe 1
+
+        file.readText() shouldBe "RENEWED"
+        log.readText() shouldContain "[RENEWED] ${file.absolutePath} — now PADES_BASELINE_LTA\n"
+    }
+
+    test("a refreshed document without a baseline level is sealed in the same run") {
+        val dir = subDir("no-baseline-level-seal")
+        val file = File(dir, "pkcs7.pdf").also { it.writeText("ORIGINAL") }
+        coEvery { archivingRepository.needsArchivalRenewal(any(), any(), any()) } returnsMany listOf(
+            RenewalAssessment.needed(RenewalReason.LT_REFRESH_NEEDED).right(),
+            RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED).right(),
+            RenewalAssessment.notNeeded().right(),
+        )
+        coEvery { archivingRepository.extendDocument(any()) } returnsMany listOf(
+            extensionTo(SignatureLevel.PADES_BASELINE_LT, "REFRESHED").copy(achievedLevel = null).right(),
+            extensionTo(SignatureLevel.PADES_BASELINE_LTA, "SEALED").copy(achievedLevel = null).right(),
+        )
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)))
+
+        useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull().renewed shouldBe 1
+
+        file.readText() shouldBe "SEALED"
     }
 
     test("resolveGlobs reports an unparseable pattern instead of throwing it at the whole batch") {

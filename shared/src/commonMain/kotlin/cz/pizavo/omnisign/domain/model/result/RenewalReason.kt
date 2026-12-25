@@ -23,7 +23,8 @@ enum class RenewalReason {
      * certificate expires, its issuer stops vouching for its revocation status and no acceptable
      * revocation data can be obtained for it again. Missing this deadline is irreversible, which is
      * why a document in this state is reported as needing renewal immediately rather than when some
-     * timestamp approaches expiry.
+     * timestamp approaches expiry. A signature whose certificate the document does hold such data for,
+     * and that lacks something else, has no deadline of this kind.
      */
     BELOW_LT,
 

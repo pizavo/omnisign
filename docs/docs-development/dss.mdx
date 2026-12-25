@@ -43,6 +43,12 @@ on a locked token before it asks for the PIN.
 Both flows converge on the same two steps at the end — *collect and sanitize warnings*, then map into
 the domain. The rest of this page is about those two steps.
 
+`validatorFor` picks the validator of a document. `SignedDocumentValidator.fromDocument` alone would
+choose `PDFADocumentValidator` for every PDF, because `dss-pdfa` is on the class path, and so run
+veraPDF on every document. Nothing in OmniSign's own report comes from it, and a PDF of a few
+kilobytes can make it fill the heap, so a PDF gets that validator only when the policy has a PDF/A
+check, `AcceptablePDFAProfiles` or `PDFACompliant`. Without it the raw reports have no `PDFAInfo`.
+
 ## The factory that owns the expensive things
 
 `DssServiceFactory` centralises everything costly or shared: timestamp sources (`OnlineTSPSource`),
@@ -63,11 +69,26 @@ not cosmetic — they barely overlap:
 | `alertOnRevokedCertificate` | raised | raised | suppressed |
 | `alertOnExpiredCertificate` | DSS default (aborts) | DSS default (aborts) | suppressed |
 | `alertOnNotYetValidCertificate` | DSS default (aborts) | DSS default (aborts) | suppressed |
+| `augmentationAlertOnHigherSignatureLevel` | aborts for an evidence record only | aborts for an evidence record only | not used |
 
 Signing and extension share a body (`buildSigningCertificateVerifier` and
 `buildExtendCertificateVerifier` both delegate to one private builder); both set
 `isCheckRevocationForUntrustedChains = false` and honour `validation.allowExpiredCertificate` by
 clearing `alertOnExpiredCertificate`.
+
+Both also give `augmentationAlertOnHigherSignatureLevel` an `EmbeddedEvidenceRecordAlert`. DSS sends
+two complaints to that alert, and by default throws for both. The first is that one signature of the
+document is above the level a step adds, which would stop signing at B-LT beside an archived signature,
+extending such a document and renewing it, whatever the other signatures lack. The alert lets it pass.
+The second is that an evidence record embedded in a signature preserves it, which any addition could
+break, and for that the alert still throws. An extension for which every signature is above the target
+is refused by `DssArchivingRepository` itself, with `ArchivingError.TargetLevelNotHigher`, before it
+asks for a timestamp; it compares the target with `readLevelsOfAdditions`, which gives a level for each
+signature. An extension to B-T is judged by its result as well. DSS reads a signature at B-LT only while
+the document holds revocation data for the certificates of every timestamp but the last, so a document
+timestamp over an archive timestamp of another authority takes an archived signature back to B-T, and
+a step to B-T embeds nothing that would prevent it. `DssArchivingRepository` compares the levels
+before and after, and answers with `ArchivingError.LongTermDataLost` rather than with such a document.
 
 Signing suppresses the two revocation alerts because they fire in the verifier's pre-extension check,
 before the PAdES extension embeds CRL/OCSP data — on a signing operation that reaches B-LT or B-LTA
@@ -168,7 +189,12 @@ and the desktop and web apps ask before saving. DSS extends every signature of a
 short. A signature outside the baseline levels, such as a plain PKCS#7 one, has no level to compare.
 When a document holds only such signatures, `readLevelOfAdditions` tells whether they hold what the
 requested level adds, and `achievedLevel` stays `null`: the extension delivered, but the document has no
-PAdES level to claim. The renewal scheduler still refuses to replace such a file.
+PAdES level to claim. The renewal scheduler replaces such a file too, and its assessment judges every
+signature without a baseline level by its additions, through `levelOfAdditions`. DSS gives four PKCS#7
+levels to a plain PKCS#7 signature, and `PAdES_BES`, `PAdES_EPES`, `PAdES_LTV` or `PDF_NOT_ETSI` to one
+that lacks an entry the baseline demands. An extension treats them all alike and adds a timestamp,
+revocation data and an archival timestamp. By its named level, an archived one would have nothing yet,
+and every run would archive it once more.
 
 `readPadesLevel` also fills `DocumentTimestampInfo.level`, which is what the desktop extension dialog
 displays, and `containsLtData` is derived from that level. The presence of a `/DSS` dictionary is
@@ -366,8 +392,9 @@ certificate when the document holds an answer it calls acceptable and fresh, and
 responder gave it an acceptable answer. So every verifier the factory builds gets an
 `OcspResponderVerifier`, a `RevocationDataVerifier` that calls an answer neither unless its signer
 passes the rule. DSS then goes on as if it did not have the answer, and its alerts say that newer data
-is missing when none can be had. `createDefaultRevocationDataVerifier()` gives a class of its own that
-cannot be extended, so the settings are repeated, and `OcspResponderVerifierTest` compares them with
+is missing when none can be had. It extends `WorkCheckingRevocationDataVerifier`, which checks the
+computing time described below and repeats the settings of `createDefaultRevocationDataVerifier()`, as
+that gives a class of its own that cannot be extended. `OcspResponderVerifierTest` compares them with
 DSS's. `NewerRevocationDataTest` counts the requests: honest documents cause the same ones as with DSS's
 own check.
 
@@ -385,9 +412,194 @@ it does not make a B-LT document ready to be sealed. After an extension it count
 document holds nor as newer data, so the result still names every certificate whose data could not be
 had. `RefusedAnswerExtensionTest` checks that.
 
+How much computing time an operation may spend on one document is up to a `DocumentWork`, with the
+`DocumentWorkLimits` the Koin binding gives, one set for each kind of app as above. The repositories run
+each operation in `withinWorkLimits`, from the first byte they read to the finished report. The
+`DocumentWork` travels with the operation in the context of its coroutine and counts the CPU time of
+every thread that runs a part of it. A wait counts for nothing. A `DocumentTooCostlyError` becomes the
+`DocumentTooCostly` error of the operation's family. `withinWorkLimits` goes around
+`withinUnpackingLimits`, described below, so that whatever that one reads counts as well.
+
+DSS offers no way to stop it, so the factory hands it objects that ask the current `DocumentWork`
+whether to go on, in every place where a document can make DSS repeat a step very often:
+
+| Object                               | What it ends                                                     |
+|--------------------------------------|------------------------------------------------------------------|
+| `VerificationWorkCheck`              | Any loop that verifies signatures through BouncyCastle           |
+| `WorkCheckingCertificateSource`      | The search for issuers among many certificates or OCSP answers   |
+| `WorkCheckingRevocationDataVerifier` | The search for revocation data for many certificates             |
+| `WorkCheckingCrlReader`              | The check of many revocation lists                               |
+| `WorkCheckingPdfObjectFactory`       | The comparison of each signed state of the PDF with the last one |
+| `RevisionWorkCheck`                  | The search for what the timestamps of a PDF cover and refer to   |
+| `LimitedKeyConverter`                | The reading of many public keys                                  |
+| `WorkCheckingNameStyle`              | The comparison of two names of very many parts                   |
+| `WorkCheckingCertificateFactory`     | The use of a certificate made to be slow                         |
+| `WorkCheckingCertificate`            | The search for the certificates that a signature names           |
+| `WorkCheckingProcessExecutor`        | The judgement of certificate chains and the writing of reports   |
+| `WorkCheckingDiagnosticData`         | The search in the lists of what no signature needs, for reports  |
+
+None of them changes an answer DSS gets, which `HonestReportTest` shows by comparing whole reports. A
+step that calls nothing back until it is done, such as the comparison of annotations, is refused
+beforehand when it would take longer than the time that is left. When you upgrade DSS, run
+`CostlyDocumentsTest`: it fails when a step has lost its check. `WorkCheckingCrlReader` takes the place
+of DSS's own reader in a private field of `CRLUtils`, as DSS offers no way to set one, so an upgrade
+that removes the field makes every operation fail. Give every validator on which you call
+`validateDocument` a `WorkCheckingProcessExecutor`. A loop of OmniSign's own over what a document holds
+asks with `check()`, or with `step()` when one round takes next to nothing.
+
+Some properties of a single certificate, revocation list or signature make DSS slow in such steps. A
+name with thousands of accents in a row keeps Java busy putting them in order. A list of thousands of
+extensions, attributes or parts of a name is searched from its start for each of them, again and again.
+DSS sorts the attributes of a signature for each look at one of them, and reads two timestamps to
+compare the attributes that carry them. And it compares each reference to a certificate or to revocation
+data that a signature holds with everything it has of that kind. A number is slow by its length alone:
+DSS writes serial numbers and the numbers of revocation lists in decimal, so one above 2048 bytes is
+refused at once. `DocumentWork.checkBeforeReading` therefore looks at each object as the document or a
+download brings it, before DSS does, and an `Asn1WorkEstimate` says how long those steps would take.
+DSS would also validate a signature in a file of its own, for which nothing reckons how long its parts
+take together, so `validatorFor` refuses everything that is no PDF.
+
+Objects that are harmless by themselves can still take long together. For each signature and at each
+timestamp of a PDF, DSS compares everything that came before with one another, and it looks for what
+each reference in a timestamp or to a signer refers to in all that the document holds. An OCSP answer
+that a reference names without a digest is found by the name of its responder, part by part.
+`RevisionWorkCheck` works out how long all this takes, as soon as DSS has read the revisions of the PDF
+and from the objects it has read.
+
+In the last stage, which writes the reports, two checks can take as long: the tree of the policies that
+a chain of certificates allows, down which DSS goes by every way there is, and the comparison of its
+names with the names that authorities above allow or exclude. `WorkCheckingProcessExecutor` estimates
+both before the stage begins.
+
+Reading one public key and verifying one signature with it cannot be interrupted at all, and a
+certificate can hold a key made to be slow. A `DocumentWork` therefore has BouncyCastle read the keys
+through a `LimitedKeyConverter`. A key with an RSA, DSA or Diffie-Hellman number above 8192 bits, an RSA
+exponent above 256 bits (64 bits with a modulus above 3072), or a curve of its own with parameters no
+real curve has becomes an `UnusableKey`: DSS still lists the certificate, but verifies nothing with it.
+BouncyCastle has one table of converters for the whole process, and each new `BouncyCastleProvider`
+writes its own back, so never create one in product code. `installLimitedProvider()` creates the only
+one, which reads certificates through the `WorkCheckingCertificateFactory`, and gives it to DSS, PDFBox,
+BouncyCastle and Java. Each app calls `LimitedKeyConverter.installAtStart()` at the top of its `main`,
+before anything touches DSS, PDFBox or a token: an exchange of the provider later would leave Java
+without one for a moment. That call also sets size limits for the keys read outside an operation, such
+as those of a trusted list.
+
+That provider also reads the parameters of RSASSA-PSS signatures through `LimitedPssParameters`, which
+refuses a salt of more than 1024 bytes. BouncyCastle would make room for two salts of the length the
+signature names before it looks at the signature, and a certificate can name two gigabytes.
+
 `buildPdfObjectFactory()` returns a `PdfBoxNativeObjectFactory` that spills large documents to a
 temporary file once the in-heap limit is exceeded, so signing a large PDF does not scale with its size
 in memory.
+
+That limit covers the file only. Whatever PDFBox unpacks from it stays in the heap: the streams of
+the `/DSS` dictionary DSS asks for, and the object and cross-reference streams PDFBox reads itself
+while it opens the file. Every operation of the three repositories therefore runs in
+`withinUnpackingLimits`, which holds one stream and all of them together to `UnpackingLimits`.
+PDFBox has no hook for that, so `LimitedFilter` puts itself in front of each entry of
+`FilterFactory`'s private table, by reflection, and reports to the `UnpackingBudget` of the coroutine
+it runs in. Without one, PDFBox works as ever. DSS goes on without a stream it cannot read, so the
+operation asks `UnpackingBudget.exceeded` at its end and gives the `OversizedDocument` error of its
+kind, whatever DSS returned. No picture is unpacked within a budget: DSS asks for one only to see
+whether it is empty, when it was changed after signing, and gets a single byte. Any other stream packed
+as a picture (`DCTDecode`, `CCITTFaxDecode`, `JPXDecode`, `JBIG2Decode`) is refused.
+
+PDFBox also keeps every object it reads, and has no hook for that either. A document can make that
+thousands of times larger than the file: with table entries that take no bytes, with objects whose text
+overlaps, or with one array or text that many others name. So `WorkCheckingPdfSignatureService` has the
+`UnpackingBudget` count the objects before DSS opens a document, once for each state of it. A
+`CountingParser`, which is PDFBox's own parser with a hook for each object, reads the document as PDFBox
+would and keeps nothing, and an `ObjectMeter` ends the count as soon as there is too much. A stream of
+objects counts twice when the table names an object in it that it lacks, since PDFBox reads it again
+then and keeps the objects of both times. The place of every object in the file counts too, as PDFBox
+searches a damaged file for them and notes where each is. `KeptByDss`
+adds the texts DSS copies for each signature, field and annotation, and `MeasuredPdfDict` the
+certificates and revocation data DSS reads and keeps for each signature. After each comparison of two
+states, `keptSize` adds the pages and the paths of the objects that DSS names as changed.
+The weights in these classes are about what the objects take in a heap, as measured with PDFBox 3.0;
+check them when you upgrade it. The refusal is no `IOException`, which PDFBox would swallow for a single
+object. At the end of an operation the budget also empties PDFBox's table of names, which would
+otherwise keep those of every document for good.
+
+The factory also turns off DSS's visual comparison. That is the only check that tells of a changed look
+of a form field or an annotation, but DSS draws both states of every page for it, and PDFBox reserves
+whatever memory a page asks for, which a few kilobytes can bring to gigabytes. Nothing except a
+validation report says what it finds, so `DssValidationRepository` alone sets a `PageComparison`
+instead. It hashes what each state of a page is drawn from (`PageFingerprints`): size, contents,
+resources, layers and annotations, with streams as they lie in the file, packed. No page is ever drawn,
+and no stream unpacked but for the few bytes that show that an empty signature field had no look. A look
+counts as none only if every program would read it that way: one with odd filters, damaged data or a
+comment that is not known counts like any other. So documents of any number of pages are compared, where
+DSS stops at ten. In return a page that was written anew and looks the same counts as changed, and so
+does one that cannot be read. Annotations can share what takes long to go through, so the comparison
+asks the `DocumentWork` too, for each object, piece of a stream and field above another.
+`CostlyPagesTest` checks that.
+
+An annotation counts with everything it holds, and so do the form field it shows (`FormField`), the
+fields above that, and the font and style the form gives its text (`TextStyles`). So do the looks it
+shows only at times (`otherLooks`): the ones for the mouse and for the states it is not in. DSS's
+default policy has no check that tells of a change in any of these, programs differ in what they draw
+from them, and some of it shows only on paper or when somebody opens a comment. What does not count is
+named in `PageFingerprints`, and nothing else is left out: what a program changes that only signs the
+document, such as the flags that lock a field and the date of the last change, and the signature itself.
+A program that signs also adds fonts to the form, so a font counts only for the fields that are drawn
+with it, and the two that PDFBox and Acrobat add to every form count as if they had been there
+(`isStandardFormFont`). A page, field or annotation that an action or a comment names counts by its
+object number, as it would lead through the whole document otherwise. Where a link names a place that
+the document has a name for, the place counts too (`NamedPlaces`). An empty signature field that showed
+nothing is left out once somebody has signed in it.
+
+All of this goes by what the file says and not by what PDFBox reads from it. PDFBox finds no rectangle
+in `/Rect [50 400 150 420 0]`, for example, and takes nothing from a part of the page tree that lacks its
+`/Type`, while MuPDF does both. So a rectangle counts in one common form only when every program reads
+the same from it (`plainRectangle`), and otherwise as it is written, and a look counts wherever some
+program may find room for it. What a page can take from above it counts for every part of the page tree
+on both ways there: the one that the `/Parent` entries give and the one through the `/Kids`. The fields
+above an annotation count on both ways as well (`FormField`, `FieldTree`). The annotations of a part
+above a page count, as pdf.js shows them on a page without any. A page that has for itself now
+what it took from above it before stays the same, since Acrobat writes it that way when somebody signs.
+A style that is more than a few names, numbers and operators may be drawn with any font of the form.
+Keep to this when you add an entry: compare what is there, and use what PDFBox makes of it only on top.
+Two things still get past it, because PDFBox drops them while it reads the file: an entry that stands
+twice in one dictionary, of which it keeps the last, and a number it repairs, such as `--16.33`.
+
+DSS also compares the objects of both states, but it sorts every change below the catalog's `/Names`,
+and whatever is added to a page or a form, into the ones that come with filling in a form, which its
+default policy lets pass. So an attached file could be exchanged and a script added without a word.
+`CarriedParts` compares both on their own, in the document as a whole, in its annotations, in its form
+fields and in its bookmarks, of which DSS compares no more than the first few hundred. What only leads to
+another place, as a link does, isn't among the actions it looks at, and neither is the page a document
+opens at. When you add an entry through which an action names a page or a field, add it to
+`Fingerprints.NAMES_ANOTHER` too, or every change of that page counts as one of the action.
+`PageComparison.carriedChanges` keeps what it finds for each signature and document timestamp, and
+`withCarriedChanges` adds the warnings to the report. No policy decides on these. In a tree of names it
+counts too which name a program finds by the limits of each part, and which of two equal names comes
+first (`NameTree`), since that decides which file or place it opens.
+
+DSS leaves out every changed `/F` besides, because that is where an annotation has its flags. A file has
+its name and its data there, such as the program that a bookmark starts. `ObjectChangesFilter`, which
+the factory sets, therefore leaves out changes of a number only.
+
+Nothing tells of a change in the XFA part of a form (`/AcroForm /XFA`). It belongs to no page, a program
+may write it anew when it signs the form, and DSS takes every stream that was replaced for a part of
+filling in the form, which its default policy accepts.
+
+DSS takes the number of pages from what the document gives, and PDFBox fails to find a page that is
+named there but does not exist. `PageListReader` therefore reads the page tree once and goes by the
+pages it finds. Programs do not agree on what is a page when the type of a part of the tree says one
+thing and its `/Kids` another: PDFBox and Chrome go by `/Kids`, pdf.js and MuPDF by the type first. So
+whatever one of them takes for a page is one here. `wayTo` tells of each page whether they all agree on
+it, and under which number a program finds it that goes by the sizes the parts of the tree give. A page
+counts as added or taken away when it is there in one state alone or when that differs, since a program
+may then show it in one state alone.
+When the comparison fails all the same, DSS logs that and leaves the changes out of the report, for that
+signature and all after it. `WorkCheckingPdfSignatureService` compares each signature and each document
+timestamp on its own instead. One that could not be compared counts as one whose pages all differ, if
+anything but white space follows it in the file, so the level of `PdfPageDifference` in the policy
+decides. `PageComparison.uncompared` remembers its id, and `withUncompared` puts
+`VALIDATION_STATE_NOT_COMPARED` in place of what DSS says of the number of pages, which nobody knows.
+Limits on time and memory are no such failure: they refuse the document. When you upgrade DSS, look for
+new places that only log an exception, and ask what the report no longer says after it.
 
 ## How a DSS warning becomes a sentence
 
@@ -461,9 +673,10 @@ not reach its target level. `REVOCATION_POE_STALE` and `FRESH_REVOCATION_MISSING
 outside it: that data *was* embedded, it just does not yet cover the time it has to.
 :::
 
-One library logs past all of this. veraPDF, which `dss-pdfa` runs to check PDF/A conformance,
-writes to `java.util.logging`, and JUL's console handler would print each of its warnings to stderr
-in a two-line format of its own. Each JVM entry point therefore calls `routeJavaUtilLoggingToSlf4j()`
+One library logs past all of this. veraPDF, which `dss-pdfa` runs to check PDF/A conformance when the
+validation policy asks for it, writes to `java.util.logging`, and JUL's console handler would print
+each of its warnings to stderr in a two-line format of its own. Each JVM entry point therefore calls
+`routeJavaUtilLoggingToSlf4j()`
 at startup, which replaces that handler with the SLF4J project's `jul-to-slf4j` bridge, so every
 record goes to the SLF4J logger of the same name. Every Logback configuration keeps `org.verapdf` at
 ERROR, as it keeps PDFBox's parser, since both warn about each structural fault they tolerate in a

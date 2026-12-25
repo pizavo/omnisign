@@ -1,5 +1,7 @@
 <resources>
 	<string name="err_archiving_target_level_not_higher">Nie je možné rozšíriť na B-B: cieľová úroveň musí byť vyššia ako aktuálna úroveň</string>
+	<string name="err_archiving_signatures_above_target">Všetky podpisy v dokumente už majú vyššiu než požadovanú úroveň, takže nie je čo rozšíriť</string>
+	<string name="err_archiving_long_term_data_lost">Dokument nebol rozšírený na B-T, pretože podpis, ktorý v ňom už má údaje na dlhodobé overovanie platnosti, by o ne prišiel: nová časová pečiatka vyžaduje údaje o zrušení, ktoré rozšírenie na B-T nepridáva. Rozšírte dokument na B-LT alebo B-LTA</string>
 	<string name="err_archiving_tsa_required">Na rozšírenie na %1$s musí byť nakonfigurovaný server časovej pečiatky</string>
 	<string name="err_archiving_pdf_encrypted">Súbor PDF je šifrovaný alebo chránený heslom a nie je možné ho rozšíriť</string>
 	<string name="err_archiving_malformed_pdf">Súbor nie je platný PDF alebo sa ho nepodarilo analyzovať</string>
@@ -38,6 +40,9 @@
 	<string name="err_server_file_too_large_at_most">Dokument je väčší, než server prijíma: najviac %1$s</string>
 	<string name="err_server_operation_disabled">Server túto operáciu neumožňuje. Načítajte stránku znova, aby ste videli, ktoré operácie umožňuje</string>
 	<string name="err_server_rate_limit_exceeded">Server prijal z vašej sieťovej adresy príliš veľa požiadaviek. Počkajte minútu a skúste to znova</string>
+	<string name="err_server_too_many_documents">Server ešte spracúva toľko dokumentov, koľko ich od jedného používateľa alebo z jednej sieťovej adresy naraz prijíma. Počkajte, kým budú niektoré hotové, a skúste to znova</string>
+	<string name="err_server_busy">Server má práve toľko dokumentov, koľko ich naraz prijíma. Chvíľu počkajte a skúste to znova</string>
+	<string name="err_server_upload_too_slow">Nahrávanie dokumentu sa zastavilo alebo bolo príliš pomalé. Skontrolujte pripojenie a skúste to znova</string>
 	<string name="err_server_timestamp_failed">Serveru sa nepodarilo získať časovú pečiatku. Skúste to znova neskôr alebo požiadajte správcu servera o kontrolu servera časových pečiatok</string>
 	<string name="err_server_algorithm_expired">Server odmieta podpísať týmto hašovacím algoritmom, pretože jeho platnosť podľa ETSI TS 119 312 vypršala. Zvoľte iný hašovací algoritmus</string>
 	<string name="err_server_key_expired">Server odmieta podpísať týmto certifikátom, pretože platnosť typu a dĺžky jeho kľúča podľa ETSI TS 119 312 vypršala. Zvoľte iný certifikát</string>
@@ -74,9 +79,11 @@
 	<string name="err_timestamp_rejected">Server časových pečiatok (%1$s) požiadavku odmietol: %2$s</string>
 	<string name="err_timestamp_hash_rejected">Server časových pečiatok (%1$s) požiadavku odmietol: %2$s. Server neprijíma %3$s, hašovací algoritmus nastavený pre server časových pečiatok; nastavte algoritmus, ktorý podporuje, napríklad SHA256.</string>
 	<string name="err_timestamp_sha256_rejected">Server časových pečiatok (%1$s) požiadavku odmietol: %2$s. Server neprijíma SHA256, hašovací algoritmus nastavený pre server časových pečiatok; nastavte iný algoritmus, ktorý podporuje.</string>
+	<string name="err_document_too_costly">Kontrola dokumentu vyžaduje príliš veľa výpočtového času</string>
 	<string name="err_validation_validation_failed">Validácia zlyhala</string>
 	<string name="err_validation_remote_validation_failed">Vzdialená validácia zlyhala</string>
 	<string name="err_validation_invalid_document">Súbor sa nepodarilo prečítať: nie je to platný dokument PDF, je poškodený alebo je na jeho otvorenie potrebné heslo</string>
+	<string name="err_document_unpacks_too_large">Dokument by zabral príliš veľa pamäte, preto nebol spracovaný</string>
 	<string name="err_validation_policy_file_not_set">Je vybraná vlastná politika validácie, ale súbor politiky nie je nastavený</string>
 	<string name="err_validation_policy_file_unreadable">Súbor politiky '%1$s' neexistuje alebo ho nemožno prečítať</string>
 	<string name="err_validation_policy_file_invalid">Súbor politiky '%1$s' sa nepodarilo načítať ako politiku validácie</string>

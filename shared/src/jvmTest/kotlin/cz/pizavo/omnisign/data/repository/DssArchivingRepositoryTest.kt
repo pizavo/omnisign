@@ -194,7 +194,7 @@ class DssArchivingRepositoryTest : FunSpec({
 		error.message shouldBe "Hash algorithm SHA256 is selected in global config but disabled in global config"
 	}
 
-	test("extendDocument returns ExtensionFailed when target level is B-B") {
+	test("extendDocument refuses the target level B-B, which every signature has") {
 		coEvery { configRepository.getCurrentConfig() } returns configWithoutTsa()
 
 		repository.extendDocument(
@@ -203,7 +203,7 @@ class DssArchivingRepositoryTest : FunSpec({
 				inputName = "signed2.pdf",
 				targetLevel = SignatureLevel.PADES_BASELINE_B
 			)
-		).shouldBeLeft().shouldBeInstanceOf<ArchivingError.ExtensionFailed>()
+		).shouldBeLeft() shouldBe ArchivingError.targetLevelNotHigher()
 	}
 
 	test("extendDocument returns MalformedDocument when the input is not a PDF") {

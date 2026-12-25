@@ -4,6 +4,7 @@ import com.github.ajalt.clikt.testing.CliktCommandTestResult
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
 import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
+import cz.pizavo.omnisign.domain.model.trust.UnrefreshedTrustedList
 import cz.pizavo.omnisign.domain.port.TrustedListRefreshPort
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.koin.KoinExtension
@@ -25,15 +26,17 @@ import kotlin.time.Clock
  *
  * A script runs the refresh to keep the shared cache current, so the exit status alone must tell it
  * whether every list was refreshed: only then does the command print ✅ and exit with status 0.
- * Otherwise it names the lists that could not be refreshed, or says why the refresh could not run,
- * on stderr and exits with status 1. A list a refreshed list points to that could not be downloaded,
- * such as a member-state list of the EU LOTL, goes on being used from its last downloaded copy, so the
- * command names it in a warning on stderr and still exits with status 0.
+ * Otherwise it names the lists that could not be refreshed, each with the reason, or says why the
+ * refresh could not run, on stderr and exits with status 1. A list a refreshed list points to that
+ * could not be downloaded, such as a member-state list of the EU LOTL, goes on being used from its last
+ * downloaded copy, so the command names it in a warning on stderr and still exits with status 0.
  */
 class TrustedListRefreshTest : FunSpec({
 
 	val port: TrustedListRefreshPort = mockk()
 	val at = Clock.System.now()
+	val companyList = UnrefreshedTrustedList("Company TL", "it was refused")
+	val partnerList = UnrefreshedTrustedList("Partner TL", "its signature could not be verified")
 
 	extension(
 		KoinExtension(
@@ -64,49 +67,52 @@ class TrustedListRefreshTest : FunSpec({
 		result.stderr shouldBe ""
 	}
 
-	test("names a custom list that could not be refreshed and exits non-zero") {
-		coEvery { port.refreshNow() } returns TrustedListRefreshFailure.CustomList("Company TL", at)
+	test("names a custom list that could not be refreshed with the reason and exits non-zero") {
+		coEvery { port.refreshNow() } returns TrustedListRefreshFailure.CustomList("Company TL", "it was refused", at)
 
 		val result = refresh()
 
 		result.statusCode shouldBe 1
-		result.errorLines() shouldBe listOf("❌ The trusted list 'Company TL' could not be refreshed.")
+		result.errorLines() shouldBe listOf("❌ The trusted list 'Company TL' could not be refreshed: it was refused")
 		result.stdout shouldNotContain "✅"
 	}
 
 	test("names the EU LOTL when it could not be refreshed") {
-		coEvery { port.refreshNow() } returns TrustedListRefreshFailure.EuLotl(at)
+		coEvery { port.refreshNow() } returns TrustedListRefreshFailure.EuLotl("it timed out", at)
 
 		val result = refresh()
 
 		result.statusCode shouldBe 1
-		result.errorLines() shouldBe listOf("❌ The EU list of trusted lists (LOTL) could not be refreshed.")
+		result.errorLines() shouldBe listOf(
+			"❌ The EU list of trusted lists (LOTL) could not be refreshed: it timed out",
+		)
 	}
 
-	test("names every custom list that could not be refreshed") {
+	test("names every custom list that could not be refreshed with its reason") {
 		coEvery { port.refreshNow() } returns
-			TrustedListRefreshFailure.Multiple(listOf("Company TL", "Partner TL"), at)
+			TrustedListRefreshFailure.Multiple(listOf(companyList, partnerList), at)
 
 		val result = refresh()
 
 		result.statusCode shouldBe 1
 		result.errorLines() shouldBe listOf(
 			"❌ 2 trusted lists could not be refreshed:",
-			"  • Company TL",
-			"  • Partner TL",
+			"  • Company TL: it was refused",
+			"  • Partner TL: its signature could not be verified",
 		)
 	}
 
 	test("names the EU LOTL first among the lists that could not be refreshed") {
-		coEvery { port.refreshNow() } returns TrustedListRefreshFailure.EuLotlAndOthers(listOf("Company TL"), at)
+		coEvery { port.refreshNow() } returns
+			TrustedListRefreshFailure.EuLotlAndOthers("it timed out", listOf(companyList), at)
 
 		val result = refresh()
 
 		result.statusCode shouldBe 1
 		result.errorLines() shouldBe listOf(
 			"❌ 2 trusted lists could not be refreshed:",
-			"  • EU list of trusted lists (LOTL)",
-			"  • Company TL",
+			"  • EU list of trusted lists (LOTL): it timed out",
+			"  • Company TL: it was refused",
 		)
 	}
 
@@ -140,7 +146,7 @@ class TrustedListRefreshTest : FunSpec({
 	}
 
 	test("warns about the lists that could not be downloaded before naming those that could not be refreshed") {
-		coEvery { port.refreshNow() } returns TrustedListRefreshFailure.CustomList("Company TL", at)
+		coEvery { port.refreshNow() } returns TrustedListRefreshFailure.CustomList("Company TL", "it was refused", at)
 		every { port.undownloadedLists } returns MutableStateFlow(listOf("eidas.gov.ie"))
 
 		val result = refresh()
@@ -149,7 +155,7 @@ class TrustedListRefreshTest : FunSpec({
 		result.errorLines() shouldBe listOf(
 			"⚠️ The trusted list at eidas.gov.ie could not be downloaded. " +
 				"Validations use its last downloaded copy, if any.",
-			"❌ The trusted list 'Company TL' could not be refreshed.",
+			"❌ The trusted list 'Company TL' could not be refreshed: it was refused",
 		)
 	}
 

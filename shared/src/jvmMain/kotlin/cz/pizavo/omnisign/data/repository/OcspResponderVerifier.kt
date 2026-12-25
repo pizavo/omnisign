@@ -1,19 +1,13 @@
 package cz.pizavo.omnisign.data.repository
 
 import eu.europa.esig.dss.enumerations.Context
-import eu.europa.esig.dss.enumerations.DigestAlgorithm
-import eu.europa.esig.dss.enumerations.EncryptionAlgorithm
 import eu.europa.esig.dss.enumerations.RevocationType
 import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.model.x509.X500PrincipalHelper
-import eu.europa.esig.dss.spi.OID
-import eu.europa.esig.dss.spi.validation.RevocationDataVerifier
 import eu.europa.esig.dss.spi.validation.ValidationContext
 import eu.europa.esig.dss.spi.x509.ListCertificateSource
 import eu.europa.esig.dss.spi.x509.TokenIssuerSelector
 import eu.europa.esig.dss.spi.x509.revocation.RevocationToken
-import org.bouncycastle.asn1.ocsp.OCSPObjectIdentifiers
-import org.bouncycastle.asn1.x509.Extension
 import java.util.Date
 
 /**
@@ -31,8 +25,8 @@ import java.util.Date
  * such a certificate once it takes it for the issuer of something, a downloaded revocation list for one,
  * which it may where an authority has several certificates. One that a trusted authority issued counts then.
  *
- * Everything else is checked as DSS checks it by default, with the settings of
- * [RevocationDataVerifier.createDefaultRevocationDataVerifier], which has no way to be extended.
+ * Everything else is checked as a [WorkCheckingRevocationDataVerifier] does, which is how DSS checks it by
+ * default, within the computing time a document may take.
  *
  * @param rule Decides who may answer for a certificate.
  * @param trusted Gives the certificates of the trusted lists and of the user's trust settings.
@@ -40,37 +34,9 @@ import java.util.Date
 internal class OcspResponderVerifier(
 	private val rule: OcspResponderRule,
 	private val trusted: () -> ListCertificateSource,
-) : RevocationDataVerifier() {
+) : WorkCheckingRevocationDataVerifier() {
 
 	private var validation: ValidationContext? = null
-
-	init {
-		setAcceptableDigestAlgorithms(
-			listOf(
-				DigestAlgorithm.SHA224, DigestAlgorithm.SHA256, DigestAlgorithm.SHA384, DigestAlgorithm.SHA512,
-				DigestAlgorithm.SHA3_256, DigestAlgorithm.SHA3_384, DigestAlgorithm.SHA3_512,
-			),
-		)
-		setAcceptableEncryptionAlgorithmKeyLength(
-			mapOf(
-				EncryptionAlgorithm.DSA to 2048,
-				EncryptionAlgorithm.RSA to 1900,
-				EncryptionAlgorithm.RSASSA_PSS to 1900,
-				EncryptionAlgorithm.ECDSA to 256,
-				EncryptionAlgorithm.PLAIN_ECDSA to 256,
-			),
-		)
-		setRevocationSkipCertificateExtensions(
-			listOf(
-				OID.id_etsi_ext_valassured_ST_certs.id,
-				OCSPObjectIdentifiers.id_pkix_ocsp_nocheck.id,
-				Extension.noRevAvail.id,
-			),
-		)
-		setSignatureMaximumRevocationFreshness(0)
-		setTimestampMaximumRevocationFreshness(0)
-		setRevocationMaximumRevocationFreshness(0)
-	}
 
 	public override fun setValidationContext(validationContext: ValidationContext?) {
 		super.setValidationContext(validationContext)
@@ -110,6 +76,7 @@ internal class OcspResponderVerifier(
 	private fun mayCount(answer: RevocationToken<*>, signer: CertificateToken?): Boolean {
 		val certificate = answer.relatedCertificate
 		if (answer.revocationType != RevocationType.OCSP || certificate == null) return true
+		DocumentWork.current()?.check()
 		if (signer == null) return false
 		processIssuerOf(signer, answer)
 		return rule.mayAnswer(signer, certificate, knownBeside(signer))

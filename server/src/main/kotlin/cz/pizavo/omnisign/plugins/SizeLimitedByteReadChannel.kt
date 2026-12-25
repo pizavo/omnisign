@@ -4,6 +4,7 @@ import io.ktor.server.plugins.PayloadTooLargeException
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.InternalAPI
 import kotlinx.io.Buffer
+import kotlinx.io.IOException
 
 /**
  * A [ByteReadChannel] that passes on [delegate]'s bytes until more than [maxBytes] of them have
@@ -11,14 +12,9 @@ import kotlinx.io.Buffer
  *
  * It takes bytes from [delegate] only when its reader asks for them, and counts them as it does, so
  * it runs no coroutine of its own and leaves the rest of [delegate] unread once its reader stops.
- * The engine reads and discards that rest after the call, to reuse the connection, which is also why
- * exceeding the limit fails only this channel and leaves [delegate] open.
- *
- * Cancelling this channel cancels [delegate] too, as cancelling the engine's channel would without
- * the limit, and the engine then reads none of the rest. Ktor's `copyTo` cancels the channel it reads
- * from when a copy fails, and the multipart parser copies a part that declares its own length with
- * it, so the rest of a body that exceeds the limit inside such a part, or whose route stops reading
- * one, is left unread.
+ * [configureUnreadBodies] discards that rest once the request has been answered, which is why exceeding
+ * the limit, or cancelling this channel as Ktor's `copyTo` does when a copy fails, closes only this
+ * channel and leaves [delegate] open.
  *
  * It follows ktor-io's [io.ktor.utils.io.CountedByteReadChannel], which counts bytes the same way,
  * and fails the way ktor-io's own channels do once closed with a cause: [readBuffer] and
@@ -36,7 +32,7 @@ internal class SizeLimitedByteReadChannel(
 
 	private var received = 0L
 
-	private var failure: PayloadTooLargeException? = null
+	private var failure: Throwable? = null
 
 	override val closedCause: Throwable?
 		get() = failure ?: delegate.closedCause
@@ -64,8 +60,8 @@ internal class SizeLimitedByteReadChannel(
 	}
 
 	override fun cancel(cause: Throwable?) {
-		delegate.cancel(cause)
-		buffer.close()
+		if (failure == null) failure = cause ?: IOException("The request body was cancelled")
+		buffer.clear()
 	}
 
 	/**

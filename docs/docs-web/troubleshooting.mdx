@@ -38,8 +38,9 @@ The screen says why, as far as the server names a reason the app knows:
 - The server does not accept the **domain** of your email address, or your account does not meet its
   **requirements**: sign in with another account, or ask the operator to admit yours.
 - The identity provider has not **verified** your email address: verify it there first.
-- The identity provider **failed**, or the server could not establish from it who you are: the
-  server's log names the cause, so ask the operator if trying again does not help.
+- The identity provider **failed**, the server could not start the sign-in, or it could not establish
+  from the provider who you are: the server's log names the cause, so ask the operator if trying again
+  does not help.
 
 *Sign-in could not be completed* means that the server let you in but the app could not finish the
 sign-in, for instance because the code it returned with had expired, or that the server gave a reason
@@ -48,7 +49,8 @@ this version of the app does not know.
 If the browser ends on a page of the server instead, whose text says that the sign-in is over or was
 started in another browser, the sign-in did not return to the browser it started in, took longer than
 five minutes, was opened again from the browser's history, or the browser blocks the server's cookies.
-Open the app and sign in again. If that ends on the same page, the operator should check the settings in
+Open the app and sign in again. If that ends on the same page, the operator finds the reason in the
+server's log and should check the settings in
 [Deployment → How sign-in works](deployment.mdx#how-sign-in-works).
 
 ## The sign-in screen says that my browser blocks site data
@@ -91,7 +93,12 @@ instead:
 - an operation, a certificate, or timestamping that the server does not permit;
 - a document larger than the server's `maxFileSize` (100 MB by default), with the limit named in the
   message when the app can read it from the server;
+- a document that takes the server too much
+  [computing time](/server/security#computing-time) to check;
 - too many requests from your network address;
+- more documents at once than the server takes, from you or your network address or from everyone
+  together: wait until some are done, then try again;
+- an upload that took too long, because your connection to the server is too slow or was interrupted;
 - a timestamp the server could not obtain;
 - when you validate, a file that is not a PDF, is too damaged to read, or needs a password to open;
 - when you open the **Extend Document** dialog, the same three, and when you extend, a PDF that is

@@ -17,6 +17,9 @@ package cz.pizavo.omnisign.domain.model.result
  * @property newlyUnrecoverable How many of [unrecoverable] were not already in that state at the
  *   previous run. Only these warrant a notification — the rest have been reported before and cannot
  *   change.
+ * @property newlyLostSignatures How many signatures this run found lost ([LostSignature]) that no earlier
+ *   run had reported, in documents renewal goes on with for their other signatures. They warrant a
+ *   notification for the same reason, and count towards none of the other numbers.
  * @property notify Whether the job requested OS notifications on completion.
  */
 data class RenewJobResult(
@@ -26,6 +29,7 @@ data class RenewJobResult(
     val errors: Int = 0,
     val unrecoverable: Int = 0,
     val newlyUnrecoverable: Int = 0,
+    val newlyLostSignatures: Int = 0,
     val notify: Boolean = false,
 )
 

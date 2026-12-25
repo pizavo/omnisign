@@ -111,7 +111,9 @@ operations:
   `POST /api/v1/timestamp/inspect`. Signing above `PADES_BASELINE_B` calls that TSA too, so without
   `TIMESTAMP` the server signs only at `PADES_BASELINE_B` and refuses a higher level with
   `422 TIMESTAMP_NOT_ALLOWED`. A request that also sends `noTimestamp`, which no level above
-  `PADES_BASELINE_B` allows, is refused before that, with `400 LEVEL_REQUIRES_TIMESTAMP`.
+  `PADES_BASELINE_B` allows, is refused before that, with `400 LEVEL_REQUIRES_TIMESTAMP`. The field is
+  `true` or `false` in any case; any other value, such as `yes` or `1`, is refused with
+  `400 INVALID_BOOLEAN`.
 
 Combine the allowlist with [authentication](authentication) for any internet-facing `SIGN` deployment.
 
@@ -247,6 +249,89 @@ in its warnings, so nobody has to guess why a certificate couldn't be checked fo
 server logs which limit was reached. The desktop app and the CLI have limits as well, but wider ones:
 15 minutes, 2000 requests and 256 MiB.
 
+## Memory of a document {/* #document-memory */}
+
+Much of the data in a PDF is compressed, and a few kilobytes can unpack to hundreds of megabytes. The
+server therefore limits what it unpacks from one document to 1 MiB plus 16 times the size of the
+document. That holds for all pieces of data together, up to 256 MiB, and for a single one, such as a
+certificate revocation list, up to 128 MiB.
+
+The parts a PDF consists of, such as pages, form fields and the lists that hold them together, take far
+more memory than their text in the file, and one part can be named thousands of times. So the server
+counts them before it opens a document, in the state it is in now and in each state it was signed in.
+One state may take up to 64 MiB plus 128 times the size of the document, but no more than 512 MiB or a
+quarter of the heap, whichever is less. What the server keeps for all signatures of a document, their
+certificates and revocation data and the list of what was changed after each, may take as much again.
+
+Real documents stay below all of this: what signatures need, certificates and revocation data above
+all, hardly compresses, and 512 MiB is enough for a form with a hundred thousand fields or for more
+than a thousand pages tagged for screen readers. A document that goes over is answered with `422` and
+`OVERSIZED_DOCUMENT`, and nothing of it is judged, signed or timestamped.
+
+Pages and pictures don't count, because the server never unpacks or draws them. To tell whether a page
+is as it was when the document was signed, a validation compares the compressed data it is made of.
+
+These limits are for one document, and the server works on as many at once as it has processors. While
+it checks a signature, it holds two or three states of the document. So plan the heap for them: some
+100 MB for each ordinary document, and 2 GiB for each that goes to the limits. Java takes a quarter of
+the machine's memory unless `-Xmx` in [`JAVA_OPTS`](deployment#bare-metal-service) says otherwise.
+A heap that is too small makes the server refuse large documents earlier, because of the quarter. When
+several come at once, or one with very many changes after it was signed, it can still run full, and
+requests that run at that moment may fail.
+
+## Changes after signing {/* #changes-after-signing */}
+
+Anybody can add to a signed PDF without breaking its signature, and some of that is welcome, such as a
+second signature or a timestamp. So a validation compares the document as it is now with the state that
+each signature and each document timestamp covers, and the report says when pages were added, or when
+anything of a page, a form field or a comment was changed.
+
+It also warns when the attachments, or the scripts and other actions, are others than they were, with
+`VALIDATION_ATTACHMENTS_CHANGED` or `VALIDATION_SCRIPTS_CHANGED` among the `warnings` of the signature
+or timestamp. That doesn't make the signature invalid, so a program that reads an attached file, such as
+the data of an electronic invoice, has to look for this warning before it relies on the file.
+
+One part of some forms isn't compared: a second description of the form in the XFA format, which a few
+programs, Adobe's above all, show instead of the pages. A program that signs such a form may write this
+part anew, so the server can't tell a harmless change from another. If you accept forms, refuse those
+with an XFA part, or have them saved as plain PDFs before they are signed.
+
+A file that breaks the rules for PDFs can look different from one program to the next. The comparison
+allows for that and reports a change that any of them may show. It can still miss one, for example where
+the file gives the same entry twice in one place.
+
+When the server can't compare the two, for example because what was added is damaged, the report doesn't
+pass over it. The signature or timestamp is judged as if its pages had changed: under the default
+policy its `indication` is `TOTAL_FAILED`. The message `VALIDATION_STATE_NOT_COMPARED` among its
+`errors` says that nobody knows whether the document was changed. With a
+[policy file](signing-policy) of your own, the level of `PdfPageDifference` decides. A signature after
+which nothing was added is not concerned, and neither are the other signatures of the document.
+
+## Computing time {/* #computing-time */}
+
+What a document holds decides how long checking it takes, and a small file can hold enough to keep a
+processor busy for hours. The server therefore spends at most **one minute of computing time** on one
+document, whether it validates, signs, extends or inspects it. Only what the processor does for the
+document counts. Waiting for a timestamp server or for revocation data doesn't, and neither does
+waiting for a processor that is busy with other requests.
+
+A document that needs more is refused with `422` and the code `DOCUMENT_TOO_COSTLY`, and the server logs
+a warning. There is no partial report, because one that leaves something out could mislead. An ordinary
+document stays far below the limit: on a recent processor, one signature takes about a tenth of a
+second, and a contract with twenty signatures and ten archive timestamps less than twenty seconds.
+Resending a refused document doesn't help. The desktop app and the CLI spend up to 15 minutes on a
+document, so check a refused one there if you trust where it comes from.
+
+A certificate can also hold a key that is only there to be slow. The server uses no RSA, DSA or
+Diffie-Hellman key above 8192 bits, no RSA key with a public exponent above 256 bits, or above 64 bits
+when the key itself is above 3072 bits, and no elliptic-curve key that brings a curve of its own with
+parameters no real curve has. The report still lists such a certificate, but a signature made with its
+key is not valid. Certificate authorities issue no such keys. An RSASSA-PSS signature that names a salt
+of more than 1024 bytes, which no key within these limits has room for, is not valid either.
+
+No setting changes these limits. The one on time bounds how long one document holds a turn; how the
+server shares the turns among its clients is described under [Other hardening](#other-hardening).
+
 ## Other hardening
 
 - **Strict config parsing** — unknown `server.yml` keys fail startup so a typo can't silently disable
@@ -261,15 +346,21 @@ server logs which limit was reached. The desktop app and the CLI have limits as 
   token's id as the account (`omnisign diagnose pkcs11 --unredacted` lists the ids). If the token
   refuses that PIN, the server logs a warning and doesn't send the same PIN to that slot again until
   the entry changes or the server restarts, so a stale entry can't use up the token's PIN retries.
-- A request body may be at most `maxFileSize` plus 1 MiB for the form fields, whether it declares
-  its length or arrives chunked. The upload endpoints answer a larger one with `413`; the session
-  endpoints, which take a small JSON body or none, treat it as missing. A multipart request may
-  carry at most 32 parts, and only one of them a file. The file is streamed, bounded by
-  `maxFileSize`, to a temporary file that on Linux and macOS only the server's own account may read
-  or write. The server keeps the form fields in memory and reads each part's headers to find
-  its name, so the form fields and the headers of all parts may take at most 1 MiB together; more
-  is answered with `413` and `FORM_FIELDS_TOO_LARGE`. A body that is not well-formed multipart, or
-  that has a part header line longer than 8 KiB, is answered with `400` and `MALFORMED_MULTIPART`.
+- An upload may be at most `maxFileSize` plus 1 MiB for the form fields, and any other request body
+  64 KiB, whether it declares its length or arrives chunked. The upload endpoints answer a larger
+  one with `413`; the session endpoints, which take a small JSON body or none and keep it in memory,
+  treat it as missing. A multipart request may carry at most 32 parts, and only one of them a file.
+  The file is streamed, bounded by `maxFileSize`, to a temporary file that on Linux and macOS only
+  the server's own account may read or write. The server keeps the form fields in memory and reads
+  each part's headers to find its name, so the form fields and the headers of all parts may take at
+  most 1 MiB together; more is answered with `413` and `FORM_FIELDS_TOO_LARGE`. A body that is not
+  well-formed multipart, or that has a part header line longer than 8 KiB, is answered with `400`
+  and `MALFORMED_MULTIPART`.
+- The server keeps no more of a request body in memory than it is about to read: about 1 MiB ahead,
+  over HTTP/1.1 and HTTP/2 alike. Once a request is answered, with a result or a refusal, whatever is
+  left of its body is thrown away as it arrives, so a client that sends its whole document before it
+  looks at the answer still gets it. A client that still sends ten minutes after the answer is cut
+  off: its HTTP/2 stream, or its HTTP/1.1 connection, is closed.
 - A request with a malformed `%` in its URL or in its refresh cookie is answered with `400` and
   `BAD_REQUEST`. Neither the answer nor the log line about it repeats the URL or the cookie, since
   they can hold an authorization code or a refresh token.
@@ -282,9 +373,25 @@ server logs which limit was reached. The desktop app and the CLI have limits as 
   or one of its documents is finished. A client with none in progress therefore waits only until each
   client that waited before it has had one turn, however many documents the others have waiting. While
   nobody else waits, one client may take every turn. A client is the signed-in user or, without
-  authentication, an address or network, as for [rate limiting](#rate-limiting). The uploads of
-  waiting requests take up disk space, so set `rateLimiting` on a server that anyone can reach: its
-  `api` zone limits how many documents a client can send.
+  authentication, an address or network, as for [rate limiting](#rate-limiting).
+- The uploads of waiting requests take up disk space, so the server bounds how many requests with a
+  document it handles at once: 100, and 50 of one client, unless
+  [`documentRequests`](configuration#documentrequests) says otherwise. It refuses any further one
+  before it reads the document, with `429` and `TOO_MANY_DOCUMENT_REQUESTS` or with `503` and
+  `SERVER_BUSY`. Documents therefore take at most `total` times `maxFileSize` of disk space. A request
+  that is not signed in, or asks for an operation the server does not allow, never counts.
+- An upload that pauses for more than a minute, or brings less than 1 KiB a second on average, is
+  given up with `408` and `UPLOAD_TOO_SLOW`, so a client that has gone away cannot keep its place. A
+  client that does send, only slowly, keeps it. On a server that anyone can reach, let a reverse proxy
+  take the uploads in first, as nginx does by default (`proxy_request_buffering on`), or require
+  sign-in.
+- Any other request body, such as the JSON of the session endpoints, has to arrive whole within 30
+  seconds, or the server gives the request up with `408` and `REQUEST_TOO_SLOW`. Such a request changes
+  nothing: no token or code is used up, and `/auth/logout` has not ended the session.
+- An answer that its client does not take is given up too, so that it does not stay in memory: each
+  64 KiB of it have to go out within a minute, or the client loses its HTTP/2 stream or its HTTP/1.1
+  connection. A client that is only slow gets all of it, a large signed document included. A request
+  with a document counts against its limit until its answer has gone out.
 - Every response carries `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
   `Referrer-Policy: strict-origin-when-cross-origin`, and
   `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`. No `X-Powered-By` is sent,

@@ -7,6 +7,7 @@ import arrow.core.right
 import cz.pizavo.omnisign.data.file.ContentsChangedException
 import cz.pizavo.omnisign.data.file.IncompleteWriteException
 import cz.pizavo.omnisign.data.file.isDataFile
+import cz.pizavo.omnisign.data.file.isJunction
 import cz.pizavo.omnisign.data.file.isSpecialFile
 import cz.pizavo.omnisign.data.file.moveOverRetrying
 import cz.pizavo.omnisign.data.file.replaceFileContentsIfUnchanged
@@ -26,6 +27,8 @@ import cz.pizavo.omnisign.domain.model.error.OperationError
 import cz.pizavo.omnisign.domain.model.error.TimestampFailureKind
 import cz.pizavo.omnisign.domain.model.error.isServerWide
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
+import cz.pizavo.omnisign.domain.model.result.ArchivingResult
+import cz.pizavo.omnisign.domain.model.result.LostSignature
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.RenewBatchResult
 import cz.pizavo.omnisign.domain.model.result.RenewFileStatus
@@ -63,6 +66,7 @@ import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystemException
 import java.nio.file.FileSystemLoopException
 import java.nio.file.FileVisitResult
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardOpenOption
@@ -74,6 +78,7 @@ import kotlin.io.path.createFile
 import kotlin.io.path.createTempFile
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.div
+import kotlin.io.path.exists
 import kotlin.io.path.fileSize
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isWritable
@@ -107,6 +112,13 @@ private val logger = KotlinLogging.logger {}
  * now and may not be later; only the last waits until the deadline falls within the job's renewal
  * buffer.
  *
+ * A document with several signatures takes the step the lowest of them needs, with two exceptions. An
+ * archive timestamp that is due comes first, whatever [RenewalJob.promoteBelowLt] says, since the
+ * protection of the signatures it covers would end with it; only revocation data that can be refreshed
+ * is refreshed before, in the same run. And a signature that is lost
+ * ([LostSignature]) counts for nothing: the document is renewed for the others, and the run says once,
+ * in the log, with a notification and in the document's row, whose signature it is.
+ *
  * A file is only overwritten once the extension is known to have delivered. Two independent checks
  * guard that, and either one leaves the original untouched and logs the reason rather than reporting
  * a renewal that did not happen: the cause, when the extension reports
@@ -114,16 +126,17 @@ private val logger = KotlinLogging.logger {}
  * when [cz.pizavo.omnisign.domain.model.result.ArchivingResult.achievedLevel] read back out of the
  * produced bytes is below the level the step extends to. Overwriting an archive with a weaker
  * document would not just lose ground — the fresh timestamp resets the renewal clock, hiding the gap
- * until it too ages.
+ * until it too ages. A renewal that helped some signatures is kept although others gained nothing, when it
+ * took nothing from any and hides no gap a later run could close ([helpsOtherSignatures]).
  *
  * A renewed document replaces the original through [replaceFileContentsIfUnchanged], which writes as
  * [replaceFileContents], the writer the CLI and the desktop app save documents with, does. Where a new
  * file can take the original's place with its owner, group and permissions, or on Windows its access
- * control list and its hidden and system flags, the renewed bytes go into one and it is moved over the
- * original in one step; where none can, as for a file with other names (hard links) or one whose owner
- * the renewing account cannot give a new file, the original is written in place. A new file of the
- * renewal's own would take the renewing account as its owner and be readable by it alone, locking out
- * everyone else who reads the archive.
+ * control list, its hidden and system flags and the mark that it came from the internet, the renewed
+ * bytes go into one and it is moved over the original in one step; where none can, as for a file with
+ * other names (hard links) or one whose owner the renewing account cannot give a new file, the original
+ * is written in place. A new file of the renewal's own would take the renewing account as its owner and
+ * be readable by it alone, locking out everyone else who reads the archive.
  *
  * A document that may not be written to is reported before the timestamp server is called
  * ([documentWriteRefusal]), as the writer would refuse it after the timestamp had been paid for. Before
@@ -481,6 +494,7 @@ class RenewBatchUseCase(
                 else -> previousFailures + 1
             }
             val carriedTerminal = previous?.unrecoverablePaths.orEmpty().filterNot { it in run.assessedPaths }
+            val carriedLost = previous?.lostSignatures.orEmpty().filterKeys { it !in run.assessedPaths }
             val carriedMarker = previous.takeIf { result.lockError != null }
 
             val errorDetails = result.jobs.flatMap { job ->
@@ -517,6 +531,7 @@ class RenewBatchUseCase(
                     lastStaleNotifiedAt = nextNotifiedAt,
                     runStartedAt = carriedMarker?.runStartedAt,
                     consecutiveInterruptions = carriedMarker?.consecutiveInterruptions ?: 0,
+                    lostSignatures = result.lostSignatures + carriedLost,
                 )
             )
             staleAlert
@@ -629,10 +644,11 @@ class RenewBatchUseCase(
         var totalErrors = 0
         var totalUnrecoverable = 0
 
-        val previouslyTerminal = runCatching { runRecordStore.load()?.unrecoverablePaths?.toSet() }
-            .getOrNull()
-            .orEmpty()
+        val previousRecord = runCatching { runRecordStore.load() }.getOrNull()
+        val previouslyTerminal = previousRecord?.unrecoverablePaths?.toSet().orEmpty()
+        val previouslyLost = previousRecord?.lostSignatures.orEmpty()
         val terminalPaths = mutableListOf<String>()
+        val lostSignatures = mutableMapOf<String, List<String>>()
         val assessedPaths = mutableSetOf<String>()
         val jobResults = mutableListOf<RenewJobResult>()
 
@@ -666,6 +682,7 @@ class RenewBatchUseCase(
                 )
                 continue
             }
+            if (!dryRun) deleteAbandonedReservations(files)
 
             val resolvedConfigResult = resolveJobConfig(appConfig, job)
             if (resolvedConfigResult.isLeft()) {
@@ -683,6 +700,7 @@ class RenewBatchUseCase(
             var jobErrors = unreachable.size
             var jobUnrecoverable = 0
             var jobNewlyUnrecoverable = 0
+            var jobNewlyLost = 0
             val fileStatuses = unreachable.toMutableList()
 
             /**
@@ -724,7 +742,29 @@ class RenewBatchUseCase(
                 if (seal.dueAt == null && !seal.algorithmRefused) return
                 val best = bestDueSeal
                 if (best == null || renewalShortfall(best, seal, tsaUrl, job.renewalBufferDays) == null) {
-                    bestDueSeal = seal
+                    bestDueSeal = seal.copy(signaturesBelowLt = emptySet())
+                }
+            }
+
+            /**
+             * The warnings about the lost signatures of the document [processFile] is at that no earlier run
+             * told of ([noteLostSignatures]), for the document's row, whatever becomes of the document.
+             */
+            var lostWarnings = emptyList<String>()
+
+            /**
+             * Say once that the signatures [lost] of the document at [path] can no longer be preserved, though
+             * the document is renewed for its others: in the application log, in the job's log and in
+             * [lostWarnings]. One that an earlier run told of is only carried on to the run record.
+             */
+            fun noteLostSignatures(path: String, lost: List<LostSignature>) {
+                if (lost.isEmpty()) return
+                lostSignatures[path] = lost.map { it.id }
+                lostWarnings = lost.filter { it.id !in previouslyLost[path].orEmpty() }.map { lostWarning(path, it) }
+                jobNewlyLost += lostWarnings.size
+                lostWarnings.forEach { warning ->
+                    logger.warn { "[WARN] $path — $warning" }
+                    appendLog(job.logFile, "[WARN] $path — $warning")
                 }
             }
 
@@ -839,6 +879,7 @@ class RenewBatchUseCase(
                     ifRight = { assessment ->
                         assessedPaths += path
                         assessment.unreadPolicyFile?.let(::noteUnreadPolicy)
+                        noteLostSignatures(path, assessment.lostSignatures)
                         when (assessment.need) {
                             RenewalNeed.NOT_NEEDED -> {
                                 totalSkipped++
@@ -1013,7 +1054,20 @@ class RenewBatchUseCase(
                             },
                             ifRight = { result ->
                                 if (targetLevel == SignatureLevel.PADES_BASELINE_LTA) resetTimestampFailures()
-                                if (result.revocationDataMissing && obtainsMaterial(assessment.reason)) {
+                                val achieved = result.achievedLevel
+                                val fallsShort = result.fallsShortOf(targetLevel)
+                                val lacksData = result.revocationDataMissing && obtainsMaterial(assessment)
+                                val renewed = if (
+                                    !fallsShort && !lacksData ||
+                                    assessment.unpreserved.isNotEmpty() || result.missingDataUnobtainable
+                                ) {
+                                    assessRenewedOutput(file, result.outputBytes, resolvedConfig, job.renewalBufferDays)
+                                } else {
+                                    null
+                                }
+                                val keptForOthers = (fallsShort || lacksData) && renewed?.getOrNull()
+                                    ?.let { helpsOtherSignatures(assessment, it, result, fallsShort) } == true
+                                if (lacksData && !keptForOthers) {
                                     val deadline = assessment.dueAt
                                     if (assessment.deadlineIsFinal && deadline != null && deadline <= clock.now()) {
                                         recordTerminal(
@@ -1040,8 +1094,7 @@ class RenewBatchUseCase(
                                     )
                                     return@fold
                                 }
-                                val achieved = result.achievedLevel
-                                if (achieved == null || achieved < targetLevel) {
+                                if (renewed == null || fallsShort && !keptForOthers) {
                                     totalErrors++
                                     jobErrors++
                                     val reason = if (achieved == null) {
@@ -1064,10 +1117,7 @@ class RenewBatchUseCase(
                                     )
                                     return@fold
                                 }
-                                val renewed = assessRenewedOutput(
-                                    file, result.outputBytes, resolvedConfig, job.renewalBufferDays,
-                                )
-                                    .onRight { if (targetLevel == SignatureLevel.PADES_BASELINE_LTA) learnDueSeal(it) }
+                                if (targetLevel == SignatureLevel.PADES_BASELINE_LTA) renewed.onRight(::learnDueSeal)
                                 val shortfall = renewed.fold(
                                     ifLeft = { it },
                                     ifRight = { renewalShortfall(assessment, it, tsaUrl, job.renewalBufferDays) },
@@ -1163,14 +1213,16 @@ class RenewBatchUseCase(
                                 }
                                 totalRenewed++
                                 jobRenewed++
-                                val reachedLevel = if (sealed != null) {
-                                    SignatureLevel.PADES_BASELINE_LTA
-                                } else {
-                                    achieved
+                                val reachedLevel = when {
+                                    sealed != null -> SignatureLevel.PADES_BASELINE_LTA
+                                    fallsShort || achieved == null -> targetLevel
+                                    else -> achieved
                                 }
+                                val left = (sealed?.assessment ?: renewedAssessment).unpreserved.size
                                 appendLog(
                                     job.logFile,
-                                    "${completedReason.renewedTag()} $path — now ${reachedLevel.name}",
+                                    "${completedReason.renewedTag()} $path — now ${reachedLevel.name}" +
+                                        if (left > 0) ", except for $left signature(s) still below B-LT" else "",
                                 )
                                 result.rawWarnings.forEach { w ->
                                     appendLog(job.logFile, "[WARN] $path — $w")
@@ -1196,6 +1248,7 @@ class RenewBatchUseCase(
             for (file in files) {
                 totalChecked++
                 val path = file.absolutePath
+                lostWarnings = emptyList()
                 try {
                     processFile(file, path)
                 } catch (e: CancellationException) {
@@ -1219,6 +1272,10 @@ class RenewBatchUseCase(
                     }
                     unwrittenCopy = null
                 }
+                if (lostWarnings.isNotEmpty()) {
+                    val row = fileStatuses.last()
+                    fileStatuses[fileStatuses.lastIndex] = row.copy(warnings = lostWarnings + row.warnings)
+                }
             }
 
             jobResults.add(
@@ -1229,6 +1286,7 @@ class RenewBatchUseCase(
                     errors = jobErrors,
                     unrecoverable = jobUnrecoverable,
                     newlyUnrecoverable = jobNewlyUnrecoverable,
+                    newlyLostSignatures = jobNewlyLost,
                     notify = job.notify,
                 )
             )
@@ -1242,6 +1300,7 @@ class RenewBatchUseCase(
                 errors = totalErrors,
                 unrecoverable = totalUnrecoverable,
                 unrecoverablePaths = terminalPaths,
+                lostSignatures = lostSignatures,
                 dryRun = dryRun,
                 jobs = jobResults,
             ),
@@ -1312,18 +1371,63 @@ class RenewBatchUseCase(
         )
 
     /**
-     * Whether the step [reason] calls for is one whose *purpose* is to obtain revocation data, so
-     * that failing to obtain any means the step achieved nothing.
+     * Whether the step a document assessed as [assessment] needs is one whose *purpose* is to obtain
+     * revocation data, so that failing to obtain any means the step achieved nothing.
      *
      * For [RenewalReason.LT_NOT_SEALED] and the two aging reasons the document already holds usable
      * material and the step is to seal or re-timestamp it. Those operations re-collect revocation
      * data as a side effect, and that collection can fail — an expired signing certificate makes
      * every freshly fetched response unusable — without the operation itself having failed. Letting
      * that warning veto the write would refuse to seal exactly the documents whose existing material
-     * most needs anchoring before it ages out.
+     * most needs anchoring before it ages out. Beside a signature that is still below B-LT they do obtain
+     * some, for that signature.
      */
+    private fun obtainsMaterial(assessment: RenewalAssessment): Boolean =
+        obtainsMaterial(assessment.reason) || assessment.signaturesBelowLt.isNotEmpty()
+
+    /** Whether [reason] alone calls for a step whose purpose is to obtain revocation data. */
     private fun obtainsMaterial(reason: RenewalReason?): Boolean =
         reason == RenewalReason.BELOW_LT || reason == RenewalReason.LT_REFRESH_NEEDED
+
+    /**
+     * Whether [result], which lacks revocation data or [fallsShort] of the level it was to bring every
+     * signature to, is worth keeping all the same for the signatures it did help. [before] and [after] are
+     * the assessments of the document and of what the step made of it.
+     *
+     * An extension covers all signatures of a document, but it brings nothing to one that is lost
+     * ([LostSignature]), and one whose revocation data cannot be had today has to wait. Neither may cost the
+     * others their renewal, as long as two things hold. The step took no signature below B-LT that was not
+     * there before. And data a later run may still obtain is not missing from a signature below B-LT that is
+     * sealed now, as no later run would look for it any more. One that was at B-LT already may be sealed with
+     * the data it has when an archive timestamp of another is due. [renewalShortfall] then judges whether the step moved the
+     * document on; where it was to obtain data, it did only when it no longer reports the same need.
+     */
+    private fun helpsOtherSignatures(
+        before: RenewalAssessment,
+        after: RenewalAssessment,
+        result: ArchivingResult,
+        fallsShort: Boolean,
+    ): Boolean {
+        val waitsForData = result.revocationDataMissing && !result.missingDataUnobtainable
+        return when {
+            after.need != RenewalNeed.NEEDED && after.need != RenewalNeed.NOT_NEEDED -> false
+            fallsShort && after.unpreserved.isEmpty() -> false
+            !before.unpreserved.containsAll(after.unpreserved) -> false
+            obtainsMaterial(before.reason) -> !waitsForData && after.reason != before.reason
+            else -> !waitsForData || after.signaturesBelowLt.containsAll(before.signaturesBelowLt)
+        }
+    }
+
+    /**
+     * What a run says of [signature], found lost in the document at [path], the first time. It names the
+     * document, as the status of the last run shows the warnings without their documents.
+     */
+    private fun lostWarning(path: String, signature: LostSignature): String {
+        val signer = signature.signer?.let { "the signature of $it" } ?: "a signature"
+        return "${File(path).name}: $signer can no longer be preserved, as its signing certificate expired on " +
+            "${signature.expiredAt} before revocation data that counts for it was embedded; the document is still " +
+            "renewed for its other signatures"
+    }
 
     /**
      * Whether [reason] is one of the two aging reasons, for which the protection is complete and a
@@ -1402,6 +1506,10 @@ class RenewBatchUseCase(
      * Windows, where files have no key to compare, means opening both, a cost that a large archive on
      * a network share would pay with every run. A link that leads back to a folder the search is
      * already in, or whose target is gone, is logged and skipped like an unreadable folder.
+     *
+     * A Windows junction is followed as a symbolic link to a folder is, though Java takes it for a plain
+     * folder ([isJunction]): entered as one, a junction that leads to a folder above it would be searched
+     * again and again, and each document below that folder be listed once for every time.
      *
      * A file that OneDrive or other cloud storage keeps as a placeholder is a document like any other
      * ([isDataFile]), although Java counts it as no regular file: left out, it would lose its protection
@@ -1486,8 +1594,21 @@ class RenewBatchUseCase(
 
             val matched = mutableListOf<Pair<Path, Any>>()
             var nonPdfCount = 0
+            val targetGone = "what it points to does not exist or cannot be reached"
             try {
                 rootPath.visitFileTree(object : SimpleFileVisitor<Path>() {
+                    /**
+                     * Whether the search is behind a link it follows, where Java follows the links below
+                     * that one too and finds those, junctions among them, that lead back.
+                     */
+                    private var behindLink = false
+
+                    override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                        if (behindLink || !attrs.isOther || !isJunction(dir)) return FileVisitResult.CONTINUE
+                        followLink(dir)
+                        return FileVisitResult.SKIP_SUBTREE
+                    }
+
                     override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
                         if (attrs.isSymbolicLink) {
                             followLink(file)
@@ -1502,19 +1623,25 @@ class RenewBatchUseCase(
                     }
 
                     /**
-                     * Follow the symbolic [link] the walk has come to: search the folder it names, following
-                     * the links in it too, or take the file it names as if it stood where [link] does. A
-                     * link whose target is gone is logged and skipped.
+                     * Follow [link], the symbolic link or junction the walk has come to: search the folder it
+                     * names, following the links in it too, or take the file it names as if it stood where
+                     * [link] does. A link whose target is gone is logged and skipped.
                      */
                     private fun followLink(link: Path) {
                         val target = try {
                             link.readAttributes<BasicFileAttributes>()
                         } catch (e: IOException) {
-                            logSkippedLink(link, "what it points to does not exist or cannot be reached", e, logFile)
+                            logSkippedLink(link, targetGone, e, logFile)
                             return
                         }
                         if (target.isDirectory) {
-                            link.visitFileTree(this, followLinks = true)
+                            val wasBehindLink = behindLink
+                            behindLink = true
+                            try {
+                                link.visitFileTree(this, followLinks = true)
+                            } finally {
+                                behindLink = wasBehindLink
+                            }
                         } else {
                             visitFile(link, target)
                         }
@@ -1531,6 +1658,7 @@ class RenewBatchUseCase(
                             )
                             exc is FileSystemLoopException ->
                                 logSkippedLink(file, "it leads back to a folder the search is already in", exc, logFile)
+                            !file.exists() && isJunction(file) -> logSkippedLink(file, targetGone, exc, logFile)
                             else -> logSkippedGlobPath(file, exc, logFile)
                         }
                         return FileVisitResult.CONTINUE
@@ -1588,7 +1716,7 @@ class RenewBatchUseCase(
     }
 
     /**
-     * Log a symbolic link a glob walk could not follow — once to the application log and, when
+     * Log a symbolic link or junction a glob walk could not follow — once to the application log and, when
      * configured, to the job's [logFile] — so a document behind it is never silently left out.
      *
      * @param link The link that was skipped.
@@ -1653,9 +1781,9 @@ class RenewBatchUseCase(
      *
      * The bytes are written and flushed to a temporary file in the same directory, which is then moved over
      * the empty file that holds the name, so no copy is ever cut short: a run killed just between the two
-     * leaves an empty file, which [pruneBackups] deletes later, while [file] is still as it was. The move is
-     * tried again for a moment while another program, such as a virus scanner, has one of the two open
-     * ([moveOverRetrying]). Both are removed again when a step fails.
+     * leaves an empty file, which a later run deletes ([deleteAbandonedReservations]), while [file] is still
+     * as it was. The move is tried again for a moment while another program, such as a virus scanner, has one
+     * of the two open ([moveOverRetrying]). Both are removed again when a step fails.
      *
      * The copy belongs to the renewing account and is readable and writable by it alone, as a new temporary
      * file is, which keeps a backup of a confidential document from reaching anyone else. A renewed document
@@ -1733,34 +1861,67 @@ class RenewBatchUseCase(
      * fewer deletes the older backups of the other too.
      *
      * An empty file is no backup, since no PDF is empty: it is a name that a run has reserved and has not moved
-     * its copy to yet ([writeBackup]). So it is not counted. A run may be at that step just now, so the file is
-     * left alone until [RESERVATION_LIFETIME] after the time in its name; the run was killed if the file is
-     * still empty then, and it is deleted.
+     * its copy to yet ([writeBackup]). So it is neither counted nor deleted here; a later run deletes the ones
+     * that were abandoned ([deleteAbandonedReservations]).
      *
      * @param file The renewed document whose sibling backups should be pruned.
      * @param retention The number of backups to keep, [fresh] among them; at least 1.
      * @param fresh The backup this renewal made ([writeBackup]).
      */
     internal fun pruneBackups(file: File, retention: Int, fresh: File) {
-        val pattern = Regex("${Regex.escape(file.name)}\\.(\\d{8}T\\d{6}Z)(?:_([2-9]|[1-9]\\d+))?\\.bak")
-        val (reservations, others) = file.absoluteFile.parentFile
+        val backups = file.absoluteFile.parentFile
             ?.listFiles { candidate -> candidate.isFile && candidate.name != fresh.name }
-            ?.mapNotNull { candidate -> pattern.matchEntire(candidate.name)?.let { candidate to it.groupValues } }
-            ?.partition { (candidate, _) -> isKnownEmpty(candidate) }
+            ?.mapNotNull { candidate -> BACKUP_NAME.matchEntire(candidate.name)?.let { candidate to it.groupValues } }
+            ?.filter { (candidate, name) -> name[1] == file.name && !isKnownEmpty(candidate) }
             ?: return
-        others
-            .sortedWith(compareBy({ it.second[1] }, { it.second[2].length }, { it.second[2] }))
+        backups
+            .sortedWith(compareBy({ it.second[2] }, { it.second[3].length }, { it.second[3] }))
             .dropLast(retention - 1)
             .forEach { (backup, _) -> backup.delete() }
-        reservations
-            .filter { (_, name) -> isLongPast(name[1]) }
-            .forEach { (reservation, _) -> reservation.delete() }
     }
 
     /**
-     * Whether [backup] is found to hold nothing. One whose size cannot be read counts as a backup, so that
-     * [pruneBackups] never deletes it as an abandoned name.
+     * Delete the empty files beside [documents] that hold the name of a backup nobody will write any more: a run
+     * that is killed between reserving the name and moving its copy there leaves one ([writeBackup]).
+     *
+     * Each run does so for all the documents a job covers, before it checks them, and not only for the ones it
+     * renews: a job that keeps no backups has none to prune, and where the document was renewed within the hour
+     * after the killed run, when the file has to be left alone, its next renewal may be years away.
+     *
+     * A run on another computer may be about to move its copy to such a name just now, so a file is left alone
+     * until [RESERVATION_LIFETIME] after the time in its name. A file with contents is a backup and is never
+     * deleted here, and neither is an empty one with a name [reserveBackupName] does not write, or that of a
+     * document the job does not cover. A link is no reservation, whatever it points to ([isReservation]).
+     *
+     * @param documents The documents a job covers.
      */
+    internal fun deleteAbandonedReservations(documents: List<File>) {
+        documents.groupBy({ it.absoluteFile.parentFile }, { it.name }).forEach { (directory, names) ->
+            val covered = names.toSet()
+            directory
+                ?.listFiles { candidate ->
+                    val name = BACKUP_NAME.matchEntire(candidate.name)?.groupValues
+                    name != null && name[1] in covered && isLongPast(name[2])
+                }
+                ?.forEach { candidate -> if (isReservation(candidate)) candidate.delete() }
+        }
+    }
+
+    /**
+     * Whether [candidate] can be what [reserveBackupName] wrote: a file that holds nothing. The entry itself is
+     * looked at and no link is followed, since a name is never reserved with a link, so one with such a name is
+     * somebody else's. An entry whose attributes cannot be read is no reservation either.
+     */
+    private fun isReservation(candidate: File): Boolean =
+        try {
+            val path = candidate.toPath()
+            val attributes = path.readAttributes<BasicFileAttributes>(LinkOption.NOFOLLOW_LINKS)
+            !attributes.isSymbolicLink && attributes.size() == 0L && path.isDataFile(attributes)
+        } catch (_: IOException) {
+            false
+        }
+
+    /** Whether [backup] is found to hold nothing. One whose size cannot be read counts as a backup. */
     private fun isKnownEmpty(backup: File): Boolean =
         try {
             backup.toPath().fileSize() == 0L
@@ -1965,6 +2126,9 @@ class RenewBatchUseCase(
      * policy refuses, whatever the dates of the two, and one it refuses is none, unless both timestamps
      * have a date and the new one's is later.
      *
+     * A renewal that also brought up a signature that was below B-LT added what the document lacked, so it
+     * is progress whatever its deadline.
+     *
      * @param tsaUrl The timestamp server the step used, named in the explanation.
      * @param bufferDays The job's renewal buffer, named in the explanation.
      */
@@ -1981,6 +2145,8 @@ class RenewBatchUseCase(
         val noGain = "${bornDueCause(after, tsaUrl, bufferDays)}, so renewing through it cannot extend the " +
             "protection; the original was left unchanged"
         return when {
+            aging && !after.unpreserved.containsAll(before.signaturesBelowLt) -> null
+
             aging && before.algorithmRefused && !after.algorithmRefused -> null
 
             aging && beforeDue != null && afterDue != null ->
@@ -2089,9 +2255,11 @@ class RenewBatchUseCase(
             )
         ).getOrElse { return it.left() }
 
-        if (sealed.achievedLevel != SignatureLevel.PADES_BASELINE_LTA) return null.right()
+        val fallsShort = sealed.fallsShortOf(SignatureLevel.PADES_BASELINE_LTA)
+        if (fallsShort && refreshed.unpreserved.isEmpty()) return null.right()
         val assessment = assessRenewedOutput(file, sealed.outputBytes, resolvedConfig, bufferDays).getOrNull()
             ?: return null.right()
+        if (fallsShort && !helpsOtherSignatures(refreshed, assessment, sealed, fallsShort = true)) return null.right()
         if (renewalShortfall(refreshed, assessment, resolvedConfig.timestampServer?.url, bufferDays) != null) {
             return null.right()
         }
@@ -2230,6 +2398,12 @@ class RenewBatchUseCase(
             second()
             char('Z')
         }
+
+        /**
+         * The name [reserveBackupName] gives a backup: the name of the document, the time in the form of
+         * [BACKUP_TIMESTAMP], and the number that follows it where the name without one was taken.
+         */
+        private val BACKUP_NAME = Regex("""(.+)\.(\d{8}T\d{6}Z)(?:_([2-9]|[1-9]\d+))?\.bak""")
 
         /**
          * How long an empty file under a backup's name is taken for the name a renewal running now has

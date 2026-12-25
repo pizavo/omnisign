@@ -39,6 +39,22 @@ internal class RememberingRevocationSource<R : Revocation>(
 			runCatching { ask(certificateToken, issuerCertificateToken, alternativeUrls) }
 		}.getOrThrow()
 
+	/**
+	 * What [source] has answered for the certificate with the DSS identifier [certificateId] so far: each time it was
+	 * asked, the addresses it was given besides those in the certificate, and its answer, `null` where it had none.
+	 */
+	fun answersFor(certificateId: String): List<Pair<List<String>, RevocationToken<R>?>> =
+		answers.filterKeys { it.first() == certificateId }.map { (key, answer) -> key.drop(2) to answer.getOrNull() }
+
+	/**
+	 * Ask [source] about [certificate] as it was asked about another certificate of [issuer], with the same addresses
+	 * besides those in the certificate. If it was asked about none, this does nothing.
+	 */
+	fun askAlike(certificate: CertificateToken, issuer: CertificateToken) {
+		val asked = answers.keys.firstOrNull { it[1] == issuer.dssIdAsString } ?: return
+		runCatching { getRevocationToken(certificate, issuer, asked.drop(2)) }
+	}
+
 	/** What [source] answers for [certificate], issued by [issuer], asked at [urls] too where it can be. */
 	private fun ask(certificate: CertificateToken, issuer: CertificateToken, urls: List<String>): RevocationToken<R>? =
 		if (urls.isNotEmpty() && source is RevocationSourceAlternateUrlsSupport) {

@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.di
 
 import cz.pizavo.omnisign.api.DocumentOperationLimiter
+import cz.pizavo.omnisign.api.DocumentRequestPlaces
 import cz.pizavo.omnisign.auth.EmptyCredentialStore
 import cz.pizavo.omnisign.auth.ExposedHandoffCodeStore
 import cz.pizavo.omnisign.auth.ExposedLoginRequestStore
@@ -32,6 +33,7 @@ import cz.pizavo.omnisign.config.TrustReconciler
 import cz.pizavo.omnisign.config.withOutboundProxy
 import cz.pizavo.omnisign.config.withoutServerInternals
 import cz.pizavo.omnisign.data.repository.AiaFetchPolicy
+import cz.pizavo.omnisign.data.repository.DocumentWorkLimits
 import cz.pizavo.omnisign.data.repository.OutboundHttpClient
 import cz.pizavo.omnisign.data.repository.RevocationDownloadLimits
 import cz.pizavo.omnisign.data.trust.FileTrustStore
@@ -81,8 +83,8 @@ import java.nio.file.Path
  *   binding, which lets AIA downloads reach internal addresses. The server blocks them unless
  *   [cz.pizavo.omnisign.config.AiaConfig.allowPrivateAddresses] is set, because the URLs come from
  *   the documents anyone can send it.
- * - [RevocationDownloadLimits] for documents that anyone can send, overriding the more generous ones the
- *   `jvmRepositoryModule` binds for the user's own documents.
+ * - [RevocationDownloadLimits] and [DocumentWorkLimits] for documents that anyone can send, overriding the
+ *   more generous ones the `jvmRepositoryModule` binds for the user's own documents.
  * - [CredentialStore] ([EmptyCredentialStore]) when [AllowedOperation.SIGN] is not allowed,
  *   overriding the keyring-backed store from `jvmRepositoryModule` so a server that only
  *   validates or timestamps never opens the host's keychain. A signing server keeps the keyring
@@ -91,6 +93,8 @@ import java.nio.file.Path
  * - [DocumentOperationLimiter], which runs the document operations of the validation, signing and
  *   timestamp routes off the engine's call threads, at most one per processor at a time, and shares
  *   the turns out among the clients.
+ * - [DocumentRequestPlaces], which refuses a request to one of those routes before its upload is read when
+ *   its client or the server has as many documents as [ServerConfig.documentRequests] allows.
  * - [OutboundHttpClient], which sends the requests to the identity providers through the
  *   `outboundProxy` of `server.yml` by the rules of the other online requests, and shares their
  *   [cz.pizavo.omnisign.data.repository.ProxyLoginGuard].
@@ -177,11 +181,13 @@ fun serverModule(serverConfig: ServerConfig, secrets: ServerSecrets, signingConf
 		ConfigArchiveUseCase(exported, ExportImportConfigUseCase(exported, get(), get()), get())
 	}
 	single { DocumentOperationLimiter(Runtime.getRuntime().availableProcessors()) }
+	single { DocumentRequestPlaces(serverConfig.documentRequests) }
 
 	single<TrustStore> { FileTrustStore(serverTrustDir(serverConfig)) }
 	single { TrustReconciler(get()) }
 	single { AiaFetchPolicy(allowPrivateAddresses = serverConfig.aia.allowPrivateAddresses) }
 	single { RevocationDownloadLimits.FOR_ANYONES_DOCUMENTS }
+	single { DocumentWorkLimits.FOR_ANYONES_DOCUMENTS }
 
 	if (AllowedOperation.SIGN in serverConfig.operations.allowed) {
 		single { MutableStateFlow(false) }

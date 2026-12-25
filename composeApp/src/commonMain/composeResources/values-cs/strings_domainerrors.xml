@@ -1,5 +1,7 @@
 <resources>
 	<string name="err_archiving_target_level_not_higher">Nelze rozšířit na B-B: cílová úroveň musí být vyšší než aktuální úroveň</string>
+	<string name="err_archiving_signatures_above_target">Všechny podpisy v dokumentu už mají vyšší než požadovanou úroveň, takže není co rozšířit</string>
+	<string name="err_archiving_long_term_data_lost">Dokument nebyl rozšířen na B-T, protože podpis, který v něm už má data pro dlouhodobé ověření platnosti, by o ně přišel: nové časové razítko vyžaduje data o zneplatnění, která rozšíření na B-T nepřidává. Rozšiřte dokument na B-LT nebo B-LTA</string>
 	<string name="err_archiving_tsa_required">Pro rozšíření na úroveň %1$s musí být nakonfigurován server časových razítek</string>
 	<string name="err_archiving_pdf_encrypted">PDF je zašifrované nebo chráněné heslem a nelze jej rozšířit</string>
 	<string name="err_archiving_malformed_pdf">Soubor není platné PDF nebo se jej nepodařilo zpracovat</string>
@@ -38,6 +40,9 @@
 	<string name="err_server_file_too_large_at_most">Dokument je větší, než server přijímá: nejvýše %1$s</string>
 	<string name="err_server_operation_disabled">Server tuto operaci neumožňuje. Načtěte stránku znovu, abyste viděli, které operace umožňuje</string>
 	<string name="err_server_rate_limit_exceeded">Server přijal z vaší síťové adresy příliš mnoho požadavků. Počkejte minutu a zkuste to znovu</string>
+	<string name="err_server_too_many_documents">Server ještě zpracovává tolik dokumentů, kolik jich od jednoho uživatele nebo z jedné síťové adresy najednou přijímá. Počkejte, až budou některé hotové, a zkuste to znovu</string>
+	<string name="err_server_busy">Server má právě tolik dokumentů, kolik jich najednou přijímá. Chvíli počkejte a zkuste to znovu</string>
+	<string name="err_server_upload_too_slow">Nahrávání dokumentu se zastavilo nebo bylo příliš pomalé. Zkontrolujte připojení a zkuste to znovu</string>
 	<string name="err_server_timestamp_failed">Serveru se nepodařilo získat časové razítko. Zkuste to znovu později, nebo požádejte správce serveru o kontrolu serveru časových razítek</string>
 	<string name="err_server_algorithm_expired">Server odmítá podepsat tímto hašovacím algoritmem, protože jeho platnost podle ETSI TS 119 312 vypršela. Zvolte jiný hašovací algoritmus</string>
 	<string name="err_server_key_expired">Server odmítá podepsat tímto certifikátem, protože platnost typu a délky jeho klíče podle ETSI TS 119 312 vypršela. Zvolte jiný certifikát</string>
@@ -74,9 +79,11 @@
 	<string name="err_timestamp_rejected">Server časových razítek (%1$s) požadavek odmítl: %2$s</string>
 	<string name="err_timestamp_hash_rejected">Server časových razítek (%1$s) požadavek odmítl: %2$s. Server nepřijímá %3$s, hašovací algoritmus nastavený pro server časových razítek; nastavte algoritmus, který podporuje, například SHA256.</string>
 	<string name="err_timestamp_sha256_rejected">Server časových razítek (%1$s) požadavek odmítl: %2$s. Server nepřijímá SHA256, hašovací algoritmus nastavený pro server časových razítek; nastavte jiný algoritmus, který podporuje.</string>
+	<string name="err_document_too_costly">Kontrola dokumentu vyžaduje příliš mnoho výpočetního času</string>
 	<string name="err_validation_validation_failed">Ověření selhalo</string>
 	<string name="err_validation_remote_validation_failed">Vzdálené ověření selhalo</string>
 	<string name="err_validation_invalid_document">Soubor se nepodařilo přečíst: není to platné PDF, je poškozený, nebo je k jeho otevření potřeba heslo</string>
+	<string name="err_document_unpacks_too_large">Dokument by zabral příliš mnoho paměti, proto nebyl zpracován</string>
 	<string name="err_validation_policy_file_not_set">Je vybrána vlastní zásada ověřování platnosti, ale není nastaven soubor zásad</string>
 	<string name="err_validation_policy_file_unreadable">Soubor zásad '%1$s' neexistuje nebo jej nelze přečíst</string>
 	<string name="err_validation_policy_file_invalid">Soubor zásad '%1$s' se nepodařilo načíst jako zásadu ověřování platnosti</string>

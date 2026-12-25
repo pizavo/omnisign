@@ -111,21 +111,22 @@ notice tells an old copy apart.
 omnisign config tl refresh
 ```
 
-When a list cannot be refreshed, the command names it on stderr and exits with status 1, after
-refreshing the others. That includes a list it cannot download, for instance offline, whose address
-supplies something other than a trusted list, or that it cannot write to the cache, as on a full disk,
-though other commands still use the copy in the cache:
+When a list cannot be refreshed, the command names it on stderr with the reason and exits with
+status 1, after refreshing the others. That includes a list it cannot download, for instance offline,
+whose address supplies something other than a trusted list, or that it cannot write to the cache, as
+on a full disk, though other commands still use the copy in the cache. A list whose signing
+certificate cannot be read, or whose signature could not be verified, is reported the same way:
 
 ```text
 ❌ 2 trusted lists could not be refreshed:
-  • EU list of trusted lists (LOTL)
-  • my-org-tl
+  • my-org-tl: Unable to process GET call for url [https://tl.example.org/list.xml]. Reason : [Not acceptable HTTP Status (HTTP status code : 404 / reason : Not Found)]
+  • partner-tl: its signature could not be verified (INDETERMINATE, NO_CERTIFICATE_CHAIN_FOUND)
 ```
 
-A list whose signing certificate cannot be read is reported the same way, after a warning that names
-the file, and so is a list whose signature could not be verified, or that has no copy in the cache
-and whose content could not be read as a trusted list, after a warning that names its address. The
-command also exits with status 1, saying why, when the refresh cannot run at all.
+The reason is always in English. An address in it is shown without a password or an access key it
+may hold, with `...` in their place. The log, which goes to stderr too, gives the same reason in a
+warning, also when another command cannot refresh a list. When the refresh cannot run at all, the
+command says why and exits with status 1 as well.
 
 A member-state list the EU LOTL points to is not reported that way. When the command refreshes the
 EU LOTL but cannot download some of the lists it points to, it names each by its host in a warning

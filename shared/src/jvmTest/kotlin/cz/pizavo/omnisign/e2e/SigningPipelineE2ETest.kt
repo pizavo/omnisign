@@ -201,6 +201,12 @@ class SigningPipelineE2ETest : FunSpec({
 		}
 
 	/**
+	 * Mirrors [DssServiceFactory.buildLevelInspectionVerifier], which has no source of revocation data: a document
+	 * is judged by what it holds.
+	 */
+	fun inspectionVerifier(): CommonCertificateVerifier = trustAndRevocationVerifier().apply { crlSource = null }
+
+	/**
 	 * The CRLs and OCSP responses actually present in the output document's DSS dictionary. Reading
 	 * the contents rather than the dictionary's presence is what tells a real B-LT promotion from a
 	 * dictionary holding certificates alone.
@@ -239,7 +245,7 @@ class SigningPipelineE2ETest : FunSpec({
 		CertificateVerifierResult(extendVerifier(arg<() -> StatusAlert>(2)()))
 	}
 	every { dssServiceFactory.buildLevelInspectionVerifier(any(), any()) } answers {
-		CertificateVerifierResult(trustAndRevocationVerifier())
+		CertificateVerifierResult(inspectionVerifier())
 	}
 	every { dssServiceFactory.buildTspSource(any()) } answers {
 		OnlineTSPSource(firstArg<TimestampServerConfig>().url).apply { setDataLoader(TimestampDataLoader()) }
@@ -627,7 +633,7 @@ class SigningPipelineE2ETest : FunSpec({
 			CertificateVerifierResult(extendVerifier(arg<() -> StatusAlert>(2)()))
 		}
 		every { factory.buildLevelInspectionVerifier(any(), any()) } answers {
-			CertificateVerifierResult(trustAndRevocationVerifier())
+			CertificateVerifierResult(inspectionVerifier())
 		}
 		every { factory.buildTspSource(any()) } returns mockk<OnlineTSPSource>(relaxed = true) {
 			every { getTimeStampResponse(any(), any()) } throws failure

@@ -32,7 +32,7 @@ private val UNPRINTABLE = Regex("[\\p{C}\\p{Zl}\\p{Zp}]")
  * stands between a rate-limited one and its `authenticate { }` block has its handler run after the
  * former and before the latter.
  */
-private val VALIDATORS = object : Hook<suspend (ApplicationCall) -> Unit> {
+internal val VALIDATORS = object : Hook<suspend (ApplicationCall) -> Unit> {
 	override fun install(pipeline: ApplicationCallPipeline, handler: suspend (ApplicationCall) -> Unit) {
 		pipeline.intercept(ApplicationCallPipeline.Validators) { handler(call) }
 	}
@@ -47,9 +47,7 @@ private val VALIDATORS = object : Hook<suspend (ApplicationCall) -> Unit> {
  * nothing, and the `login_requests` table holds no address a stranger made up.
  *
  * Install it on the route **around** the `authenticate { }` block that starts the login. Inside the
- * block it would act too late: Ktor has then stored the login and sent the browser on its way. The
- * callback needs it as well as the redirect leg, because Ktor also starts a login there when the
- * browser brings no `code`.
+ * block it would act too late: Ktor has then stored the login and sent the browser on its way.
  *
  * A blank address counts as none, as it does when the login is stored.
  *

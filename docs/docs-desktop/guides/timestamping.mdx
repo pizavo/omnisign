@@ -65,11 +65,22 @@ current document:
 :::note
 The available options depend on the document's current level. For example, once a document
 already has a document timestamp (B-LTA), the long-term validation option is no longer offered —
-extending back to B-LT would be a level degradation DSS rejects — so only archival renewal
-remains. A B-T document that carries a document timestamp, as a B-T extension by the CLI, the
+its signatures are above B-LT already, so extending it there would add nothing — and only archival
+renewal remains. A B-T document that carries a document timestamp, as a B-T extension by the CLI, the
 server or this dialog's fallback adds one, is not offered that option either, and the dialog
 selects the archival one, which adds the revocation data as well.
 :::
+
+A document can hold signatures of different levels, as when one person archives a contract and the next
+one signs it. The dialog then goes by the lowest of them, and an extension covers them all: each
+signature below the new level is brought up to it, and none loses the level it has. Such a contract is
+offered **Add archival timestamp**, which takes the whole document to B-LTA.
+
+Continuing at B-T, which the dialog offers when no revocation data can be obtained, is not always
+possible for such a document. When its archival timestamp comes from another timestamp authority, one
+more timestamp without revocation data would take the archived signature back to B-T. The dialog then
+says that a signature would lose its long-term validation data, and nothing is changed. Extend the
+document again once revocation data can be obtained.
 
 ## 4. Add to renewal job
 
@@ -89,9 +100,10 @@ only at that final step, cancelling the save writes nothing and returns you to t
 If you save over a file that is there, such as the document you extended, OmniSign writes the new one
 into a file beside it and then puts that file in its place in one step, so a save that fails, on a full
 disk for example, leaves the file there as it was. For that moment the disk holds both files, so it
-needs room for the new one beside the old. A file it cannot replace so, such as one with other names
-(hard links), is overwritten directly instead; if that fails part way, the error says that the file may
-now be incomplete.
+needs room for the new one beside the old. On Windows, a file marked as coming from the internet keeps
+that mark, by which some PDF readers open it in a protected view. A file it cannot replace so, such as
+one with other names (hard links), is overwritten directly instead; if that fails part way, the error
+says that the file may now be incomplete.
 
 ### Document below the level asked for
 

@@ -11,6 +11,7 @@ import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import java.io.File
 import java.io.IOException
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
@@ -18,6 +19,7 @@ import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
+import java.nio.ByteBuffer
 import java.nio.channels.ServerSocketChannel
 import java.nio.charset.StandardCharsets
 import java.nio.file.AccessDeniedException
@@ -36,6 +38,7 @@ import java.nio.file.attribute.GroupPrincipal
 import java.nio.file.attribute.PosixFileAttributeView
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
+import java.nio.file.attribute.UserDefinedFileAttributeView
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
@@ -70,6 +73,7 @@ import kotlin.io.path.writeText
  * compresses where a new file beside it would not be, or the other way round; that the file of a Unix domain socket,
  * which no write can open, is left as it was; and that a file Windows keeps as a reparse point holding data, as cloud
  * storage keeps its placeholders, is replaced as a regular file is, while a link or special file it keeps so is not.
+ * On Windows, it verifies that the mark of a file from the internet stays on the file, without any other stream.
  * Given the contents a file is expected to hold, it verifies that the file is replaced, or written in place, only
  * while it holds them, and that one another program saved since, one that is gone, one that cannot be read and a
  * device are left as they are.
@@ -77,8 +81,8 @@ import kotlin.io.path.writeText
  * The specs that need symbolic links run only where the system lets them make one, which Windows allows only with
  * a privilege, those on permissions only on a file system with POSIX permissions, the one on a group only where
  * the account belongs to a group besides that of its new files, the one on a named pipe only where `mkfifo` makes
- * one, those on access control lists and DOS flags only on a file system with them, as Windows has, and the one on
- * compression only where Windows compresses files.
+ * one, those on access control lists, DOS flags and alternate data streams only on a file system with them, as Windows
+ * has, and the one on compression only where Windows compresses files.
  */
 class FileReplacementTest : FunSpec({
 
@@ -91,6 +95,21 @@ class FileReplacementTest : FunSpec({
 	val windows = System.getProperty("os.name").startsWith("Windows")
 
 	val dos = !posix && root.fileStore().supportsFileAttributeView(DosFileAttributeView::class.java)
+
+	val streams = dos && root.fileStore().supportsFileAttributeView(UserDefinedFileAttributeView::class.java)
+
+	/** The alternate data streams of this file, each name with what the stream holds. */
+	fun Path.streams(): Map<String, String> {
+		val view = fileAttributesView<UserDefinedFileAttributeView>()
+		return view.list().associateWith { name ->
+			ByteBuffer.allocate(view.size(name)).also { view.read(name, it) }.array().decodeToString()
+		}
+	}
+
+	/** Have this file hold [contents] in the alternate data stream called [name]. */
+	fun Path.writeStream(name: String, contents: String) {
+		fileAttributesView<UserDefinedFileAttributeView>().write(name, ByteBuffer.wrap(contents.toByteArray()))
+	}
 
 	/**
 	 * Have Windows compress the file or folder at [path], as Explorer's "Compress contents to save disk space" does,
@@ -545,6 +564,60 @@ class FileReplacementTest : FunSpec({
 				file.readText() shouldBe "extended"
 				file.readAttributes<DosFileAttributes>().let { it.isHidden to it.isSystem } shouldBe (hidden to system)
 				file.parent.listDirectoryEntries().map { it.name } shouldContainExactly listOf("out.pdf")
+			}
+		}
+	}
+
+	test("keeps the mark of a file from the internet, byte for byte, and none of its other streams").config(
+		enabledIf = { streams },
+	) {
+		val mark = "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://example.com/smlouva-č.pdf\r\n"
+		listOf(false, true).forEach { hidden ->
+			withClue("hidden $hidden") {
+				val file = directory("zone-$hidden").resolve("out.pdf").also { it.writeText("original") }
+				file.writeStream("Zone.Identifier", mark)
+				file.writeStream("summary", "of the original")
+				file.fileAttributesView<DosFileAttributeView>().setHidden(hidden)
+
+				replaceFileContentsIfUnchanged(file, "extended".toByteArray(), "original".toByteArray())
+
+				file.readText() shouldBe "extended"
+				file.streams() shouldBe mapOf("Zone.Identifier" to mark)
+				File("$file:Zone.Identifier").readText() shouldBe mark
+				file.parent.listDirectoryEntries().map { it.name } shouldContainExactly listOf("out.pdf")
+			}
+		}
+	}
+
+	test("gives no mark to a file that had none, nor to a new one").config(enabledIf = { streams }) {
+		val dir = directory("zone-none")
+		val file = dir.resolve("out.pdf").also { it.writeText("original") }
+		file.writeStream("summary", "of the original")
+
+		replaceFileContents(file, "extended".toByteArray())
+		replaceFileContents(dir.resolve("new.pdf"), "signed".toByteArray())
+
+		file.streams() shouldBe emptyMap()
+		dir.resolve("new.pdf").streams() shouldBe emptyMap()
+	}
+
+	test("replaces a file in one step whose mark it cannot take over, as one longer than any program writes").config(
+		enabledIf = { streams },
+	) {
+		listOf(64 * 1024 to true, 64 * 1024 + 1 to false).forEach { (length, kept) ->
+			withClue("$length bytes") {
+				val file = directory("zone-$length").resolve("out.pdf").also { it.writeText("original") }
+				file.writeStream("Zone.Identifier", "z".repeat(length))
+				var moved = false
+
+				replaceFileContents(file, "extended".toByteArray()) { replacement, target ->
+					moved = true
+					moveOver(replacement, target)
+				}
+
+				moved shouldBe true
+				file.readText() shouldBe "extended"
+				file.streams().keys shouldBe if (kept) setOf("Zone.Identifier") else emptySet()
 			}
 		}
 	}

@@ -7,6 +7,7 @@ import cz.pizavo.omnisign.api.model.responses.LoginOptionsResponse
 import cz.pizavo.omnisign.api.model.responses.LoginRefusal
 import cz.pizavo.omnisign.api.model.responses.SessionResponse
 import cz.pizavo.omnisign.api.model.responses.TokenResponse
+import cz.pizavo.omnisign.api.receiveJsonOrNull
 import cz.pizavo.omnisign.auth.*
 import cz.pizavo.omnisign.config.AuthConfig
 import cz.pizavo.omnisign.config.OidcProviderConfig
@@ -15,13 +16,14 @@ import cz.pizavo.omnisign.config.SsoProviderPreset
 import cz.pizavo.omnisign.data.repository.OutboundProxyException
 import cz.pizavo.omnisign.plugins.NoStore
 import cz.pizavo.omnisign.plugins.failedLoginReturn
+import cz.pizavo.omnisign.plugins.loginCallbackFilter
 import cz.pizavo.omnisign.plugins.loginReturnFilter
 import cz.pizavo.omnisign.plugins.refuseReturnTo
+import cz.pizavo.omnisign.plugins.requestedLoginHandoff
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.http.*
 import io.ktor.server.application.install
 import io.ktor.server.auth.*
-import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import kotlinx.coroutines.CancellationException
@@ -51,15 +53,18 @@ private val logger = KotlinLogging.logger {}
  *   hand-off described below; [cz.pizavo.omnisign.plugins.configureAuthentication] parks them
  *   against this flow's `state`. A `returnTo` that `auth.allowedRedirectUris` does not list is
  *   refused here already, with the callback's `400 REDIRECT_URI_NOT_ALLOWED` (see
- *   [loginReturnFilter]).
+ *   [loginReturnFilter]). When the login cannot be started, because the database cannot be written
+ *   for example, the browser of such an app goes back to it with [LoginRefusal.OAUTH_FAILED], as
+ *   from the callback (see [failedLoginReturn]).
  *
  * - `GET /auth/callback/{provider}` — OAuth2 authorization-code callback for OIDC providers.
  *   The answer is `401 OAUTH_FAILED` before this handler runs, without exchanging the code, when
  *   the `state` is not one this server issued within the login flow's lifetime or the browser
  *   lacks the cookie the redirect set for it, so a login completes only in the browser that
- *   started it. A code the identity provider refuses ends the login too, rather than sending the
- *   browser there for another (see [cz.pizavo.omnisign.plugins.configureAuthentication]). The
- *   handler resolves the user
+ *   started it. So it is when the request brings no `state` at all, or neither a `code` nor an
+ *   `error`, for which Ktor would start a new login (see [loginCallbackFilter]). A code the identity
+ *   provider refuses ends the login too, rather than sending the browser there for another (see
+ *   [cz.pizavo.omnisign.plugins.configureAuthentication]). The handler resolves the user
  *   identity, preferring the address the verified id_token names (see [withIdToken]), or for
  *   GitHub under a concrete list one from the account's email list (see [chooseLoginEmail]),
  *   and checks it against the provider's policy: `403 DOMAIN_NOT_ALLOWED`
@@ -144,6 +149,9 @@ private val logger = KotlinLogging.logger {}
  * `/auth/login`, `/auth/refresh` and `/auth/exchange` answer `503 AUTH_NOT_CONFIGURED` before
  * reading the request, which leaves a refresh token or hand-off code sent to them unspent.
  *
+ * A body that does not arrive in time is answered with `408 REQUEST_TOO_SLOW`, not as a missing one (see
+ * [receiveJsonOrNull]), and no refresh token or hand-off code is used up for it.
+ *
  * Every answer of these routes, errors included, is sent with `Cache-Control: no-store` (see [NoStore]).
  *
  * @param config Root authentication configuration, or `null` when the server configuration has
@@ -191,12 +199,17 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
 
             route("/redirect/${provider.name}") {
                 install(loginReturnFilter(config.allowedRedirectUris))
+                install(failedLoginReturn(provider.name, config.allowedRedirectUris) { requestedLoginHandoff() })
                 authenticate(oidcAuthName) { get { } }
             }
 
             route("/callback/${provider.name}") {
-                install(loginReturnFilter(config.allowedRedirectUris))
-                install(failedLoginReturn(provider.name, config.allowedRedirectUris) { loginRequestStore })
+                install(loginCallbackFilter(provider.name))
+                install(
+                    failedLoginReturn(provider.name, config.allowedRedirectUris) {
+                        takeLoginRequest(loginRequestStore)
+                    },
+                )
                 authenticate(oidcAuthName) {
                     get {
                         val loginRequest = call.takeLoginRequest(loginRequestStore)
@@ -405,8 +418,7 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
             }
 
             call.clearOutdatedRefreshCookie(secureCookies)
-            val bodyToken = runCatching { call.receive<RefreshTokenRequest>() }.getOrNull()
-                ?.refreshToken?.takeIf { it.isNotBlank() }
+            val bodyToken = call.receiveJsonOrNull<RefreshTokenRequest>()?.refreshToken?.takeIf { it.isNotBlank() }
             val cookieToken = call.refreshCookie(secureCookies)
             val presentedToken = bodyToken ?: cookieToken
             if (presentedToken == null) {
@@ -461,7 +473,7 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                 return@post
             }
 
-            val request = runCatching { call.receive<ExchangeCodeRequest>() }.getOrNull()
+            val request = call.receiveJsonOrNull<ExchangeCodeRequest>()
             if (request == null || request.code.isBlank() || request.codeVerifier.isBlank()) {
                 call.respond(
                     HttpStatusCode.BadRequest,
@@ -501,14 +513,16 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
  *
  * Accepts a [RefreshTokenRequest] body, deletes every refresh token of that token's login from the
  * store, and clears the refresh cookie. The token may be one that has been used, such as the copy a
- * browser tab holds after another tab has refreshed. Idempotent — always returns `204 No Content`.
- * Takes the token from the body, not the cookie: a browser sends the cookie here too, but
- * `/auth/refresh` is the one route that reads it (see [setRefreshCookie]). A client still holding its
- * refresh token — an API client, or a browser tab that has not been reloaded since its last
- * issue/refresh — revokes server-side and clears its cookie in one call. A browser reloaded since its
- * last refresh has lost the in-memory token and can only clear its own cookie; that login's refresh
- * tokens then linger until they expire. Closing that gap is a client concern (refresh first, then log
- * out with the fresh token), not a server one.
+ * browser tab holds after another tab has refreshed. Idempotent — returns `204 No Content` whether or
+ * not the body names such a token. Only a body that does not arrive in time is answered otherwise, with
+ * `408 REQUEST_TOO_SLOW`, since the client would take a `204` for the end of its session. Takes the
+ * token from the body, not the cookie: a browser sends the cookie here too, but `/auth/refresh` is the
+ * one route that reads it (see [setRefreshCookie]). A client still holding its refresh token — an API
+ * client, or a browser tab that has not been reloaded since its last issue/refresh — revokes
+ * server-side and clears its cookie in one call. A browser reloaded since its last refresh has lost the
+ * in-memory token and can only clear its own cookie; that login's refresh tokens then linger until they
+ * expire. Closing that gap is a client concern (refresh first, then log out with the fresh token), not
+ * a server one.
  *
  * No JWT is required, so that a client whose access token has expired can still end its session.
  * The `auth` zone's small quota is spent by sign-ins and refreshes, and is shared by everyone
@@ -529,7 +543,7 @@ fun Route.logoutRoute(authEnabled: Boolean, secureCookies: Boolean = false) {
         install(NoStore)
 
         post {
-            val request = runCatching { call.receive<RefreshTokenRequest>() }.getOrNull()
+            val request = call.receiveJsonOrNull<RefreshTokenRequest>()
             if (authEnabled && request != null && request.refreshToken.isNotBlank()) {
                 refreshTokenStore.deleteLogin(request.refreshToken)
             }

@@ -73,6 +73,14 @@ class ServerErrorMappingTest : FunSpec({
 			LocalizableText.of(MessageKey.SERVER_CERTIFICATE_NOT_ALLOWED)
 	}
 
+	test("serverErrorText keys a document that unpacks to more than the server reads from one") {
+		serverErrorText("OVERSIZED_DOCUMENT") shouldBe LocalizableText.of(MessageKey.DOCUMENT_UNPACKS_TOO_LARGE)
+	}
+
+	test("serverErrorText keys a document that takes the server too much computing time") {
+		serverErrorText("DOCUMENT_TOO_COSTLY") shouldBe LocalizableText.of(MessageKey.DOCUMENT_TOO_COSTLY)
+	}
+
 	test("serverErrorText keys an upload larger than the server accepts, as a file or as a whole request") {
 		serverErrorText("FILE_TOO_LARGE") shouldBe LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE)
 		serverErrorText("PAYLOAD_TOO_LARGE") shouldBe LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE)
@@ -124,6 +132,12 @@ class ServerErrorMappingTest : FunSpec({
 	test("serverErrorText keys an operation the server no longer permits and a request over its rate limit") {
 		serverErrorText("OPERATION_DISABLED") shouldBe LocalizableText.of(MessageKey.SERVER_OPERATION_DISABLED)
 		serverErrorText("RATE_LIMIT_EXCEEDED") shouldBe LocalizableText.of(MessageKey.SERVER_RATE_LIMIT_EXCEEDED)
+	}
+
+	test("serverErrorText keys a document the server has no place for and an upload it gave up as too slow") {
+		serverErrorText("TOO_MANY_DOCUMENT_REQUESTS") shouldBe LocalizableText.of(MessageKey.SERVER_TOO_MANY_DOCUMENTS)
+		serverErrorText("SERVER_BUSY") shouldBe LocalizableText.of(MessageKey.SERVER_BUSY)
+		serverErrorText("UPLOAD_TOO_SLOW") shouldBe LocalizableText.of(MessageKey.SERVER_UPLOAD_TOO_SLOW)
 	}
 
 	test("serverErrorText sends the user to the administrator when the server cannot read its trusted certificates") {

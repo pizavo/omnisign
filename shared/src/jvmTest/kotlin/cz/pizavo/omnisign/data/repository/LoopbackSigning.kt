@@ -45,6 +45,7 @@ import java.security.PrivateKey
 import java.security.cert.X509Certificate
 import java.util.Date
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -87,6 +88,12 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 	/** The certificate that issues the certificate of [tsa]. */
 	val timestampCa: X509Certificate = timestamps.certificate
 
+	/** When the first CRLs of both authorities were issued: an hour before this set-up was made. */
+	val crlsIssued: Instant = Instant.fromEpochMilliseconds(now) - 1.hours
+
+	/** The times the next timestamps of [tsa] state, in this order. After them, each states when it was asked for. */
+	val timestampTimes = ConcurrentLinkedQueue<Instant>()
+
 	private val published = ConcurrentHashMap<String, ByteArray>()
 
 	init {
@@ -112,7 +119,10 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 	)
 
 	/** The timestamp server, which signs with [timestampServer]. */
-	val tsa: LocalTestTsa = LocalTestTsa.start(timestampServer.p12, PASSWORD)
+	val tsa: LocalTestTsa = timestamping(timestampServer)
+
+	/** The timestamp servers [tsaOf] has made. */
+	private val otherServers = mutableListOf<LocalTestTsa>()
 
 	/** The factory OmniSign builds its verifiers with, its trusted lists left unloaded. */
 	val factory = DssServiceFactory(mockk<CredentialStore>(relaxed = true))
@@ -123,8 +133,29 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 	override fun close() {
 		factory.shutdownTrustedSources()
 		tsa.close()
+		otherServers.forEach { it.close() }
 		crlServer.stop(0)
 	}
+
+	/**
+	 * A timestamp server beside [tsa], which states the [timestampTimes] too. [authority] issued its certificate,
+	 * which is valid for [validForDays] days from now and whose CRL is published at [crl].
+	 */
+	fun tsaOf(authority: TestPki.Leaf, crl: String, validForDays: Int = 365): LocalTestTsa {
+		publish(crl, authority)
+		val server = TestPki(authority.certificate, authority.privateKey).issueLeaf(
+			"OmniSign Other Timestamp Server", daysFromNow(-3), daysFromNow(validForDays),
+			timeStamping = true, crlDistributionPoint = crlAddress(crl),
+		)
+		return timestamping(server).also { otherServers += it }
+	}
+
+	/** A timestamp server that signs with [server] and states the next of the [timestampTimes]. */
+	private fun timestamping(server: TestPki.Leaf): LocalTestTsa = LocalTestTsa.start(
+		server.p12,
+		PASSWORD,
+		genTime = { Date(timestampTimes.poll()?.toEpochMilliseconds() ?: System.currentTimeMillis()) },
+	)
 
 	/**
 	 * Publish at [path], in place of what is there, a CRL of [authority] that was produced [age] ago and names
@@ -149,11 +180,20 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 
 	/**
 	 * Answer, at the OCSP address [path], that the certificate of [leaf] is good as of now, in a response that
-	 * [responder] signs for the [authority] that issued both.
+	 * [responder] signs for the [authority] that issued both, or is. With [since] it states that it answers for the
+	 * certificates that have expired since then too.
 	 */
-	fun answerOcsp(path: String, leaf: TestPki.Leaf, authority: TestPki.Leaf, responder: TestPki.Leaf) {
-		published[path] = TestPki(authority.certificate, authority.privateKey)
-			.buildOcspResponse(leaf.certificate, CertificateStatus.GOOD, Date(), daysFromNow(5), responder)
+	fun answerOcsp(
+		path: String,
+		leaf: TestPki.Leaf,
+		authority: TestPki.Leaf,
+		responder: TestPki.Leaf,
+		since: Instant? = null,
+	) {
+		published[path] = TestPki(authority.certificate, authority.privateKey).buildOcspResponse(
+			leaf.certificate, CertificateStatus.GOOD, Date(), daysFromNow(5), responder,
+			archiveCutoff = since?.let { Date(it.toEpochMilliseconds()) },
+		)
 	}
 
 	/** Publish nothing at [path] any more, so that whoever asks for what was there gets a 404. */
@@ -163,9 +203,10 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 
 	/**
 	 * A signer named [commonName] with an RSA key of [keySize] bits, issued by [authority], whose certificate
-	 * names the CRL at [crl] and is valid for [validForDays] days from now, or has expired when that is negative.
-	 * With [ocsp] it also names an OCSP responder at that path, which answers with 404 until [answerOcsp] gives
-	 * it an answer. With [ocspSigning] it may sign such answers itself.
+	 * names the CRL at [crl] and is valid for [validForDays] days from now, or has expired when that is negative,
+	 * unless [validTo] gives the end of its validity to the second. With [ocsp] it also names an OCSP responder
+	 * at that path, which answers with 404 until [answerOcsp] gives it an answer. With [ocspSigning] it may sign
+	 * such answers itself.
 	 */
 	fun signer(
 		commonName: String,
@@ -173,11 +214,12 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 		authority: TestPki.Leaf = signers,
 		keySize: Int = 4096,
 		validForDays: Int = 365,
+		validTo: Date = daysFromNow(validForDays),
 		ocsp: String? = null,
 		ocspSigning: Boolean = false,
 	): TestPki.Leaf =
 		TestPki(authority.certificate, authority.privateKey).issueLeaf(
-			commonName, daysFromNow(-3), daysFromNow(validForDays),
+			commonName, daysFromNow(-3), validTo,
 			crlDistributionPoint = crlAddress(crl), keySize = keySize,
 			ocspResponder = ocsp?.let(::crlAddress), ocspSigning = ocspSigning,
 		)

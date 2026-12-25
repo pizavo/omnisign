@@ -16,6 +16,12 @@ enum class MessageKey {
 	/** Extension target level is not higher than the document's current level. */
 	ARCHIVING_TARGET_LEVEL_NOT_HIGHER,
 
+	/** Every signature of the document is above the extension's target level already. */
+	ARCHIVING_SIGNATURES_ABOVE_TARGET,
+
+	/** The timestamp of an extension to B-T would take a signature's long-term validation data away. */
+	ARCHIVING_LONG_TERM_DATA_LOST,
+
 	/** Extension to the requested level needs a timestamp server, but none is configured (arg: target level). */
 	ARCHIVING_TSA_REQUIRED,
 
@@ -147,6 +153,15 @@ enum class MessageKey {
 
 	/** Web target: the server refused the request because too many came from the same network address. */
 	SERVER_RATE_LIMIT_EXCEEDED,
+
+	/** Web target: the server already has as many documents as it takes from one user or network address at a time. */
+	SERVER_TOO_MANY_DOCUMENTS,
+
+	/** Web target: the server already has as many documents as it takes from everyone together at a time. */
+	SERVER_BUSY,
+
+	/** Web target: the server gave up an upload that stopped or was too slow. */
+	SERVER_UPLOAD_TOO_SLOW,
 
 	/** Web target: the server could not obtain a timestamp for the signature or the extension. */
 	SERVER_TIMESTAMP_FAILED,
@@ -280,6 +295,9 @@ enum class MessageKey {
 	 */
 	TIMESTAMP_SHA256_REJECTED,
 
+	/** Checking the document takes more computing time than one document may. */
+	DOCUMENT_TOO_COSTLY,
+
 	/** Local (DSS-backed) document validation failed for an unclassified reason. */
 	VALIDATION_VALIDATION_FAILED,
 
@@ -288,6 +306,9 @@ enum class MessageKey {
 
 	/** The document to validate is not a PDF, is damaged, or needs a password to open. */
 	VALIDATION_INVALID_DOCUMENT,
+
+	/** The document would take up more memory than one document may, unpacked or as objects. */
+	DOCUMENT_UNPACKS_TOO_LARGE,
 
 	/** The custom validation policy is selected, but no policy file is set. */
 	VALIDATION_POLICY_FILE_NOT_SET,
@@ -782,6 +803,18 @@ enum class MessageKey {
 
 	/** Report notice that a certificate of the trust store could not be read, so it was not used (arg: its subject). */
 	VALIDATION_TRUSTED_CERTIFICATE_UNREADABLE,
+
+	/**
+	 * The document could not be compared with what a signature or a document timestamp covers, so nobody knows whether
+	 * it was changed afterwards. No arguments.
+	 */
+	VALIDATION_STATE_NOT_COMPARED,
+
+	/** Validation: files were attached, exchanged or removed after a signature or a timestamp was made. No arguments. */
+	VALIDATION_ATTACHMENTS_CHANGED,
+
+	/** Validation: the scripts of the document were changed after a signature or a timestamp was made. No arguments. */
+	VALIDATION_SCRIPTS_CHANGED,
 
 	/** Text report: its title. */
 	REPORT_TITLE,

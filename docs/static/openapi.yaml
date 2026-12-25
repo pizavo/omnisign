@@ -216,7 +216,9 @@ paths:
                     Set `true` to sign without an RFC 3161 timestamp, which only `PADES_BASELINE_B`
                     does. A request whose effective level, requested or configured, carries a
                     timestamp is refused with `400 LEVEL_REQUIRES_TIMESTAMP`; send `signatureLevel`
-                    `PADES_BASELINE_B` to sign below the configured level.
+                    `PADES_BASELINE_B` to sign below the configured level. Matched
+                    case-insensitively; left out or blank, it is `false`. A value other than `true` and
+                    `false`, such as `yes` or `1`, is refused with `400 INVALID_BOOLEAN`.
                 profile:
                   type: string
                   description: >
@@ -256,7 +258,8 @@ paths:
             keystore holds several keys (`INVALID_PARAMETERS`), an alias that names more than one
             certificate (`INVALID_PARAMETERS`), malformed
             (non-PDF) document, an unknown algorithm name (`INVALID_ALGORITHM`) or signature level
-            (`INVALID_SIGNATURE_LEVEL`), more than one file part
+            (`INVALID_SIGNATURE_LEVEL`), a `noTimestamp` that is neither `true` nor `false`
+            (`INVALID_BOOLEAN`), more than one file part
             (`TOO_MANY_FILES`), more than 32 parts (`TOO_MANY_PARTS`), a body that is not
             well-formed multipart or has a part header line longer than 8 KiB
             (`MALFORMED_MULTIPART`), a profile named in the query string (`PROFILE_IN_QUERY`),
@@ -271,6 +274,8 @@ paths:
                   value: { error: MISSING_FILE, message: "Multipart field 'file' is required" }
                 unknownSignatureLevel:
                   value: { error: INVALID_SIGNATURE_LEVEL, message: "Unknown value for field 'signatureLevel': PADES_B_LTA. Valid values: PADES_BASELINE_B, PADES_BASELINE_T, PADES_BASELINE_LT, PADES_BASELINE_LTA." }
+                invalidBoolean:
+                  value: { error: INVALID_BOOLEAN, message: "Unknown value for field 'noTimestamp': yes. Valid values: true, false." }
                 levelRequiresTimestamp:
                   value: { error: LEVEL_REQUIRES_TIMESTAMP, message: "Signing at PADES_BASELINE_LTA embeds an RFC 3161 timestamp, which noTimestamp asks to leave out. Request PADES_BASELINE_B to sign without a timestamp, or drop noTimestamp." }
                 missingCertificateAlias:
@@ -296,6 +301,8 @@ paths:
                   value: { error: CERTIFICATE_NOT_ALLOWED, message: "Certificate alias 'x' is not in the server's allowed list" }
         '404':
           $ref: '#/components/responses/ProfileNotFound'
+        '408':
+          $ref: '#/components/responses/UploadTooSlow'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -305,11 +312,14 @@ paths:
             Invalid resolved configuration (including a requested hashAlgorithm that is disabled),
             an encrypted document, a document that does not accept further signatures because it
             was certified with no changes allowed or an earlier signature locked it
-            (`LOCKED_DOCUMENT`), a level above `PADES_BASELINE_B`, which carries a timestamp, while
-            TIMESTAMP is disabled, the hash
+            (`LOCKED_DOCUMENT`), a document that would take up more of the server's memory than one
+            document may (`OVERSIZED_DOCUMENT`), a level above `PADES_BASELINE_B`, which
+            carries a timestamp, while TIMESTAMP is disabled, the hash
             algorithm is past its expiration date under a FAIL level, the signing key is of a type
-            and size past theirs under such a level (`EXPIRED_KEY`), or the revocation data shows
-            the signing certificate, or a certificate above it in its chain, revoked or suspended.
+            and size past theirs under such a level (`EXPIRED_KEY`), the revocation data shows
+            the signing certificate, or a certificate above it in its chain, revoked or suspended,
+            or checking the signatures the document already has takes more than the minute of computing
+            time that one document may (`DOCUMENT_TOO_COSTLY`).
           content:
             application/json:
               schema:
@@ -330,7 +340,7 @@ paths:
                 certificateRevoked:
                   value: { error: CERTIFICATE_REVOKED, message: "The certificate issued to Example Seal has been revoked or suspended, so the document was not signed: the signature would not validate. Sign with another certificate", details: "Subject: CN=Example Seal; serial number: 4660; issuer: CN=Example CA; revoked on: 2026-11-02T08:30:00Z; reason: keyCompromise" }
         '429':
-          $ref: '#/components/responses/RateLimited'
+          $ref: '#/components/responses/DocumentRequestsLimited'
         '500':
           $ref: '#/components/responses/InternalError'
         '502':
@@ -352,7 +362,14 @@ paths:
             The server cannot use its signing certificate (`TOKEN_ACCESS_ERROR`): its keystore is
             missing or does not open, its token does not answer or accept the PIN, or none of them
             holds a suitable certificate, for `certificateAlias` where the request names one. The
-            server's log has the details.
+            server's log has the details. Or it has as many requests with a document under way as it takes
+            at once (`SERVER_BUSY`): the document was not read, and `Retry-After` says when to send it
+            again.
+          headers:
+            Retry-After:
+              description: Sent with `SERVER_BUSY` only.
+              schema:
+                type: integer
           content:
             application/json:
               schema:
@@ -362,6 +379,8 @@ paths:
                   value: { error: TOKEN_ACCESS_ERROR, message: "No suitable certificate found for alias 'seal'" }
                 keystoreMissing:
                   value: { error: TOKEN_ACCESS_ERROR, message: "The server's signing keystore does not exist. The server's log says which file it is." }
+                serverBusy:
+                  value: { error: SERVER_BUSY, message: "The server is busy with as many documents as it takes at a time. Send this one again in a little while.", details: null }
 
   /api/v1/validate:
     post:
@@ -436,16 +455,34 @@ paths:
           $ref: '#/components/responses/OperationNotAllowed'
         '404':
           $ref: '#/components/responses/ProfileNotFound'
+        '408':
+          $ref: '#/components/responses/UploadTooSlow'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
-          $ref: '#/components/responses/InvalidConfiguration'
+          description: >
+            Invalid resolved configuration, a document that would take up more of the server's memory
+            than one document may (`OVERSIZED_DOCUMENT`), or one that takes more than the minute of
+            computing time that one document may (`DOCUMENT_TOO_COSTLY`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+              examples:
+                invalidConfiguration:
+                  value: { error: INVALID_CONFIGURATION, message: "..." }
+                oversized:
+                  value: { error: OVERSIZED_DOCUMENT, message: "The document would take up too much memory, so it was not processed" }
+                documentTooCostly:
+                  value: { error: DOCUMENT_TOO_COSTLY, message: "The document takes too much computing time to check", details: "It takes more than 1m of computing time to check this document." }
         '429':
-          $ref: '#/components/responses/RateLimited'
+          $ref: '#/components/responses/DocumentRequestsLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServerBusy'
 
   /api/v1/timestamp:
     post:
@@ -460,6 +497,13 @@ paths:
           when a signature has no timestamp yet, as one made at `PADES_BASELINE_B` has none.
         - `PADES_BASELINE_LTA` does what `PADES_BASELINE_LT` does and then adds an archival document
           timestamp, on a document that already has one too, which renews it.
+
+        An extension covers every signature of the document. One that is above `targetLevel` already
+        keeps its level, and when all of them are, the request is refused with
+        `422 TARGET_LEVEL_NOT_HIGHER`, as one for `PADES_BASELINE_B` always is. One for
+        `PADES_BASELINE_T` is refused with `422 LONG_TERM_DATA_LOST` when its timestamp would take a
+        signature that has long-term validation data back below `PADES_BASELINE_LT`. Ask for
+        `PADES_BASELINE_LT` or `PADES_BASELINE_LTA` then.
 
         The TSA is always the server's configured one — clients cannot supply TSA credentials. Every
         target needs it, `PADES_BASELINE_LT` included.
@@ -535,18 +579,32 @@ paths:
           $ref: '#/components/responses/OperationNotAllowed'
         '404':
           $ref: '#/components/responses/ProfileNotFound'
+        '408':
+          $ref: '#/components/responses/UploadTooSlow'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
-          description: Invalid resolved configuration, or an encrypted document.
+          description: >
+            Invalid resolved configuration, an encrypted document, a `targetLevel` that would add
+            nothing to the document (`TARGET_LEVEL_NOT_HIGHER`) or take long-term validation data away
+            from one of its signatures (`LONG_TERM_DATA_LOST`), a document that would take up more of
+            the server's memory than one document may (`OVERSIZED_DOCUMENT`), or one that takes more
+            than the minute of computing time that one document may (`DOCUMENT_TOO_COSTLY`).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+              examples:
+                nothingToExtend:
+                  value: { error: TARGET_LEVEL_NOT_HIGHER, message: "Every signature in the document is already above the level asked for, so there is nothing to extend" }
+                longTermDataLost:
+                  value: { error: LONG_TERM_DATA_LOST, message: "The document was not extended to B-T, because a signature in it that has long-term validation data would lose it: the new timestamp calls for revocation data that an extension to B-T does not add. Extend the document to B-LT or B-LTA instead" }
+                documentTooCostly:
+                  value: { error: DOCUMENT_TOO_COSTLY, message: "The document takes too much computing time to check", details: "It takes more than 1m of computing time to check this document." }
         '429':
-          $ref: '#/components/responses/RateLimited'
+          $ref: '#/components/responses/DocumentRequestsLimited'
         '500':
           $ref: '#/components/responses/InternalError'
         '502':
@@ -566,6 +624,8 @@ paths:
                   value: { error: TIMESTAMP_FAILED, message: "Timestamp server (https://tsa.example.com/tsr) failed to produce a timestamp token", details: null }
                 revocationInfo:
                   value: { error: REVOCATION_INFO_ERROR, message: "Failed to obtain revocation information" }
+        '503':
+          $ref: '#/components/responses/ServerBusy'
 
   /api/v1/timestamp/inspect:
     post:
@@ -630,15 +690,19 @@ paths:
           $ref: '#/components/responses/OperationNotAllowed'
         '404':
           $ref: '#/components/responses/ProfileNotFound'
+        '408':
+          $ref: '#/components/responses/UploadTooSlow'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           description: >
-            The PDF needs a password to open (`ENCRYPTED_DOCUMENT`), or the requested profile's
-            configuration does not resolve (`INVALID_CONFIGURATION`). An encrypted PDF that opens
-            without a password is inspected.
+            The PDF needs a password to open (`ENCRYPTED_DOCUMENT`), the requested profile's
+            configuration does not resolve (`INVALID_CONFIGURATION`), the document would take up more
+            of the server's memory than one document may (`OVERSIZED_DOCUMENT`), or the document takes
+            more than the minute of computing time that one document may
+            (`DOCUMENT_TOO_COSTLY`). An encrypted PDF that opens without a password is inspected.
           content:
             application/json:
               schema:
@@ -646,10 +710,14 @@ paths:
               examples:
                 encryptedDocument:
                   value: { error: ENCRYPTED_DOCUMENT, message: "The PDF is encrypted or password-protected and cannot be extended", details: "Cannot decrypt PDF, the password is incorrect" }
+                documentTooCostly:
+                  value: { error: DOCUMENT_TOO_COSTLY, message: "The document takes too much computing time to check", details: "It takes more than 1m of computing time to check this document." }
         '429':
-          $ref: '#/components/responses/RateLimited'
+          $ref: '#/components/responses/DocumentRequestsLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServerBusy'
 
   /api/v1/certificates:
     get:
@@ -940,7 +1008,11 @@ paths:
           description: PKCE-style challenge binding the hand-off code to this client.
       responses:
         '302':
-          description: Redirect to the identity provider.
+          description: >
+            Redirect to the identity provider. When the server cannot start the login, because its
+            sessions database cannot be written for example, a login with a `handoffChallenge` and a
+            `returnTo` in `auth.allowedRedirectUris` is redirected to that page instead, with
+            `error=OAUTH_FAILED` as from `/auth/callback`; any other login gets the `500`.
         '400':
           description: >
             The `returnTo` is not in `auth.allowedRedirectUris` (`REDIRECT_URI_NOT_ALLOWED`), or the URL
@@ -1004,9 +1076,10 @@ paths:
             The `state` was not issued by this server within the last five minutes, or the browser
             lacks the cookie `/auth/redirect` set for it (the login was completed before or started in
             another browser, or cookies are blocked); both are refused before any code exchange, with
-            `OAUTH_FAILED`. Otherwise the login was cancelled (`ACCESS_DENIED`), the identity provider
-            reported an error or did not redeem the code (`OAUTH_FAILED`; the message says so when it
-            refused the code), a request of the server to the identity provider did not get through its
+            `OAUTH_FAILED`. So is a request without a `state`, or with neither a `code` nor an `error`,
+            which starts no login. Otherwise the login was cancelled (`ACCESS_DENIED`), the identity
+            provider reported an error or did not redeem the code (`OAUTH_FAILED`; the message says so
+            when it refused the code), a request of the server to the identity provider did not get through its
             outbound proxy (`PROXY_FAILED`), id_token verification / UserInfo resolution failed, or the
             user's ID has more than 256 characters or the address more than 320 (`USERINFO_FAILED`).
           content:
@@ -1080,6 +1153,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+        '408':
+          $ref: '#/components/responses/RequestTooSlow'
         '413':
           description: The form is longer than 16 KiB.
           content:
@@ -1164,6 +1239,8 @@ paths:
                   value: { error: INVALID_REFRESH_TOKEN, message: "Refresh token is unknown, expired, or has already been used. Re-authenticate via the identity provider." }
                 expired:
                   value: { error: SESSION_EXPIRED, message: "Session exceeded the maximum lifetime of 28800 seconds since the original authentication. Re-authenticate via the identity provider." }
+        '408':
+          $ref: '#/components/responses/RequestTooSlow'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -1216,6 +1293,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+        '408':
+          $ref: '#/components/responses/RequestTooSlow'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -1235,8 +1314,8 @@ paths:
         Revokes every refresh token of the login the presented one belongs to, even when that one has
         been used, and clears the refresh cookie. Idempotent.
         Counted against the `api` rate limit rather than `auth`, so that spent sign-in requests cannot
-        block it. Only a `204` means the tokens have been revoked and the cookie cleared: after a `429`,
-        any other answer, or none, they may still be valid, so a client should keep them and try again.
+        block it. Only a `204` means the tokens have been revoked and the cookie cleared: after a `408`, a
+        `429`, any other answer, or none, they may still be valid, so a client should keep them and try again.
         While authentication is off, the server accepts no refresh token, so it revokes none and answers
         with the same `204`.
       operationId: logout
@@ -1249,9 +1328,11 @@ paths:
               $ref: '#/components/schemas/RefreshTokenRequest'
       responses:
         '204':
-          description: Logged out (always, whether or not a valid token was supplied).
+          description: Logged out (whether or not a valid token was supplied).
         '400':
           $ref: '#/components/responses/MalformedUrl'
+        '408':
+          $ref: '#/components/responses/RequestTooSlow'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -1377,6 +1458,60 @@ components:
           schema:
             $ref: '#/components/schemas/ApiError'
           example: { error: RATE_LIMIT_EXCEEDED, message: "Too many requests — please slow down and try again later.", details: null }
+    DocumentRequestsLimited:
+      description: >
+        Either the client has as many requests with a document under way as one client may have at once
+        (`TOO_MANY_DOCUMENT_REQUESTS`; `documentRequests.perClient` in the server config, 50 by default),
+        counting those that are uploaded, that wait for their turn, that are worked on and whose answer is
+        still being sent. The document was not read. A client is the signed-in user or, without sign-in, an
+        address as for the rate limit. Or the rate limit is exceeded (`RATE_LIMIT_EXCEEDED`): 200 requests /
+        60 s by default, on a server whose config has a `rateLimiting` block. `Retry-After` says when to send
+        the request again.
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          examples:
+            tooManyDocumentRequests:
+              value: { error: TOO_MANY_DOCUMENT_REQUESTS, message: "This server takes at most 50 documents from one client at a time, and that many of yours are still being uploaded, waiting or in work. Send this one again once one of them has been answered.", details: null }
+            rateLimited:
+              value: { error: RATE_LIMIT_EXCEEDED, message: "Too many requests — please slow down and try again later.", details: null }
+    ServerBusy:
+      description: >
+        The server has as many requests with a document under way as it takes at once, of all clients
+        together (`documentRequests.total` in the server config, 100 by default). The document was not
+        read. `Retry-After` says when to send it again.
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          example: { error: SERVER_BUSY, message: "The server is busy with as many documents as it takes at a time. Send this one again in a little while.", details: null }
+    UploadTooSlow:
+      description: >
+        The document arrived too slowly, and the server gave it up: an upload may pause for 60 seconds, and
+        has to bring at least 1 KiB a second on average.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          example: { error: UPLOAD_TOO_SLOW, message: "The upload stopped or was too slow, so the server gave it up. Check the connection and send the document again.", details: null }
+    RequestTooSlow:
+      description: >
+        The request body did not arrive whole within 30 seconds, and the server gave it up. The request
+        changed nothing: no refresh token, hand-off code or session has been used up or ended.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          example: { error: REQUEST_TOO_SLOW, message: "The request did not arrive whole in time, so the server gave it up. Check the connection and send it again.", details: null }
     InternalError:
       description: >
         A fault of the server. `INTERNAL_ERROR` is an unhandled one, and `TRUST_STORE_FAILED` says
@@ -1841,6 +1976,8 @@ components:
           description: >
             Raw DSS XML reports keyed by requested format; empty unless the request supplied `formats`. A
             requested format DSS could not produce is missing, while the rest of the report stands.
+            They tell whether the document complies with PDF/A only when the server validates under a
+            policy file that checks it.
             The reports name the server's custom trusted lists as `CustomTrustedListConfig.source` does.
           additionalProperties:
             type: string
@@ -1913,6 +2050,10 @@ components:
           type: [string, 'null']
         errors:
           type: array
+          description: >
+            What failed. `VALIDATION_STATE_NOT_COMPARED` when the server could not compare the document
+            with what the signature covers, so nobody knows whether it was changed afterwards. It is
+            among the `warnings` instead if the policy file lets a changed number of pages pass.
           items:
             $ref: '#/components/schemas/LocalizableText'
         warnings:
@@ -1988,6 +2129,9 @@ components:
         - errors
         - warnings
         - infos
+        - qualificationErrors
+        - qualificationWarnings
+        - qualificationInfos
         - policyUntrusted
         - chain
       properties:
@@ -2015,6 +2159,10 @@ components:
           type: boolean
         errors:
           type: array
+          description: >
+            What failed. `VALIDATION_STATE_NOT_COMPARED` when the server could not compare the document
+            with what the timestamp covers, so nobody knows whether it was changed afterwards. It is
+            among the `warnings` instead if the policy file lets a changed number of pages pass.
           items:
             $ref: '#/components/schemas/LocalizableText'
         warnings:
@@ -2023,6 +2171,21 @@ components:
             $ref: '#/components/schemas/LocalizableText'
         infos:
           type: array
+          items:
+            type: string
+        qualificationErrors:
+          type: array
+          description: Why the timestamp is no qualified one, or why DSS could not tell.
+          items:
+            type: string
+        qualificationWarnings:
+          type: array
+          description: Warnings about the timestamp's qualification.
+          items:
+            type: string
+        qualificationInfos:
+          type: array
+          description: Informational messages about the timestamp's qualification.
           items:
             type: string
         policyUntrusted:

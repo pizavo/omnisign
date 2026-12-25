@@ -122,19 +122,40 @@ Overall result:  VALID
 
 ### Errors, warnings, and information
 
-Each signature and timestamp may contain `Errors`, `Warnings`, and `Information` sections, and a
-signature has three more for its eIDAS qualification, such as `Qualification Errors`. These are
-individual constraint check results reported by the DSS validation engine (ETSI EN 319 102-1) and do
-not necessarily indicate a problem with the signature itself:
+Each signature and timestamp may contain `Errors`, `Warnings`, and `Information` sections, and three
+more for its eIDAS qualification, such as `Qualification Errors`. Those of a timestamp say why it is no
+qualified one: its `Qualification` is `QTSA` only for a qualified timestamp, `TSA` for another whose
+TSA is on a trusted list, and missing when no trusted list names its TSA. All of these are individual
+constraint check results reported by the DSS validation engine (ETSI EN 319 102-1) and do not
+necessarily indicate a problem with the signature or the timestamp itself:
 
 - **Errors** — Constraint checks that failed according to the active validation policy.
   For example, the qualification error *"Unable to build a certificate chain up to a trusted
   list!"* means the signing certificate is not issued by any CA present in the EU LOTL or a
   registered custom trusted list. This is expected for certificates outside the eIDAS trust
   framework. The overall `VALID` result remains the authoritative verdict.
+  *"OmniSign could not compare the document with what was signed or timestamped, so it cannot tell
+  whether the document was changed afterwards."* means that something was added to the file after this
+  signature or timestamp, and that OmniSign could not find out what it does, for example because it is
+  damaged. The signature itself may be in order, but the result is `INVALID`, because nobody knows
+  whether you see what was signed. Ask the sender for the document as it was signed. In a
+  [policy file](../configuration/overview#custom-validation-policy) of your own, the level of
+  `PdfPageDifference` decides instead.
 - **Warnings** — Non-critical findings. For example, *"The signing certificate does not
   have an expected key-usage!"* is reported when the certificate lacks a `nonRepudiation`
-  key usage.
+  key usage. *"Visual difference is detected on page(s) …"* names pages that are not as they were when
+  the document was signed. Someone filled in a form field or changed a comment, for example, which
+  leaves the signature intact. The change can be one you don't see at once: a form field that holds
+  another value now but still shows the old one, whose text another program shows in white, or that is
+  no longer printed. A page is also named when a program saved it in another way without changing how it
+  looks. A change in the XFA part that some forms have, which Adobe's programs show instead of the
+  pages, isn't noticed.
+  *"The attachments of the document are not the same as when this signature or timestamp was made. …"*
+  means that a file was attached to the document afterwards, or that one was exchanged or removed, such
+  as the data that belong to an electronic invoice. The signature is intact, but it doesn't vouch for
+  the attachments as they are now, so take these from the document as it was signed. There is a warning
+  like this for the document's scripts too, and for whatever else it does by itself or when somebody
+  clicks on it, which can change what a program shows. A link that only leads somewhere is no such thing.
 - **Information** — Purely informational notes. Additional details are available with `--detailed`.
 
 ### Certificate chain
@@ -195,6 +216,9 @@ The raw report that `--report-out` writes lists the same signature or timestamp 
 identifier, so that you can tell two signatures by one signer apart there. The JSON output always
 carries it, as `signatureId` and `timestampId`.
 
+The raw reports say whether the document complies with PDF/A only when it was validated under a
+[policy file](../configuration/overview#custom-validation-policy) that asks for that check.
+
 ### Notices
 
 Lines starting with `⚠` right below the report's header say what limits the report as a whole. When
@@ -207,6 +231,20 @@ minutes of waiting. No ordinary document comes near that. Certificates whose rev
 out could not be checked for revocation. A warning that concerns no
 signature or timestamp of the document, such as one about revocation data missing for a certificate
 outside their chains, is printed there too.
+
+### Computing time {/* #computing-time */}
+
+What a document holds decides how long checking it takes, and a document can be made so that checking
+it would take hours. OmniSign therefore spends at most 15 minutes of computing time on one document,
+not counting the time it waits for servers. When a document needs more, `validate` ends with exit
+status `1` and the error `The document takes too much computing time to check`, without a report. The
+same limit holds for [`renew`](renew#per-file-outcomes), `timestamp`, and `sign`. No setting changes it,
+and no ordinary document comes near it: on a recent processor, one with twenty signatures and ten
+archive timestamps takes less than twenty seconds.
+
+A certificate can also hold a key that is only there to be slow, such as an RSA key above 8192 bits. The
+report lists such a certificate, but a signature made with its key is not valid. Certificate authorities
+issue no such keys.
 
 ### Trusted list notices
 
@@ -352,7 +390,7 @@ while `--report-out` still writes the raw report.
 | Code | Meaning                                                                                                                          |
 |------|----------------------------------------------------------------------------------------------------------------------------------|
 | `0`  | Every signature is valid (`VALID`).                                                                                              |
-| `1`  | The document could not be validated, for example because it is not a PDF, is too damaged to read or needs a password to open, or because an option is wrong. The error is printed instead of a report. Also when the document was validated but the raw report `--report-out` asks for could not be written; see below. |
+| `1`  | The document could not be validated, for example because it is not a PDF, is too damaged to read, needs a password to open or would take up too much memory, because checking it takes too much [computing time](#computing-time), or because an option is wrong. The error is printed instead of a report. Also when the document was validated but the raw report `--report-out` asks for could not be written; see below. |
 | `2`  | A signature is not valid (`INVALID`).                                                                                            |
 | `3`  | The result could not be determined (`INDETERMINATE`), for example because the signing certificate reaches no trust anchor or its revocation status is not yet known. |
 | `4`  | The document has no signatures (`NO_SIGNATURES`). Document timestamps alone do not count as signatures.                          |

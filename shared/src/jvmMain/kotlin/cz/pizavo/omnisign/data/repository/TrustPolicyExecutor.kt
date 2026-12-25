@@ -8,7 +8,6 @@ import eu.europa.esig.dss.diagnostic.jaxb.XmlSigningCertificate
 import eu.europa.esig.dss.diagnostic.jaxb.XmlTrusted
 import eu.europa.esig.dss.enumerations.Context
 import eu.europa.esig.dss.enumerations.Level
-import eu.europa.esig.dss.validation.executor.signature.DefaultSignatureProcessExecutor
 import eu.europa.esig.dss.validation.reports.Reports
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -47,7 +46,7 @@ internal class TrustPolicyExecutor(
 	private val rejected: Set<String>,
 	private val rejectedIn: (DiagnosticData) -> Set<String>,
 	private val refusedIn: (DiagnosticData) -> Map<String, Set<String>>,
-) : DefaultSignatureProcessExecutor() {
+) : WorkCheckingProcessExecutor() {
 
 	/**
 	 * Judge the diagnostic data without the trust in what is rejected, and without the OCSP answers that do
@@ -122,6 +121,7 @@ internal class TrustPolicyExecutor(
 
 	/** A copy of [chain] that shares no object with it, though its certificates still share theirs. */
 	private fun copyOf(chain: SigningChain): SigningChain {
+		DocumentWork.current()?.check()
 		val bytes = ByteArrayOutputStream().also { out -> ObjectOutputStream(out).use { it.writeObject(chain) } }
 		return ObjectInputStream(ByteArrayInputStream(bytes.toByteArray())).use { it.readObject() as SigningChain }
 	}

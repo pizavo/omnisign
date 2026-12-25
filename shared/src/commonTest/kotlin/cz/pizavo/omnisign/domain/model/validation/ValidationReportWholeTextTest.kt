@@ -78,6 +78,9 @@ class ValidationReportWholeTextTest : FunSpec({
 			LocalizableText.of(MessageKey.VALIDATION_TIMESTAMP_POLICY_UNTRUSTED),
 		),
 		infos = listOf("A timestamp note of DSS."),
+		qualificationErrors = listOf("A timestamp qualification error of DSS."),
+		qualificationWarnings = listOf("A timestamp qualification warning of DSS."),
+		qualificationInfos = listOf("A timestamp qualification note of DSS."),
 		chain = listOf(link("TSA"), link("TSA CA", CertificateTrustSource.TrustedList("EU LOTL"))),
 	)
 
@@ -267,8 +270,14 @@ class ValidationReportWholeTextTest : FunSpec({
 			      Warnings:
 			        • A timestamp warning of DSS.
 			        • $timestampDistrusted
+			      Qualification Errors:
+			        • A timestamp qualification error of DSS.
+			      Qualification Warnings:
+			        • A timestamp qualification warning of DSS.
 			      Information:
 			        • A timestamp note of DSS.
+			      Qualification Information:
+			        • A timestamp qualification note of DSS.
 			    2. Content timestamp
 			      Indication:      INDETERMINATE
 			      Sub-indication:  NO_CERTIFICATE_CHAIN_FOUND
@@ -393,8 +402,14 @@ class ValidationReportWholeTextTest : FunSpec({
 			      Warnings:
 			        • A timestamp warning of DSS.
 			        • $timestampDistrusted
+			      Qualification Errors:
+			        • A timestamp qualification error of DSS.
+			      Qualification Warnings:
+			        • A timestamp qualification warning of DSS.
 			      Information:
 			        • A timestamp note of DSS.
+			      Qualification Information:
+			        • A timestamp qualification note of DSS.
 
 			── Document Timestamps ──
 			  1. Archive timestamp

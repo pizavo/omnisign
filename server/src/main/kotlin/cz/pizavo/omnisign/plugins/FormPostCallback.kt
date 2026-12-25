@@ -54,9 +54,10 @@ private val CALLBACK_PARAMETERS = listOf(
  * phase, and it handles only a form-encoded `POST` to the callback of a provider whose preset
  * returns that way ([cz.pizavo.omnisign.config.SsoProviderPreset.formPostCallback]). It reads at
  * most [MAX_FORM_POST_CALLBACK_BYTES] of the body, and a longer one is answered
- * `413 Payload Too Large`, a form with a malformed `%` escape `400 Bad Request`. It counts against
- * no rate-limit zone itself, since it runs before the routes, but the `GET` it leads to counts
- * against `auth`.
+ * `413 Payload Too Large`, a form with a malformed `%` escape `400 Bad Request`, and one that does not
+ * arrive in time `408 Request Timeout` (see [configureRequestBodyLimit]). It counts against no
+ * rate-limit zone itself, since it runs before the routes, but the `GET` it leads to counts against
+ * `auth`.
  *
  * @param config Root authentication configuration, or `null` when the server configuration has
  *   none. Nothing is installed while authentication is off or no provider returns this way.

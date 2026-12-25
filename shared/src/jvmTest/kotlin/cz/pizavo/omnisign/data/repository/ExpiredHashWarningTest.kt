@@ -34,8 +34,10 @@ import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
 import eu.europa.esig.dss.token.Pkcs12SignatureToken
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.collections.shouldContainExactly
@@ -58,7 +60,8 @@ import java.security.KeyStore
  * algorithm on by message key, the one of the signature and the one of the timestamp request each
  * with its own, so that the desktop and web apps can show them in the user's language, and that the
  * raw warnings, which the CLI prints, hold their English. Under a FAIL level both are refused with
- * the key of the timestamp's before the timestamp server is asked. The warnings about trusted lists
+ * the key of the timestamp's before the timestamp server is asked, and under a level below WARN both go
+ * on and say nothing. The warnings about trusted lists
  * that could not be used follow those about the hashes in the same two ways, each of them once.
  *
  * The signer and the timestamp server use the committed end-to-end keys, and the server answers on
@@ -192,6 +195,20 @@ class ExpiredHashWarningTest : FunSpec({
 
 		aboutExpiry(result.annotatedWarnings).shouldContainExactly(signatureHashExpired, timestampHashExpired)
 		result.rawWarnings.shouldContainAll(signatureHashExpired.english(), timestampHashExpired.english())
+	}
+
+	test("under a level below WARN a signature and an extension with expired hashes say nothing about them") {
+		for (level in listOf(AlgorithmConstraintLevel.INFORM, AlgorithmConstraintLevel.IGNORE)) {
+			withClue(level) {
+				val signed = signAt(SignatureLevel.PADES_BASELINE_T, configured(level)).shouldBeRight()
+				aboutExpiry(signed.annotatedWarnings).shouldBeEmpty()
+				signed.rawWarnings.filter { "expired on" in it }.shouldBeEmpty()
+
+				val extended = extendUnder(configured(level)).shouldBeRight()
+				aboutExpiry(extended.annotatedWarnings).shouldBeEmpty()
+				extended.rawWarnings.filter { "expired on" in it }.shouldBeEmpty()
+			}
+		}
 	}
 
 	test("an extension warns by key of the timestamp's expired hash alone, and in English in the raw list") {

@@ -55,7 +55,8 @@ internal fun readPadesLevel(
 	verifier: CertificateVerifier,
 	pdfObjectFactory: IPdfObjFactory,
 ): SignatureLevel? =
-	lowestLevel(pdfBytes, verifier, pdfObjectFactory) { it.dataFoundUpToLevel?.toDomainOrNull() }
+	levelsBySignature(pdfBytes, verifier, pdfObjectFactory) { it.dataFoundUpToLevel?.toDomainOrNull() }
+		.values.minOrNull()
 
 /**
  * The PAdES baseline level whose additions every signature of [pdfBytes] holds, whatever its form: a
@@ -74,26 +75,45 @@ internal fun readLevelOfAdditions(
 	verifier: CertificateVerifier,
 	pdfObjectFactory: IPdfObjFactory,
 ): SignatureLevel? =
-	lowestLevel(pdfBytes, verifier, pdfObjectFactory) { signature ->
-		when {
-			!signature.hasTProfile() -> SignatureLevel.PADES_BASELINE_B
-			!signature.hasLTProfile() -> SignatureLevel.PADES_BASELINE_T
-			!signature.hasLTAProfile() -> SignatureLevel.PADES_BASELINE_LT
-			else -> SignatureLevel.PADES_BASELINE_LTA
-		}
-	}
+	readLevelsOfAdditions(pdfBytes, verifier, pdfObjectFactory).values.minOrNull()
 
 /**
- * The lowest [level] among the signatures of [pdfBytes] that have one, or `null` when none has or the
- * document could not be parsed.
+ * The PAdES baseline level whose additions each signature of [pdfBytes] holds, as [readLevelOfAdditions]
+ * describes it, by the identifier DSS gives the signature, which an extension of the document does not change.
+ *
+ * The parameters are those of [readPadesLevel].
+ *
+ * @return The levels, or none when the document could not be parsed or carries no signature.
+ */
+internal fun readLevelsOfAdditions(
+	pdfBytes: ByteArray,
+	verifier: CertificateVerifier,
+	pdfObjectFactory: IPdfObjFactory,
+): Map<String, SignatureLevel> =
+	levelsBySignature(pdfBytes, verifier, pdfObjectFactory) { it.levelOfAdditions() }
+
+/**
+ * The PAdES baseline level whose additions this signature holds, whatever its form. It is the level DSS
+ * names for one that has a baseline level.
+ */
+internal fun AdvancedSignature.levelOfAdditions(): SignatureLevel = when {
+	!hasTProfile() -> SignatureLevel.PADES_BASELINE_B
+	!hasLTProfile() -> SignatureLevel.PADES_BASELINE_T
+	!hasLTAProfile() -> SignatureLevel.PADES_BASELINE_LT
+	else -> SignatureLevel.PADES_BASELINE_LTA
+}
+
+/**
+ * The [level] of each signature of [pdfBytes] that has one, by the signature's DSS identifier. It is empty when
+ * none has or the document could not be parsed.
  */
 @Suppress("TooGenericExceptionCaught")
-private fun lowestLevel(
+private fun levelsBySignature(
 	pdfBytes: ByteArray,
 	verifier: CertificateVerifier,
 	pdfObjectFactory: IPdfObjFactory,
 	level: (AdvancedSignature) -> SignatureLevel?,
-): SignatureLevel? =
+): Map<String, SignatureLevel> =
 	try {
 		PDFDocumentValidator(InMemoryDocument(pdfBytes))
 			.apply {
@@ -101,9 +121,9 @@ private fun lowestLevel(
 				setPdfObjFactory(pdfObjectFactory)
 			}
 			.signatures
-			.mapNotNull(level)
-			.minOrNull()
+			.mapNotNull { signature -> level(signature)?.let { signature.id to it } }
+			.toMap()
 	} catch (e: Exception) {
 		logger.warn(e) { "Could not read the achieved PAdES level back out of the produced document" }
-		null
+		emptyMap()
 	}

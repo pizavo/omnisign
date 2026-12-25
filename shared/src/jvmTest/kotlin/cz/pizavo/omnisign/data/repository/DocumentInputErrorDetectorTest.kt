@@ -1,9 +1,12 @@
 package cz.pizavo.omnisign.data.repository
 
+import cz.pizavo.omnisign.data.pdf.UnpackingBudget
+import cz.pizavo.omnisign.data.pdf.UnpackingLimits
 import eu.europa.esig.dss.model.DSSException
 import eu.europa.esig.dss.pades.exception.InvalidPasswordException
 import eu.europa.esig.dss.pades.exception.ProtectedDocumentException
 import eu.europa.esig.dss.spi.exception.IllegalInputException
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
@@ -15,6 +18,7 @@ import org.apache.pdfbox.pdmodel.encryption.AccessPermission
 import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import kotlin.time.Duration
 
 /**
  * Verifies [DocumentInputErrorDetector] recognises encrypted/protected, locked and malformed input
@@ -124,6 +128,24 @@ class DocumentInputErrorDetectorTest : FunSpec({
 		listOf(soundPdf, "junk\n".encodeToByteArray() + soundPdf).forEach { bytes ->
 			detector.isDamaged(IOException("disk full"), bytes).shouldBeFalse()
 		}
+	}
+
+	test("looking at a document again takes computing time from the limit of its operation") {
+		val long = "%PDF-1.7\n${"no body ".repeat(2_000)}".encodeToByteArray()
+
+		detector.isDamaged(IOException("cannot be read"), long).shouldBeTrue()
+		shouldThrow<DocumentTooCostlyError> {
+			DocumentWork(DocumentWorkLimits(Duration.ZERO), WorkClock()).run {
+				detector.isDamaged(IOException("cannot be read"), long)
+			}
+		}
+	}
+
+	test("a document whose objects take too much memory is not read again") {
+		val budget = UnpackingBudget(UnpackingLimits(stream = 1_000_000, together = 1_000_000, objects = 100))
+
+		budget.during { detector.isDamaged(IOException("cannot be read"), soundPdf) }.shouldBeFalse()
+		budget.exceeded.shouldBeTrue()
 	}
 
 	test("a PDF that needs a password is unreadable") {

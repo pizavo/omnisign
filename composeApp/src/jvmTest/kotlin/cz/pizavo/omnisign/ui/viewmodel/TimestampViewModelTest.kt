@@ -452,6 +452,35 @@ class TimestampViewModelTest : FunSpec({
 		}
 	}
 
+	test("a document signed again after it was archived opens at B-B on the archival option and extends to B-LTA") {
+		runTest(testDispatcher) {
+			coEvery { archivingRepository.getDocumentTimestampInfo(any(), any()) } returns DocumentTimestampInfo(
+				hasDocumentTimestamp = true,
+				containsLtData = false,
+				hasSignatureTimestamp = true,
+				level = SignatureLevel.PADES_BASELINE_B,
+			).right()
+			val parameters = slot<ArchivingParameters>()
+			coEvery { archivingRepository.extendDocument(capture(parameters)) } returns
+					ArchivingResult(
+						outputBytes = ByteArray(0), outputName = "signed-extended.pdf",
+						newSignatureLevel = "PADES_BASELINE_LTA",
+					).right()
+
+			val vm = buildVm()
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+
+			val state = vm.state.value.shouldBeInstanceOf<TimestampDialogState.Ready>()
+			state.currentLevel shouldBe SignatureLevel.PADES_BASELINE_B
+			state.unavailableTypes shouldBe setOf(TimestampType.SIGNATURE_TIMESTAMP)
+			state.timestampType shouldBe TimestampType.ARCHIVAL_TIMESTAMP
+			vm.extend()
+			advanceUntilIdle()
+			parameters.captured.targetLevel shouldBe SignatureLevel.PADES_BASELINE_LTA
+		}
+	}
+
 	test("open reports unusable validation data without proposing a replacement that cannot exist") {
 		runTest(testDispatcher) {
 			coEvery { archivingRepository.getDocumentTimestampInfo(any(), any()) } returns DocumentTimestampInfo(

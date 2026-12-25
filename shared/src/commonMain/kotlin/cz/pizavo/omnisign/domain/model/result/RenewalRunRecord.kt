@@ -34,6 +34,10 @@ import kotlin.time.Instant
  *   can tell a newly terminal document from one it has already reported, and notify only about the
  *   former: a condition nobody can act on must be raised once, not every day for as long as the file
  *   sits in the job's globs.
+ * @property lostSignatures The lost signatures ([LostSignature]) found and reported in documents that
+ *   renewal goes on with, as their identifiers by the document's path, carried forward like
+ *   [unrecoverablePaths] so that each is reported once. Empty in a record written by a version that did
+ *   not have it.
  * @property errorDetails Errors from the most recent run, each naming its job: one per file that failed,
  *   and one per job whose configuration could not be used.
  * @property warnings Distinct user-friendly warning summaries emitted during the most recent run.
@@ -89,6 +93,7 @@ data class RenewalRunRecord(
     val lastStaleNotifiedAt: Instant? = null,
     val runStartedAt: Instant? = null,
     val consecutiveInterruptions: Int = 0,
+    val lostSignatures: Map<String, List<String>> = emptyMap(),
 ) {
 
     /**

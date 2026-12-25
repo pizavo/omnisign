@@ -40,6 +40,14 @@ validate, a **Loading trusted lists…** progress bar appears at the top of the 
 action waits until it finishes. The bar is indeterminate until the EU LOTL has been fetched and the
 member-state and custom lists are known, then becomes a determinate *"loaded of N"* bar.
 
+What a document holds decides how long checking it takes, and a document can be made so that checking
+it would take hours. OmniSign therefore spends at most 15 minutes of computing time on one document,
+not counting the time it waits for servers. When a document needs more, the panel shows the error *"The
+document takes too much computing time to check"* instead of a result. The Sign and Timestamp dialogs
+and the renewal of archived documents have the same limit. No ordinary document comes near it, so don't
+trust one that does. A signature made with a key that is only there to be slow, such as an RSA key above
+8192 bits, is not valid either. Certificate authorities issue no such keys.
+
 {/* Animated AVIF (`avis`): Docusaurus's markdown image pipeline cannot read its dimensions, so it stays raw JSX and reaches the enlarge overlay via ZoomableImage. */}
 <ZoomableImage src={useBaseUrl('/img/desktop/validation-refresh.avif')} alt="Refreshing the Signature panel to validate the document" />
 
@@ -240,11 +248,15 @@ or one of its algorithms is no longer accepted, it shows as `INDETERMINATE`, and
 
 When the document contains document-level timestamps — for example, the archival timestamps in a
 B-LTA file — a **Document Timestamps (N)** group lists each one with its indication, production
-time, qualification, TSA, and any errors or warnings. A timestamp, a signature timestamp included,
-whose chain ends at a trusted certificate with the **CA** role, which no trusted list trusts, shows
-as `INDETERMINATE` even when DSS passed it, and its errors say why. A timestamp whose TSA is
-anchored on the EU LOTL shows the yellow [EU-LOTL emblem](#eu-lotl-membership) in its header.
-Timestamps never show the off-LOTL alert: off-LOTL commercial TSAs are common and perfectly valid.
+time, qualification, TSA, and any errors or warnings. The qualification is **QTSA** for a qualified
+timestamp, **TSA** for another whose TSA is on a trusted list, and missing when no trusted list names
+its TSA. **Qualification Errors** say why it is no qualified one, for a signature timestamp too.
+
+A timestamp, a signature timestamp included, whose chain ends at a trusted certificate with the
+**CA** role, which no trusted list trusts, shows as `INDETERMINATE` even when DSS passed it, and its
+errors say why. A timestamp whose TSA is anchored on the EU LOTL shows the yellow
+[EU-LOTL emblem](#eu-lotl-membership) in its header. Timestamps never show the off-LOTL alert:
+off-LOTL commercial TSAs are common and perfectly valid.
 
 Like a signature's certificate, each timestamp carries a **View full certificate** link that opens
 [the full certificate view](#the-full-certificate-view) for the TSA's chain — where the TSA can be
@@ -279,6 +291,9 @@ format asks where to save the report; if it cannot be written there, a notice sa
 | XML — Simple Report          | `.xml`    | DSS simple report — concise per-signature summary in XML.                          |
 | XML — Diagnostic Data        | `.xml`    | Full low-level cryptographic evidence (certificates, revocation data, timestamps). |
 | XML — ETSI Validation Report | `.xml`    | ETSI TS 119 102-2 SVR — standardized interoperable validation report.              |
+
+The XML reports say whether the document complies with PDF/A only when it was validated under a
+[custom policy file](settings.mdx#policy--trust) that asks for that check.
 
 The suggested file name embeds the **source document** and the **report kind**, so the variants no
 longer overwrite one another (previously every XML format defaulted to `validation-report.xml`).
@@ -385,4 +400,23 @@ is preserved), since there is no LOTL to check membership against. This alert ne
   Settings → Validation → Trusted Lists.
 - *"The signing certificate does not have an expected key-usage!"* — the certificate lacks
   `nonRepudiation`. Common for S/MIME certificates.
+- *"Visual difference is detected on page(s) …"* — the pages named are not as they were when the
+  document was signed. Someone filled in a form field or changed a comment, for example, which leaves
+  the signature intact. The change can be one you don't see at once: a form field that holds another
+  value now but still shows the old one, whose text another program shows in white, or that is no
+  longer printed. A page is also named when a program saved it in another way without changing how it
+  looks. So compare the page with the document you signed or received. OmniSign doesn't notice a change in
+  the XFA part that some forms have, which Adobe's programs show instead of the pages.
+- *"The attachments of the document are not the same as when this signature or timestamp was made. …"* — a
+  file was attached to the document afterwards, or one was exchanged or removed, such as the data that
+  belong to an electronic invoice. The signature is intact, but it doesn't vouch for the attachments as
+  they are now, so take these from the document as it was signed. There is a warning like this for the
+  document's scripts too, and for whatever else it does by itself or when somebody clicks on it, which
+  can change what a program shows. A link that only leads somewhere is no such thing.
+- *"OmniSign could not compare the document with what was signed or timestamped, so it cannot tell
+  whether the document was changed afterwards."* — something was added to the file after this
+  signature or timestamp, and OmniSign could not find out what it does, for example because it is
+  damaged. The signature itself may be in order, but it counts as failed, because nobody knows whether
+  you see what was signed. Ask the sender for the document as it was signed. With a
+  [custom policy file](settings.mdx#policy--trust), the level of `PdfPageDifference` decides instead.
 

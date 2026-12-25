@@ -202,9 +202,10 @@ file is written only at that final step, cancelling it writes nothing.
 If you save over a file that is there, such as the document you signed, OmniSign writes the new one into
 a file beside it and then puts that file in its place in one step, so a save that fails, on a full disk
 for example, leaves the file there as it was. For that moment the disk holds both files, so it needs
-room for the new one beside the old. A file it cannot replace so, such as one with other names (hard
-links), is overwritten directly instead; if that fails part way, the error says that the file may now be
-incomplete.
+room for the new one beside the old. On Windows, a file marked as coming from the internet keeps that
+mark, by which some PDF readers open it in a protected view. A file it cannot replace so, such as one
+with other names (hard links), is overwritten directly instead; if that fails part way, the error says
+that the file may now be incomplete.
 
 ### Add to renewal job
 

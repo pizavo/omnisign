@@ -18,6 +18,7 @@ import java.nio.file.attribute.FileAttribute
 import java.nio.file.attribute.PosixFileAttributeView
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
+import java.nio.file.attribute.UserDefinedFileAttributeView
 import kotlin.io.path.createFile
 import kotlin.io.path.createParentDirectories
 import kotlin.io.path.deleteIfExists
@@ -43,6 +44,15 @@ private const val FILE_ATTRIBUTE_COMPRESSED: Int = 0x800
 private const val FILE_ATTRIBUTE_ENCRYPTED: Int = 0x4000
 
 /**
+ * The alternate data stream in which Windows keeps the zone a file came from, by which it and other programs tell a
+ * file from the internet, which they open in a protected view or warn of.
+ */
+private const val ZONE_IDENTIFIER: String = "Zone.Identifier"
+
+/** The most bytes of a [ZONE_IDENTIFIER] that a new file takes over, far more than Windows and browsers write. */
+private const val ZONE_IDENTIFIER_LIMIT: Int = 64 * 1024
+
+/**
  * The POSIX permissions a new file that is to replace another has until it gets those of the other: readable and
  * writable by its owner alone.
  */
@@ -61,13 +71,14 @@ private val OWNER_ONLY: FileAttribute<Set<PosixFilePermission>> = PosixFilePermi
  * written over the one it was made from, which may be its only copy, as the CLI does when its output is its input,
  * and the desktop app does when the user saves over the original. The new file shares the directory, so that the
  * move stays on one file system, has a short name, so that it fits wherever the file does, takes the owner, group
- * and permissions of the file it replaces, or on Windows its hidden and system flags, before a byte is written to it
- * ([createReplacement]), and is removed again when a step fails. Until the move, the disk holds both files, so a disk
- * without room for the new one beside the old fails the write, and the old one stays as it was. A file that Windows
- * keeps as a reparse point holding its data, as OneDrive and other cloud storage may keep theirs, is replaced as a
- * regular file is ([isWrittenInPlace]). A file the file system can neither describe nor let the process open, such as
- * an app execution alias on Windows, is taken for one that does not exist, so the new file is moved into its place
- * unless the system refuses that.
+ * and permissions of the file it replaces, or on Windows its hidden and system flags and the mark that it came from
+ * the internet, before a byte is written to it ([createReplacement]), and is removed again when a step fails. Other
+ * alternate data streams of the old file, and its extended attributes elsewhere, are lost with it. Until the move,
+ * the disk holds both files, so a disk without room for the new one beside the old fails the write, and the old one
+ * stays as it was. A file that Windows keeps as a reparse point holding its data, as OneDrive and other cloud
+ * storage may keep theirs, is replaced as a regular file is ([isWrittenInPlace]). A file the file system can neither
+ * describe nor let the process open, such as an app execution alias on Windows, is taken for one that does not
+ * exist, so the new file is moved into its place unless the system refuses that.
  *
  * Where no new file can stand in for the old one, the bytes are written into the file in place: into a device or
  * pipe, such as `/dev/null`, or anything else the file system cannot describe but lets the process open, such as
@@ -268,8 +279,9 @@ internal fun Path.newReplacement(replacing: Boolean): Path? {
  * Give this new file the attributes of [original] that a new file does not have: the owner, group and POSIX
  * permissions of [original] where its file system has POSIX permissions, and otherwise, where it has DOS flags, as
  * the file systems of Windows do, the hidden and system flags of [original] ([takeDosAttributesOf]), once this file
- * has the owner and access control list of [original] where the file system keeps those ([hasAclOf]). A file system
- * with none of them has nothing to keep.
+ * has the owner and access control list of [original] where the file system keeps those ([hasAclOf]). Where the file
+ * system has alternate data streams, this file takes the one that says where [original] came from as well
+ * ([takeZoneIdentifierOf]). A file system with none of them has nothing to keep.
  *
  * @return Whether this file now stands in for [original] unchanged, which it does not where the account may not give
  *   it the owner or group of [original], where it lacks the access control list of [original], where it is not
@@ -287,13 +299,35 @@ private fun Path.takeAttributesOf(original: Path): Boolean = try {
 			true
 		}
 		store.supportsFileAttributeView(AclFileAttributeView::class.java) && !hasAclOf(original) -> false
-		store.supportsFileAttributeView(DosFileAttributeView::class.java) -> takeDosAttributesOf(original)
+		store.supportsFileAttributeView(DosFileAttributeView::class.java) -> {
+			if (store.supportsFileAttributeView(UserDefinedFileAttributeView::class.java)) takeZoneIdentifierOf(original)
+			takeDosAttributesOf(original)
+		}
 		else -> true
 	}
 } catch (_: IOException) {
 	false
 } catch (_: UnsupportedOperationException) {
 	false
+}
+
+/**
+ * Give this new file the [ZONE_IDENTIFIER] of [original], where it has one, so that a document from the internet stays
+ * marked as such. Java reads and writes it as a user-defined attribute of the file, since a [Path] takes no name with
+ * a colon in it.
+ *
+ * Every other alternate data stream of [original] is left out, as what it says about the old contents need not hold
+ * for the new ones. A mark that cannot be read or written, or is longer than [ZONE_IDENTIFIER_LIMIT], is left out too:
+ * it is no reason to write the file in place, or not at all.
+ */
+private fun Path.takeZoneIdentifierOf(original: Path) {
+	val mark = ByteBuffer.allocate(ZONE_IDENTIFIER_LIMIT)
+	try {
+		original.fileAttributesView<UserDefinedFileAttributeView>().read(ZONE_IDENTIFIER, mark)
+		fileAttributesView<UserDefinedFileAttributeView>().write(ZONE_IDENTIFIER, mark.flip())
+	} catch (_: IOException) {
+		return
+	}
 }
 
 /**

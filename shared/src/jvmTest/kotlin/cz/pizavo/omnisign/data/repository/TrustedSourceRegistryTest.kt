@@ -50,6 +50,7 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.string.shouldStartWith
 import io.kotest.matchers.types.shouldBeInstanceOf
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
@@ -86,9 +87,13 @@ import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
  *
  * It also verifies that a custom list whose signing certificate cannot be read fails on its own:
  * composition goes on with the other sources and says why, warm-up and both refreshes count the
- * list as failed instead of throwing, and the reason is logged in one line, at WARN only when it
- * is new. No job is built for such a list, so these tests reach neither the network nor the
- * trusted-list cache.
+ * list as failed instead of throwing, and the reason is logged. No job is built for such a list, so
+ * these tests reach neither the network nor the trusted-list cache.
+ *
+ * It verifies that the reason a source could not be refreshed, be it the answer of a server, the cache, the
+ * signature, the content or the signing certificate, is logged in one line at WARN once for each refresh that
+ * fails, is what the hard refresh returns with the list's name, and holds no credentials. The warm-up that
+ * precedes a manual hard refresh logs it at DEBUG, so the log says it once.
  *
  * It verifies that a custom list configured with a signing certificate supplies trust only while
  * its signature verifies against that certificate, that the warning and the log say so when it
@@ -316,35 +321,50 @@ class TrustedSourceRegistryTest : FunSpec({
 		registry.hasIncompleteTrust() shouldBe true
 	}
 
-	test("the reason is logged in one line, at WARN once and at DEBUG while it stays the same") {
+	/** The lines among [events] that say why a source could not be refreshed. */
+	fun failureLines(events: List<ILoggingEvent>): List<ILoggingEvent> =
+		events.filter { it.formattedMessage.startsWith("Could not refresh ") }
+
+	/** The reason [failure] gives for the one custom list it reports, failing the test unless it reports one. */
+	fun failureReason(failure: TrustedListRefreshFailure?): String =
+		failure.shouldBeInstanceOf<TrustedListRefreshFailure.CustomList>().reason
+
+	test("every refresh that fails logs the reason in one line at WARN, and the hard refresh returns it") {
+		val missing = File(certDir, "missing.cer").path
+		val registry = TrustedSourceRegistry()
+		var failure: TrustedListRefreshFailure? = null
+
+		val events = eventsLoggedDuring {
+			registry.warmUp(useEuLotl = false, customTls = listOf(listWithSigningCert(missing)))
+			failure = registry.forceRefreshAll()
+			registry.refreshAll()
+		}
+
+		val reason = failureReason(failure)
+		reason shouldContain "its signing certificate $missing cannot be read: "
+		val lines = failureLines(events)
+		lines.map { it.level } shouldBe listOf(Level.WARN, Level.WARN, Level.WARN)
+		lines.forAll {
+			it.formattedMessage shouldBe "Could not refresh 'broken-tl' (https://tl.omnisign.test/tl.xml): $reason"
+			it.throwableProxy shouldBe null
+		}
+	}
+
+	test("a warm-up before a hard refresh leaves it to that refresh to log the reason at WARN") {
 		val missing = File(certDir, "missing.cer").path
 		val registry = TrustedSourceRegistry()
 
 		val events = eventsLoggedDuring {
-			registry.warmUp(useEuLotl = false, customTls = listOf(listWithSigningCert(missing)))
+			registry.warmUp(
+				useEuLotl = false,
+				customTls = listOf(listWithSigningCert(missing)),
+				beforeHardRefresh = true,
+			)
 			registry.forceRefreshAll()
-			registry.refreshAll()
 		}
 
-		val aboutCertificate = events.filter { it.formattedMessage.contains("signing certificate") }
-		aboutCertificate.map { it.level } shouldBe listOf(Level.WARN, Level.DEBUG, Level.DEBUG)
-		aboutCertificate.first().formattedMessage shouldContain "'broken-tl'"
-		aboutCertificate.first().formattedMessage shouldContain missing
-		aboutCertificate.forAll { it.throwableProxy shouldBe null }
-	}
-
-	test("a new reason is logged at WARN again") {
-		val path = File(certDir, "changing.cer").path
-		val registry = TrustedSourceRegistry()
-
-		val events = eventsLoggedDuring {
-			registry.warmUp(useEuLotl = false, customTls = listOf(listWithSigningCert(path)))
-			File(path).writeText("not a certificate")
-			registry.refreshAll()
-		}
-
-		events.filter { it.formattedMessage.contains("signing certificate") }.map { it.level } shouldBe
-			listOf(Level.WARN, Level.WARN)
+		failureLines(events).map { it.level } shouldBe listOf(Level.DEBUG, Level.WARN)
+		events.count { it.level == Level.WARN } shouldBe 1
 	}
 
 	val listDir = tempdir()
@@ -528,7 +548,7 @@ class TrustedSourceRegistryTest : FunSpec({
 		expectWarning(MessageKey.WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE, "not XML at all")
 	}
 
-	test("content that is no trusted list is logged once and supplies no trust, until it is a trusted list") {
+	test("content that is no trusted list is the reason that is logged, and supplies no trust until it is one") {
 		val listed = generateSelfSignedCert()
 		val url = listUrl("never-a-list.xml", "<html/>")
 		val config = customListConfig("never-a-list-tl", url, null)
@@ -542,8 +562,9 @@ class TrustedSourceRegistryTest : FunSpec({
 				"never-a-list-tl"
 		}
 		without.trustedCertSources.numberOfCertificates shouldBe 0
-		events.filter { it.formattedMessage.contains("could not be read as a trusted list") }
-			.map { it.level } shouldBe listOf(Level.WARN, Level.DEBUG, Level.DEBUG)
+		val aboutContent = events.filter { it.formattedMessage.contains("could not be read as a trusted list") }
+		aboutContent.map { it.level } shouldBe listOf(Level.WARN, Level.WARN, Level.WARN)
+		aboutContent shouldBe failureLines(events)
 
 		listUrl("never-a-list.xml", compiledList(listed))
 		registry.forceRefreshAll().shouldBeNull()
@@ -613,7 +634,7 @@ class TrustedSourceRegistryTest : FunSpec({
 		cv.trustedCertSources.numberOfCertificates shouldBe 0
 	}
 
-	test("a list whose signature cannot be verified is logged at WARN once and at DEBUG while that stays so") {
+	test("a custom list whose signature cannot be verified has that as the reason that is logged") {
 		val impostor = generateKeyPair()
 		val url = listUrl(
 			"logged.xml",
@@ -621,16 +642,91 @@ class TrustedSourceRegistryTest : FunSpec({
 		)
 		val list = CustomTrustedListConfig("logged-tl", url, derFile("logged-signer.der", generateSelfSignedCert()))
 		val registry = isolatedRegistry()
+		var failure: TrustedListRefreshFailure? = null
 
 		val events = eventsLoggedDuring {
 			registry.warmUp(useEuLotl = false, customTls = listOf(list))
 			registry.refreshAll()
-			registry.forceRefreshAll()
+			failure = registry.forceRefreshAll()
 		}
 
 		val aboutSignature = events.filter { it.formattedMessage.contains("signature could not be verified") }
-		aboutSignature.map { it.level } shouldBe listOf(Level.WARN, Level.DEBUG, Level.DEBUG)
+		aboutSignature.map { it.level } shouldBe listOf(Level.WARN, Level.WARN, Level.WARN)
+		aboutSignature shouldBe failureLines(events)
 		aboutSignature.first().formattedMessage shouldContain url
+		failureReason(failure) shouldStartWith "its signature could not be verified (INDETERMINATE"
+	}
+
+	test("a list that is not signed at all has another reason than one signed with another key") {
+		val url = listUrl("logged-unsigned.xml", compiledList(generateSelfSignedCert()))
+		val list = CustomTrustedListConfig("unsigned-tl", url, derFile("logged-any.der", generateSelfSignedCert()))
+		val registry = isolatedRegistry()
+		registry.warmUp(useEuLotl = false, customTls = listOf(list))
+
+		failureReason(registry.forceRefreshAll()) shouldBe
+			"its signature could not be verified (Number of signatures must be equal to 1 (currently : 0))"
+	}
+
+	/** Run [block] with the port of a server on the loopback interface that answers with [status], and stop it. */
+	fun whileServerAnswers(status: Int, block: (Int) -> Unit) {
+		val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+			createContext("/") { exchange ->
+				exchange.sendResponseHeaders(status, -1)
+				exchange.close()
+			}
+			start()
+		}
+		try {
+			block(server.address.port)
+		} finally {
+			server.stop(0)
+		}
+	}
+
+	test("the answer of a server that refuses a list is the reason, without the access key in its address") {
+		whileServerAnswers(404) { port ->
+			val list = CustomTrustedListConfig("gone-tl", "http://127.0.0.1:$port/tl.xml?key=token", null)
+			val registry = isolatedRegistry()
+			var failure: TrustedListRefreshFailure? = null
+
+			val events = eventsLoggedDuring {
+				registry.warmUp(useEuLotl = false, customTls = listOf(list), beforeHardRefresh = true)
+				failure = registry.forceRefreshAll()
+			}
+
+			val reason = failureReason(failure)
+			reason shouldContain "404"
+			reason shouldContain "http://127.0.0.1:$port/tl.xml?..."
+			events.filter { it.level == Level.WARN }.map { it.formattedMessage } shouldBe
+				listOf("Could not refresh 'gone-tl' (http://127.0.0.1:$port/tl.xml?...): $reason")
+			events.forAll { it.formattedMessage shouldNotContain "token" }
+		}
+	}
+
+	test("each of several lists that could not be refreshed has a reason of its own") {
+		whileServerAnswers(503) { port ->
+			val missing = File(certDir, "missing.cer").path
+			val refused = CustomTrustedListConfig("refused-tl", "http://127.0.0.1:$port/tl.xml", null)
+			val registry = isolatedRegistry()
+			registry.warmUp(useEuLotl = false, customTls = listOf(refused, listWithSigningCert(missing)))
+
+			val lists = registry.forceRefreshAll().shouldBeInstanceOf<TrustedListRefreshFailure.Multiple>().lists
+
+			lists.map { it.name } shouldContainExactlyInAnyOrder listOf("refused-tl", "broken-tl")
+			lists.single { it.name == "refused-tl" }.reason shouldContain "503"
+			lists.single { it.name == "broken-tl" }.reason shouldContain missing
+		}
+	}
+
+	test("an address that answers with no trusted list any more is the reason, though the last copy is used") {
+		val url = listUrl("replaced.xml", compiledList(generateSelfSignedCert()))
+		val registry = isolatedRegistry()
+		registry.warmUp(useEuLotl = false, customTls = listOf(CustomTrustedListConfig("replaced-tl", url, null)))
+
+		listUrl("replaced.xml", "<html/>")
+
+		failureReason(registry.forceRefreshAll()) shouldBe
+			"What was downloaded is no trusted list, so the last copy of the list is kept: $url"
 	}
 
 	/** The certificates [registry] supplies to an operation that uses [config]. */
@@ -857,7 +953,9 @@ class TrustedSourceRegistryTest : FunSpec({
 
 		listUrl("uncached.xml", compiledList(second))
 		whileIrreplaceable(cacheDir.listFiles().orEmpty().single()) {
-			failedListName(registry.forceRefreshAll()) shouldBe "uncached-tl"
+			val failure = registry.forceRefreshAll()
+			failedListName(failure) shouldBe "uncached-tl"
+			failureReason(failure) shouldStartWith "The new trusted list could not be cached ("
 			registry.refreshAll()
 		}
 		val cv = CommonCertificateVerifier()

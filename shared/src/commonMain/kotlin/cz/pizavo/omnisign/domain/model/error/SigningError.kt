@@ -99,6 +99,16 @@ sealed interface SigningError : OperationError, LocalizableError {
 	) : SigningError
 
 	/**
+	 * The document would take up more memory than one document may, for what it unpacks to or for the
+	 * number of its objects, so it was not signed.
+	 */
+	data class OversizedDocument(
+		override val text: LocalizableText,
+		override val details: String? = null,
+		override val cause: Throwable? = null,
+	) : SigningError
+
+	/**
 	 * The input PDF is encrypted or password-protected, so it cannot be signed without supplying its
 	 * password — which is out of scope for the signing flow.
 	 */
@@ -118,7 +128,22 @@ sealed interface SigningError : OperationError, LocalizableError {
 		override val cause: Throwable? = null,
 	) : SigningError
 
+	/**
+	 * Checking what the document to sign already holds takes more computing time than one document may, so it was
+	 * stopped. The document is at fault: it holds far more certificates, revocation data, signatures or references
+	 * than an honest one does.
+	 */
+	data class DocumentTooCostly(
+		override val text: LocalizableText,
+		override val details: String? = null,
+		override val cause: Throwable? = null,
+	) : SigningError
+
 	companion object {
+
+		/** Checking what the document to sign already holds takes more computing time than one document may. */
+		fun documentTooCostly(details: String? = null, cause: Throwable? = null): DocumentTooCostly =
+			DocumentTooCostly(LocalizableText.of(MessageKey.DOCUMENT_TOO_COSTLY), details, cause)
 
 		/** Token discovery failed unexpectedly. */
 		fun discoverTokensFailed(details: String? = null, cause: Throwable? = null): TokenAccessError =
@@ -247,6 +272,10 @@ sealed interface SigningError : OperationError, LocalizableError {
 		/** The signing operation failed for an unclassified reason. */
 		fun signingFailed(details: String? = null, cause: Throwable? = null): SigningFailed =
 			SigningFailed(LocalizableText.of(MessageKey.SIGNING_SIGNING_FAILED), details, cause)
+
+		/** The document would take up more memory than one document may. */
+		fun unpacksTooLarge(): OversizedDocument =
+			OversizedDocument(LocalizableText.of(MessageKey.DOCUMENT_UNPACKS_TOO_LARGE))
 
 		/** The input is not a valid PDF or could not be parsed. */
 		fun malformedDocument(details: String? = null, cause: Throwable? = null): MalformedDocument =

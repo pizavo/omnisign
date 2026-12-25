@@ -35,10 +35,11 @@ import kotlin.time.Clock
  *    broken when the policy was written, so the stricter
  *    [AlgorithmConstraintsConfig.expirationLevel] determines the outcome.
  *
- * In both cases [AlgorithmConstraintLevel.FAIL] maps to [AlgorithmStatus.EXPIRED_FAIL];
- * any other level maps to [AlgorithmStatus.EXPIRED_WARN]. A level the configuration leaves
- * unset, as [cz.pizavo.omnisign.domain.model.config.ResolvedConfig] leaves one no layer sets,
- * is the one in [AlgorithmConstraintsConfig.DEFAULT], the default ETSI policy's.
+ * In both cases [AlgorithmConstraintLevel.FAIL] maps to [AlgorithmStatus.EXPIRED_FAIL],
+ * [AlgorithmConstraintLevel.WARN] to [AlgorithmStatus.EXPIRED_WARN], and the levels below it to
+ * [AlgorithmStatus.EXPIRED_SILENT]. A level the configuration leaves unset, as
+ * [cz.pizavo.omnisign.domain.model.config.ResolvedConfig] leaves one no layer sets, is the one in
+ * [AlgorithmConstraintsConfig.DEFAULT], the default ETSI policy's.
  */
 class AlgorithmExpirationChecker {
 	
@@ -76,8 +77,11 @@ class AlgorithmExpirationChecker {
 			config.expirationLevelAfterUpdate ?: AlgorithmConstraintsConfig.DEFAULT.expirationLevelAfterUpdate!!
 		else
 			config.expirationLevel ?: AlgorithmConstraintsConfig.DEFAULT.expirationLevel!!
-		return if (level == AlgorithmConstraintLevel.FAIL) AlgorithmStatus.EXPIRED_FAIL
-		else AlgorithmStatus.EXPIRED_WARN
+		return when (level) {
+			AlgorithmConstraintLevel.FAIL -> AlgorithmStatus.EXPIRED_FAIL
+			AlgorithmConstraintLevel.WARN -> AlgorithmStatus.EXPIRED_WARN
+			AlgorithmConstraintLevel.INFORM, AlgorithmConstraintLevel.IGNORE -> AlgorithmStatus.EXPIRED_SILENT
+		}
 	}
 	
 	/**
