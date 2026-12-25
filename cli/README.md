@@ -346,13 +346,13 @@ omnisign sign -f <input> -o <output> (-c <alias> | --keystore <file>) [options]
 | `--allow-expired-certificate` | Allow signing with an expired certificate (such signatures fail validation)                  |
 | `--profile <name>`            | Use a named configuration profile for this operation; one that does not exist is refused     |
 | `--visible`                   | Add a visible signature appearance                                                           |
-| `--vis-page <n>`              | Page for the visible signature (default: `1`)                                                |
-| `--vis-x <n>`                 | X position in PDF user units (required with `--visible`)                                     |
-| `--vis-y <n>`                 | Y position in PDF user units (required with `--visible`)                                     |
-| `--vis-width <n>`             | Width in PDF user units (required with `--visible`)                                          |
-| `--vis-height <n>`            | Height in PDF user units (required with `--visible`)                                         |
-| `--vis-text <text>`           | Custom text inside the visible signature                                                     |
-| `--vis-image <path>`          | Path to an image for the visible signature                                                   |
+| `--vis-page <n>`              | Page for the visible signature, from 1 to the number of pages (default: `1`)                 |
+| `--vis-x <n>`                 | Distance from the left edge of the page as it is shown, in PDF user units (required with `--visible`) |
+| `--vis-y <n>`                 | Distance from the top edge of the page as it is shown, in PDF user units (required with `--visible`) |
+| `--vis-width <n>`             | Width in PDF user units, or `0` for that of the text or image (required with `--visible`)    |
+| `--vis-height <n>`            | Height in PDF user units, or `0` for that of the text or image (required with `--visible`)   |
+| `--vis-text <text>`           | Custom text inside the visible signature, in Latin, Greek or Cyrillic letters                |
+| `--vis-image <path>`          | Path to a PNG or JPEG image for the visible signature                                        |
 
 Supports all [config overrides](#config-overrides).
 

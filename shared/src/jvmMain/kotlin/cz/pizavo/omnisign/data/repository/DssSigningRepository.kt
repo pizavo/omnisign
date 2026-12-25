@@ -28,7 +28,6 @@ import cz.pizavo.omnisign.domain.model.error.OperationError
 import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.error.localizableText
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
-import cz.pizavo.omnisign.domain.model.parameters.VisibleSignatureParameters
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.SigningResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
@@ -45,7 +44,6 @@ import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.model.SignatureValue
 import eu.europa.esig.dss.model.ToBeSigned
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
-import eu.europa.esig.dss.pades.SignatureImageParameters
 import eu.europa.esig.dss.pades.signature.PAdESService
 import eu.europa.esig.dss.spi.DSSPKUtils
 import eu.europa.esig.dss.spi.validation.CertificateVerifier
@@ -61,7 +59,6 @@ import java.io.File
 import java.security.PublicKey
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Clock
-import kotlin.time.Instant
 import eu.europa.esig.dss.enumerations.EncryptionAlgorithm as DssEncryptionAlgorithm
 import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
 
@@ -258,6 +255,9 @@ class DssSigningRepository(
 			}
 
 			val anchors = trustStore.resolve(TrustScope.of(resolvedConfig.profileName)).getOrElse { return it.left() }
+			parameters.visibleSignature?.let { look ->
+				visibleSignatureImage(document, look, Clock.System.now()).onLeft { return it.left() }
+			}
 
 			val keyResult = if (parameters.keystoreFile != null) {
 				resolveKeyFromKeystore(parameters)
@@ -303,6 +303,14 @@ class DssSigningRepository(
 				val signatureParams = buildSignatureParameters(
 					privateKey, signatureAlgorithm, dssSignatureLevel, parameters, tsaHashAlgorithm,
 				)
+				parameters.visibleSignature?.let { look ->
+					signatureParams.imageParameters = visibleSignatureImage(
+						document,
+						look,
+						signatureParams.bLevel().signingDate.toKotlinInstant(),
+						extractSubjectCN(privateKey.certificate.certificate.subjectX500Principal),
+					).getOrElse { return it.left() }
+				}
 				if (resolvedConfig.validation.checkRevocation != false) {
 					signingChainRevocation(signatureParams, verifier)?.let { return certificateRevokedError(it).left() }
 				}
@@ -1506,10 +1514,9 @@ class DssSigningRepository(
 	
 	/**
 	 * Build [PAdESSignatureParameters] that sign with [signatureAlgorithm] at [dssLevel], with the
-	 * key in [privateKey] and the reason, location, contact and appearance in [parameters]. A box
-	 * given neither text nor an image names the signer and shows the signing time these parameters
-	 * claim, as [visibleSignatureText] describes. The timestamps they request digest with
-	 * [timestampHashAlgorithm], or with DSS's default when it is `null` and no timestamp server is set.
+	 * key in [privateKey] and the reason, location and contact in [parameters]. The timestamps they
+	 * request digest with [timestampHashAlgorithm], or with DSS's default when it is `null` and no
+	 * timestamp server is set.
 	 *
 	 * The signing certificate is set before the algorithms: setting it resets the encryption
 	 * algorithm to the one the certificate's key implies, which would undo a choice such as RSA-PSS
@@ -1535,13 +1542,6 @@ class DssSigningRepository(
 		parameters.reason?.let { reason = it }
 		parameters.location?.let { location = it }
 		parameters.contactInfo?.let { contactInfo = it }
-		parameters.visibleSignature?.let {
-			imageParameters = buildImageParameters(
-				it,
-				extractSubjectCN(privateKey.certificate.certificate.subjectX500Principal),
-				bLevel().signingDate.toKotlinInstant(),
-			)
-		}
 	}
 
 	/**
@@ -1772,33 +1772,6 @@ class DssSigningRepository(
 		DssSignatureLevel.PAdES_BASELINE_B -> BARE_SIGNATURE_CONTENT_SIZE
 		else -> TIMESTAMPED_CONTENT_SIZE
 	}
-	
-	/**
-	 * Build DSS [SignatureImageParameters] from our domain [VisibleSignatureParameters], with the
-	 * text [visibleSignatureText] gives a signature by [signerName] at [signingDate].
-	 *
-	 * @param vsp The appearance the signature was asked for.
-	 * @param signerName The name a box without text or image gives the signer.
-	 * @param signingDate The signing time the signature claims, which such a box shows.
-	 */
-	private fun buildImageParameters(
-		vsp: VisibleSignatureParameters,
-		signerName: String,
-		signingDate: Instant,
-	): SignatureImageParameters =
-		SignatureImageParameters().apply {
-			fieldParameters.page = vsp.page
-			fieldParameters.originX = vsp.x
-			fieldParameters.originY = vsp.y
-			fieldParameters.width = vsp.width
-			fieldParameters.height = vsp.height
-			
-			visibleSignatureText(vsp, signerName, signingDate)?.let { textParameters = it }
-			vsp.imagePath?.let { path ->
-				val imgBytes = File(path).readBytes()
-				image = InMemoryDocument(imgBytes)
-			}
-		}
 	
 	/**
 	 * An identifier for a signature that [readCreatedSignature] could not read back out of the

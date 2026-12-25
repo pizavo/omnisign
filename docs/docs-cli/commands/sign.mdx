@@ -26,13 +26,13 @@ omnisign sign -f <input> -o <output> (-c <alias> | --keystore <file>) [options]
 | `--allow-expired-certificate` | Sign even if the signing certificate has expired. **Such signatures fail validation.** Env: `OMNISIGN_SIGN_ALLOW_EXPIRED_CERTIFICATE` |
 | `--profile <name>`          | Use a named configuration profile for this operation; one that does not exist is refused |
 | `--visible`                 | Add a visible signature appearance                                  |
-| `--vis-page <n>`            | Page for the visible signature (default: `1`)                       |
-| `--vis-x <n>`               | Distance of the box's left edge from the page's left edge, in PDF user units (required with `--visible`) |
-| `--vis-y <n>`               | Distance of the box's top edge from the page's top edge, in PDF user units (required with `--visible`) |
-| `--vis-width <n>`           | Width in PDF user units (required with `--visible`)                 |
-| `--vis-height <n>`          | Height in PDF user units (required with `--visible`)                |
-| `--vis-text <text>`         | Text inside the visible signature (default: who signed and when, unless `--vis-image` is given) |
-| `--vis-image <path>`        | Path to an image for the visible signature                          |
+| `--vis-page <n>`            | Page for the visible signature, from 1 to the number of pages (default: `1`) |
+| `--vis-x <n>`               | Distance of the box's left edge from the left edge of the page as it is shown, in PDF user units (required with `--visible`) |
+| `--vis-y <n>`               | Distance of the box's top edge from the top edge of the page as it is shown, in PDF user units (required with `--visible`) |
+| `--vis-width <n>`           | Width in PDF user units, or `0` for the width of the text or the image (required with `--visible`) |
+| `--vis-height <n>`          | Height in PDF user units, or `0` for the height of the text or the image (required with `--visible`) |
+| `--vis-text <text>`         | Text inside the visible signature, in Latin, Greek or Cyrillic letters (default: who signed and when, unless `--vis-image` is given) |
+| `--vis-image <path>`        | Path to a PNG or JPEG image for the visible signature               |
 
 All [config overrides](../configuration/config-overrides) are supported.
 
@@ -163,12 +163,23 @@ page's top-left corner, so `--vis-y` counts down from the top of the page, where
 usually count up from the bottom: on an A4 page, which is 842 units high, `--vis-y 700` with
 `--vis-height 50` puts the box near the bottom.
 
+The page counts as your PDF viewer shows it. On a page that is turned or cut to a part of itself, as
+scanners and other programs leave them, the position is still measured from the corner you see, and
+the text and the image are upright there.
+
 `--vis-text` sets the text inside the box, and `--vis-image` an image, such as a logo. Without
 either, the box says who signed and when: "Digitally signed by" and the common name of the
 signing certificate's subject, then "Date:" and the signing time, in ISO 8601 with the UTC
-offset of the computer that signs, sized to fill the box. The box's font has no Greek, Chinese,
-Arabic or Hebrew letters, so a name written in them is left out, and the box says only
+offset of the computer that signs, sized to fill the box. The font of that label has no Greek,
+Chinese, Arabic or Hebrew letters, so a name written in them is left out, and the box says only
 "Digitally signed".
+
+`sign` checks all of this before it opens the token or asks for a PIN, and refuses a signature it
+could not draw with an error that names the option at fault. The box has to lie on a page the
+document has, and must not cover a link, a form field, a note or another signature. A box with text
+has to be more than 10 units wide and high. `--vis-text` may hold Latin, Greek and Cyrillic letters,
+digits, common signs and line breaks. It is always drawn 12 units high, and what does not fit into the
+box is cut off, so give `--vis-width 0 --vis-height 0` for a box as large as the text.
 
 ## JSON output
 

@@ -689,7 +689,8 @@ class DssServiceFactory(
 	 * says what the comparison finds, so [DssValidationRepository] alone sets another, which draws
 	 * nothing: [PageComparison][cz.pizavo.omnisign.data.pdf.PageComparison].
 	 *
-	 * What DSS finds changed in the objects of a document goes through an [ObjectChangesFilter].
+	 * What DSS finds changed in the objects of a document goes through an [ObjectChangesFilter], and where it puts a
+	 * visible signature through a [RoundingPositionChecker].
 	 */
 	fun buildPdfObjectFactory(): PdfBoxNativeObjectFactory =
 		WorkCheckingPdfObjectFactory().apply {
@@ -697,6 +698,7 @@ class DssServiceFactory(
 				PdfMemoryUsageSetting.mixed(MEMORY_LIMIT_BYTES, TEMP_FILE_LIMIT_BYTES)
 			)
 			setPdfPermissionsChecker(SignatureRestrictionChecker())
+			setPdfSignatureFieldPositionChecker(RoundingPositionChecker())
 			setPdfDifferencesFinder(
 				DefaultPdfDifferencesFinder().apply { setMaximalPagesAmountForVisualComparison(0) }
 			)
