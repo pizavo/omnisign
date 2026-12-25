@@ -2074,6 +2074,53 @@ class SigningViewModelTest : FunSpec({
 		}
 	}
 
+	test("auto-refresh clears the selection when another certificate is listed under its alias") {
+		runTest(testDispatcher) {
+			val flow = MutableStateFlow(false)
+			val localTokenService = mockk<TokenService>().also { every { it.discoveryRunning } returns flow }
+			val chosen = sampleCert.copy(fingerprint = "aa")
+			val other = sampleCert.copy(fingerprint = "bb")
+			coEvery { signingRepository.listAvailableCertificates(false) } returns
+					CertificateDiscoveryResult(certificates = listOf(chosen)).right() andThen
+					CertificateDiscoveryResult(certificates = listOf(chosen)).right() andThen
+					CertificateDiscoveryResult(certificates = listOf(other)).right()
+
+			val vm = SigningViewModel(signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository, localTokenService, ioDispatcher = testDispatcher)
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.updateState { it.copy(selectedAlias = "test-cert") }
+
+			for (expected in listOf("test-cert", null)) {
+				flow.value = true
+				advanceUntilIdle()
+				flow.value = false
+				advanceUntilIdle()
+				vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>().selectedAlias shouldBe expected
+			}
+		}
+	}
+
+	test("a dialog opened again selects the certificate used last, but no other one listed under its alias") {
+		runTest(testDispatcher) {
+			val chosen = sampleCert.copy(fingerprint = "aa")
+			val other = sampleCert.copy(fingerprint = "bb")
+			coEvery { signingRepository.listAvailableCertificates(false) } returnsMany
+					listOf(chosen, chosen, other).map { CertificateDiscoveryResult(certificates = listOf(it)).right() }
+
+			val vm = newViewModel()
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.updateState { it.copy(selectedAlias = "test-cert") }
+
+			for (expected in listOf("test-cert", null)) {
+				vm.dismiss()
+				vm.open(sampleDoc())
+				advanceUntilIdle()
+				vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>().selectedAlias shouldBe expected
+			}
+		}
+	}
+
 	test("auto-refresh clears selectedAlias when the alias vanishes from the refreshed list") {
 		runTest(testDispatcher) {
 			val flow = MutableStateFlow(false)

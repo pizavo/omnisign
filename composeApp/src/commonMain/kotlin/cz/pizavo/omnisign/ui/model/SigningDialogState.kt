@@ -90,7 +90,7 @@ sealed interface SigningDialogState {
 	 *   which on returning to the form from signing catches up on a cycle that ended meanwhile. The UI
 	 *   binds a small inline indicator to this flag. The re-fetched list keeps the certificates of
 	 *   [importedKeystores] and of the [unlockedTokens] still present, and the current [selectedAlias]
-	 *   when it is still listed.
+	 *   when the same certificate is still listed under it.
 	 */
 	data class Ready(
 		val certificates: List<AvailableCertificateInfo> = emptyList(),

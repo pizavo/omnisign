@@ -9,6 +9,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.TokenType
 import cz.pizavo.omnisign.domain.model.error.localizableText
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
 import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
+import cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.TokenDiscoveryWarning
 import cz.pizavo.omnisign.domain.repository.signingCertificateOrder
@@ -61,7 +62,7 @@ import omnisign.composeapp.generated.resources.signing_show_diagnostic_info
  * never flashes back in the gap.  The re-fetch is silent (non-prompting), keeps the
  * certificates of the tokens unlocked and the files imported in the form, which it cannot
  * list itself, and preserves selection: the current [SigningDialogState.Ready.selectedAlias]
- * is kept when the alias is still present in the refreshed list, otherwise it is cleared.
+ * is kept when the refreshed list still holds the same certificate under it, otherwise it is cleared.
  * A cycle that ends while the form is put aside for signing is caught up on once the user
  * returns to the form, by cancelling the save or aborting after a revocation warning.
  *
@@ -153,15 +154,15 @@ class SigningViewModel(
 	val pendingOutputBytes: ByteArray? get() = pendingSignature?.outputBytes
 
 	/**
-	 * Last user-selected certificate alias from a previous dialog session.
+	 * Last user-selected certificate from a previous dialog session.
 	 *
-	 * When [open] runs, this is restored as the initial [SigningDialogState.Ready.selectedAlias]
-	 * if the alias still appears in the freshly fetched certificate list — saving the user a
+	 * When [open] runs, its alias is restored as the initial [SigningDialogState.Ready.selectedAlias]
+	 * if the freshly fetched certificate list still holds it ([aliasIn]) — saving the user a
 	 * click in the common case of re-signing with the same certificate they used last time.
 	 * Cleared via [updateState] writes (so manual deselection sticks) and re-set every time
-	 * the user picks an alias before the dialog dismisses.
+	 * the user picks a certificate before the dialog dismisses.
 	 */
-	private var lastSelectedAlias: String? = null
+	private var lastSelected: AvailableCertificateInfo? = null
 
 	/**
 	 * `true` while a user-initiated [rescan] is pending its follow-up cert-list refresh.
@@ -292,8 +293,7 @@ class SigningViewModel(
 							val addArchTs = allowTimestamping && level == SignatureLevel.PADES_BASELINE_LTA
 
 							val sourceName = document.filePath ?: document.name
-							val restoredAlias = lastSelectedAlias
-								?.takeIf { alias -> discovery.certificates.any { it.alias == alias } }
+							val restoredAlias = lastSelected?.aliasIn(discovery.certificates)
 							val ready = SigningDialogState.Ready(
 								certificates = discovery.certificates,
 								tokenWarnings = discovery.tokenWarnings,
@@ -330,7 +330,7 @@ class SigningViewModel(
 		_state.update { current ->
 			if (current is SigningDialogState.Ready) {
 				val transformed = transform(current)
-				lastSelectedAlias = transformed.selectedAlias
+				lastSelected = transformed.selected
 				transformed
 			} else {
 				current
@@ -500,7 +500,7 @@ class SigningViewModel(
 
 		viewModelScope.launch {
 			withContext(ioDispatcher) {
-				val selected = ready.certificates.firstOrNull { it.alias == ready.selectedAlias }
+				val selected = ready.selected
 				val parameters = SigningParameters(
 					inputBytes = document.data,
 					inputName = document.name,
@@ -868,8 +868,9 @@ class SigningViewModel(
 
 	/**
 	 * Re-fetch the certificate list and merge it into the current [SigningDialogState.Ready]
-	 * state, preserving [SigningDialogState.Ready.selectedAlias] when the same alias is still
-	 * present in the refreshed list (otherwise clearing it).
+	 * state, preserving [SigningDialogState.Ready.selectedAlias] when the refreshed list still holds the
+	 * same certificate under it (otherwise clearing it, so that the user chooses again and does not sign
+	 * with another certificate that has taken over the alias).
 	 *
 	 * The refresh does not log in, so it lists a token unlocked with [unlockToken] as locked again
 	 * once the session the unlock opened has closed (until then it lists that session's certificates),
@@ -919,18 +920,28 @@ class SigningViewModel(
 				val keptAliases = kept.mapTo(HashSet()) { it.alias }
 				val certificates = (discovery.certificates.filterNot { it.alias in keptAliases } + kept)
 					.sortedWith(signingCertificateOrder)
-				val listedAliases = certificates.mapTo(HashSet()) { it.alias }
 				current.copy(
 					certificates = certificates,
 					tokenWarnings = discovery.tokenWarnings,
 					lockedTokens = discovery.lockedTokens.filterNot { it.tokenId in unlocked.values },
 					unlockedTokens = unlocked,
-					selectedAlias = current.selectedAlias?.takeIf { it in listedAliases },
+					selectedAlias = current.selected?.aliasIn(certificates),
 				)
 			} else current
 		}
 		if (shown !is SigningDialogState.Ready) refreshMissed = true
 	}
+
+	/** The certificate selected in the form, or `null` when there is none. */
+	private val SigningDialogState.Ready.selected: AvailableCertificateInfo?
+		get() = certificates.firstOrNull { it.alias == selectedAlias }
+
+	/**
+	 * The alias of this certificate when [certificates] hold it, and `null` when they do not, or when another
+	 * certificate has its alias now. In the web app, which is told no fingerprints, the alias alone decides.
+	 */
+	private fun AvailableCertificateInfo.aliasIn(certificates: List<AvailableCertificateInfo>): String? =
+		alias.takeIf { certificates.any { it.alias == alias && it.fingerprint == fingerprint } }
 
 	/**
 	 * Populate [_pendingRenewalOffer] when the user opted in to renewal job assignment and no

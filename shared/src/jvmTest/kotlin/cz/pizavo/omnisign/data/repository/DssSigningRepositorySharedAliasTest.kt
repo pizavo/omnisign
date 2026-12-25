@@ -284,6 +284,17 @@ class DssSigningRepositorySharedAliasTest : FunSpec({
 		hidden.closed shouldBe 1
 	}
 
+	test("a hidden certificate of the slot a request names does not sign for the one listed in that slot") {
+		val dual = card.copy(severalSlots = true)
+		coEvery { tokenService.listCertificatesNoLogin(dual) } returns listing(second to 2L).right()
+		val hidden = CardConnection(listOf(first))
+		opens(dual.copy(pkcs11SlotId = 2L), hidden)
+
+		repository(dual, pin = storedPin.value).sign(shared, slotId = 2L).shouldBeLeft() shouldBe notUnique
+
+		hidden.closed shouldBe 1
+	}
+
 	for (slotId in listOf(null, 1L)) {
 		test("a certificate hidden until the login does not sign for the one listed, chosen in slot $slotId") {
 			coEvery { tokenService.listCertificatesNoLogin(card) } returns listing(second to 1L).right()
