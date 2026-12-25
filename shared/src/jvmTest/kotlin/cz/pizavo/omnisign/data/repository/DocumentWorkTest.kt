@@ -7,8 +7,12 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.kotest.matchers.types.shouldBeSameInstanceAs
+import kotlinx.coroutines.CoroutineName
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.withContext
 import org.bouncycastle.asn1.DERUTF8String
 import org.bouncycastle.jce.provider.BouncyCastleProvider
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.io.encoding.Base64
@@ -69,6 +73,51 @@ class DocumentWorkTest : FunSpec({
 		clock.time += 100.seconds
 		shouldThrow<DocumentTooCostlyError> {
 			work.run {
+				clock.time += 1.nanoseconds
+				work.check()
+			}
+		}
+	}
+
+	test("what an operation computes counts on every thread that runs a part of it, and nothing else those do") {
+		val times = ThreadLocal.withInitial { Duration.ZERO }
+
+		/** Let the current thread use [time], as its own clock shows it. */
+		fun compute(time: Duration) = times.set(times.get() + time)
+
+		Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { other ->
+			val work = work { times.get() }
+			val refusal = shouldThrow<DocumentTooCostlyError> {
+				work.during {
+					compute(3.seconds)
+					withContext(other) { compute(4.seconds) }
+					other.executor.execute { compute(100.seconds) }
+					withContext(other) { DocumentWork.current() shouldBeSameInstanceAs work }
+					compute(3.seconds - 1.nanoseconds)
+					work.check()
+					compute(1.nanoseconds)
+					work.check()
+				}
+			}
+
+			refusal.message shouldContain "10s"
+			compute(100.seconds)
+			withContext(other) { DocumentWork.current().shouldBeNull() }
+		}
+	}
+
+	test("the work that enters a thread twice counts its time once") {
+		val clock = WorkClock()
+		val work = work(clock)
+
+		work.during {
+			work.during { clock.time += 6.seconds }
+			clock.time += 4.seconds - 1.nanoseconds
+			work.check()
+			withContext(CoroutineName("the same thread")) { work.check() }
+		}
+		shouldThrow<DocumentTooCostlyError> {
+			work.during {
 				clock.time += 1.nanoseconds
 				work.check()
 			}

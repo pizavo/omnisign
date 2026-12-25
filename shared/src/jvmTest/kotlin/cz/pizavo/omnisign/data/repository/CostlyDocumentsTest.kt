@@ -130,6 +130,7 @@ class CostlyDocumentsTest : FunSpec({
 	val refusedBeforehand = listOf(
 		Triple("a name of accents", costly.holderNamed("a" + "\u0301".repeat(10_000)), operations.keys),
 		Triple("a certificate with many extensions", costly.extensions(500), operations.keys),
+		Triple("a serial number longer than any key", costly.serialNumber(2_049), operations.keys),
 		Triple("a signature with many references", costly.certificateReferences(500, 1), operations.keys),
 		Triple("a chain that allows any policy twice each time", costly.policies(17, 2), operations.keys - "extension"),
 		Triple("as many names as excluded names", costly.nameConstraints(500), operations.keys - "extension"),

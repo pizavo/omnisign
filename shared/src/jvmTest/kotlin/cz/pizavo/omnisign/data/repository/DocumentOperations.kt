@@ -14,6 +14,7 @@ import cz.pizavo.omnisign.domain.model.config.service.CrlConfig
 import cz.pizavo.omnisign.domain.model.config.service.OcspConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
+import cz.pizavo.omnisign.domain.model.parameters.RawReportFormat
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
 import cz.pizavo.omnisign.domain.model.parameters.ValidationParameters
 import cz.pizavo.omnisign.domain.model.parameters.VisibleSignatureParameters
@@ -136,10 +137,14 @@ class DocumentOperations(
 			File(directory, "renewed.pdf").apply { writeBytes(document) }.path, renewalBufferDays = 30, config,
 		)
 
-	/** Validate [document], for a report in English. */
-	suspend fun validate(document: ByteArray): OperationResult<ValidationReport> = validation.validateDocument(
+	/** Validate [document], for a report in English with DSS's own reports in [rawReports]. */
+	suspend fun validate(
+		document: ByteArray,
+		rawReports: Set<RawReportFormat> = emptySet(),
+	): OperationResult<ValidationReport> = validation.validateDocument(
 		ValidationParameters(
 			inputBytes = document, inputName = "signed.pdf", resolvedConfig = config, language = "en",
+			rawReportFormats = rawReports,
 		)
 	)
 }

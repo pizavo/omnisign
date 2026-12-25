@@ -10,6 +10,7 @@ import eu.europa.esig.dss.diagnostic.jaxb.XmlSigningCertificate
 import eu.europa.esig.dss.diagnostic.jaxb.XmlTimestamp
 import eu.europa.esig.dss.diagnostic.jaxb.XmlTrusted
 import eu.europa.esig.dss.model.x509.CertificateToken
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import org.bouncycastle.asn1.x500.X500Name
@@ -24,6 +25,7 @@ import java.math.BigInteger
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.util.Date
+import kotlin.time.Duration
 
 /**
  * Verifies which trusted certificates count as no certificate authority, and what [vouchedForByNonAuthority]
@@ -119,6 +121,18 @@ class NonAuthorityAnchorsTest : FunSpec({
 		restingOnPerson(chained("signer", chained("person"))) shouldBe emptySet()
 		restingOnPerson(chained("signer")) shouldBe emptySet()
 		restingOnPerson(null) shouldBe emptySet()
+	}
+
+	test("looking through very many tokens ends an operation whose time is used up") {
+		val data = XmlDiagnosticData().apply {
+			usedRevocations = List(256) { XmlRevocation().apply { setId("R$it") } }
+		}
+
+		shouldThrow<DocumentTooCostlyError> {
+			DocumentWork(DocumentWorkLimits(Duration.ZERO), WorkClock()).run {
+				DiagnosticData(data).vouchedForByNonAuthority(emptySet()) { false }
+			}
+		}
 	}
 
 	test("what a trusted list vouches for does not rest on the person") {

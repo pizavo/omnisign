@@ -219,6 +219,16 @@ class CostlyDocuments {
 		return withRevocationMaterial(listOf(named), document = sign(blank(), unsigned = listOf(attribute)))
 	}
 
+	/** [signed] with one more certificate, whose serial number has [bytes] bytes. */
+	fun serialNumber(bytes: Int): ByteArray = withRevocationMaterial(
+		listOf(
+			certificate(
+				X500Name("CN=numbered"), signerKey.info(), X500Name("CN=authority"), authorityKey,
+				number = BigInteger(ByteArray(bytes) { 1 }),
+			)
+		)
+	)
+
 	/** A certificate of the authority whose subject has [name] as its common name. */
 	fun certificateNamed(name: String): ByteArray = holder(name).encoded
 
@@ -317,7 +327,10 @@ class CostlyDocuments {
 	/** The public key as a certificate holds it. */
 	private fun KeyPair.info(): SubjectPublicKeyInfo = SubjectPublicKeyInfo.getInstance(public.encoded)
 
-	/** A certificate for [subject] and [key], signed by [issuer] with [issuerKey], with [extensions] of its own. */
+	/**
+	 * A certificate for [subject] and [key] with the serial [number], signed by [issuer] with [issuerKey], with
+	 * [extensions] of its own.
+	 */
 	private fun certificate(
 		subject: X500Name,
 		key: SubjectPublicKeyInfo,
@@ -327,8 +340,9 @@ class CostlyDocuments {
 		purpose: KeyPurposeId? = null,
 		extensions: List<Extension> = emptyList(),
 		signedBy: ContentSigner = contentSigner(issuerKey),
+		number: BigInteger = BigInteger.valueOf(serial++),
 	): X509CertificateHolder =
-		X509v3CertificateBuilder(issuer, BigInteger.valueOf(serial++), from, until, subject, key)
+		X509v3CertificateBuilder(issuer, number, from, until, subject, key)
 			.apply {
 				if (authority) {
 					addExtension(Extension.basicConstraints, true, BasicConstraints(true))

@@ -121,6 +121,7 @@ internal class TrustPolicyExecutor(
 
 	/** A copy of [chain] that shares no object with it, though its certificates still share theirs. */
 	private fun copyOf(chain: SigningChain): SigningChain {
+		DocumentWork.current()?.check()
 		val bytes = ByteArrayOutputStream().also { out -> ObjectOutputStream(out).use { it.writeObject(chain) } }
 		return ObjectInputStream(ByteArrayInputStream(bytes.toByteArray())).use { it.readObject() as SigningChain }
 	}

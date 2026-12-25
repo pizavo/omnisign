@@ -123,12 +123,22 @@ class DssArchivingRepository(
 		ConcurrentHashMap<Pair<AlgorithmConstraintsConfig, String?>, RenewalAlgorithmDates>()
 
 	override suspend fun extendDocument(parameters: ArchivingParameters): OperationResult<ArchivingResult> =
-		withinUnpackingLimits(parameters.inputBytes.size.toLong(), ArchivingError.unpacksTooLarge()) {
-			extend(parameters)
+		withinLimits(parameters.inputBytes.size.toLong()) { extend(parameters) }
+
+	/**
+	 * Run [operation] on a document of [size] bytes within the limits on the computing time it takes and on what it
+	 * unpacks to.
+	 */
+	private suspend fun <T> withinLimits(
+		size: Long,
+		operation: suspend () -> OperationResult<T>,
+	): OperationResult<T> =
+		withinWorkLimits(workLimits, { ArchivingError.documentTooCostly(details = it.message, cause = it) }) {
+			withinUnpackingLimits(size, ArchivingError.unpacksTooLarge(), operation)
 		}
 
 	/**
-	 * Do what [extendDocument] does, except for the limits on what the document unpacks to.
+	 * Do what [extendDocument] does, except for the limits on what the document takes.
 	 *
 	 * An extension covers every signature of the document. One that is above that level already does not stop it
 	 * while another gains from it, but a document whose signatures all are is refused before the timestamp server
@@ -173,8 +183,7 @@ class DssArchivingRepository(
 			val statusAlert = CollectingStatusAlert()
 			val (service, verifier, tlWarnings, revocationDownloads) =
 				buildExtendService(resolvedConfig, anchors, tsConfig, statusAlert)
-			val work = DocumentWork(workLimits)
-			if (work.run { everySignatureAbove(parameters.targetLevel, parameters.inputBytes, verifier) }) {
+			if (everySignatureAbove(parameters.targetLevel, parameters.inputBytes, verifier)) {
 				return ArchivingError.signaturesAboveTarget().left()
 			}
 			val extendParams = PAdESSignatureParameters().apply {
@@ -184,9 +193,8 @@ class DssArchivingRepository(
 			}
 			val logSession = logCapture.start()
 			try {
-				val extendedDocument = work.run {
+				val extendedDocument =
 					service.extendDocument(InMemoryDocument(parameters.inputBytes, parameters.inputName), extendParams)
-				}
 
 				val warnings = statusAlert.drain() + logSession.stop()
 
@@ -194,18 +202,14 @@ class DssArchivingRepository(
 					extendedDocument.openStream().use { it.readAllBytes() }
 				}
 
-				val achieved = work.run {
-					readPadesLevel(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
-				}
-				val reached = achieved ?: work.run {
-					readLevelOfAdditions(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
-				}
+				val achieved = readPadesLevel(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
+				val reached = achieved
+					?: readLevelOfAdditions(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
 				val fallsShort = reached == null || reached < parameters.targetLevel
 				val needsRevocationData = parameters.targetLevel >= SignatureLevel.PADES_BASELINE_LT
-				val finished =
-					if (needsRevocationData) work.run { diagnosticDataOrNull(outputBytes, verifier) } else null
+				val finished = if (needsRevocationData) diagnosticDataOrNull(outputBytes, verifier) else null
 				val unusableRevocation = finished?.let(::signingCertificatesWithUnusableRevocation).orEmpty()
-				val refused = finished?.let { work.run { refusedAnswers(it, verifier, anchors) } }.orEmpty()
+				val refused = finished?.let { refusedAnswers(it, verifier, anchors) }.orEmpty()
 				val sanitized = warningSanitizer.sanitize(
 					warnings,
 					suppressedCategories = if (needsRevocationData) emptySet() else TIMESTAMP_SUPPRESSED_CATEGORIES,
@@ -218,9 +222,7 @@ class DssArchivingRepository(
 					embeddedFor = finished?.let { certificatesWithUsableRevocation(it, refused) }.orEmpty(),
 					staleFor = finished?.let { certificatesWithStaleRevocation(it, parameters.targetLevel, refused) }.orEmpty(),
 					obtainedFor = { certificates ->
-						work.run {
-							certificatesWithNewRevocation(certificates, finished, parameters.inputBytes, verifier, refused)
-						}
+						certificatesWithNewRevocation(certificates, finished, parameters.inputBytes, verifier, refused)
 					},
 				).let { if (fallsShort) it.withLevelShortfall(reached, parameters.targetLevel) else it }
 
@@ -266,8 +268,6 @@ class DssArchivingRepository(
 			} else {
 				ArchivingError.extensionFailed(details = details, cause = e).left()
 			}
-		} catch (e: DocumentTooCostlyError) {
-			ArchivingError.documentTooCostly(details = e.message, cause = e).left()
 		} catch (e: Error) {
 			ArchivingError.extensionFailed(details = loggedDetailsOf(e), cause = e).left()
 		}
@@ -313,12 +313,10 @@ class DssArchivingRepository(
 		renewalBufferDays: Int,
 		resolvedConfig: ResolvedConfig?,
 	): OperationResult<RenewalAssessment> =
-		withinUnpackingLimits(File(filePath).length(), ArchivingError.unpacksTooLarge()) {
-			assessRenewal(filePath, renewalBufferDays, resolvedConfig)
-		}
+		withinLimits(File(filePath).length()) { assessRenewal(filePath, renewalBufferDays, resolvedConfig) }
 
 	/**
-	 * Do what [needsArchivalRenewal] describes, except for the limits on what the document unpacks to.
+	 * Do what [needsArchivalRenewal] describes, except for the limits on what the document takes.
 	 */
 	@Suppress("TooGenericExceptionCaught", "ReturnCount")
 	private suspend fun assessRenewal(
@@ -367,7 +365,7 @@ class DssArchivingRepository(
 				setTokenExtractionStrategy(TokenExtractionStrategy.EXTRACT_CERTIFICATES_ONLY)
 				setProcessExecutor(WorkCheckingProcessExecutor())
 			}
-			val diagnosticData = DocumentWork(workLimits).run { validator.validateDocument().diagnosticData }
+			val diagnosticData = validator.validateDocument().diagnosticData
 			val signatures = diagnosticData.signatures
 
 			if (signatures.isEmpty()) {
@@ -399,8 +397,6 @@ class DssArchivingRepository(
 			throw e
 		} catch (e: Exception) {
 			ArchivingError.renewalCheckFailed(details = e.message, cause = e).left()
-		} catch (e: DocumentTooCostlyError) {
-			ArchivingError.documentTooCostly(details = e.message, cause = e).left()
 		} catch (e: Error) {
 			ArchivingError.renewalCheckFailed(details = loggedDetailsOf(e), cause = e).left()
 		}
@@ -978,12 +974,10 @@ class DssArchivingRepository(
 		inputBytes: ByteArray,
 		resolvedConfig: ResolvedConfig?,
 	): OperationResult<DocumentTimestampInfo> =
-		withinUnpackingLimits(inputBytes.size.toLong(), ArchivingError.unpacksTooLarge()) {
-			inspect(inputBytes, resolvedConfig)
-		}
+		withinLimits(inputBytes.size.toLong()) { inspect(inputBytes, resolvedConfig) }
 
 	/**
-	 * Do what [getDocumentTimestampInfo] describes, except for the limits on what the document unpacks to.
+	 * Do what [getDocumentTimestampInfo] describes, except for the limits on what the document takes.
 	 */
 	@Suppress("TooGenericExceptionCaught", "ReturnCount")
 	private suspend fun inspect(
@@ -998,7 +992,7 @@ class DssArchivingRepository(
 			val resolved = resolvedConfig ?: activeResolvedConfig()
 			val anchors = inspectionAnchors(resolved).getOrElse { return it.left() }
 			val verifier = levelInspection(resolved, anchors).verifier
-			DocumentWork(workLimits).run { timestampInfoOf(inputBytes, verifier, anchors) }.right()
+			timestampInfoOf(inputBytes, verifier, anchors).right()
 		} catch (e: CancellationException) {
 			throw e
 		} catch (e: Exception) {
@@ -1010,8 +1004,6 @@ class DssArchivingRepository(
 
 				else -> ArchivingError.timestampInspectFailed(details = e.message, cause = e)
 			}.left()
-		} catch (e: DocumentTooCostlyError) {
-			ArchivingError.documentTooCostly(details = e.message, cause = e).left()
 		} catch (e: Error) {
 			ArchivingError.timestampInspectFailed(details = loggedDetailsOf(e), cause = e).left()
 		}

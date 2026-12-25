@@ -115,6 +115,7 @@ import java.util.Locale
 import java.util.Properties
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.writeText
+import kotlin.time.Duration
 
 /**
  * Verifies the critical invariants of [DssServiceFactory] and [DssValidationRepository]
@@ -1101,6 +1102,21 @@ class DssValidationRepositoryTest : FunSpec({
 		)
 		offlineRepository.extractRawReports(reports, setOf(RawReportFormat.XML_DIAGNOSTIC)).keys shouldBe
 			setOf(RawReportFormat.XML_DIAGNOSTIC)
+	}
+
+	test("the report and each raw report are made only while the time for the document is not used up") {
+		val signed = dssReports(signedPdf())
+		val timestamped = dssReports(timestampedPdf())
+		val raw = mockk<Reports> { every { xmlSimpleReport } returns "<SimpleReport/>" }
+
+		/** Whether [make] ends an operation whose time is used up. */
+		fun isRefused(make: () -> Unit): Boolean = runCatching {
+			DocumentWork(DocumentWorkLimits(Duration.ZERO), WorkClock()).run(make)
+		}.exceptionOrNull() is DocumentTooCostlyError
+
+		isRefused { converted(signed) } shouldBe true
+		isRefused { converted(timestamped) } shouldBe true
+		isRefused { offlineRepository.extractRawReports(raw, setOf(RawReportFormat.XML_SIMPLE)) } shouldBe true
 	}
 
 	test("a disabled hash algorithm is warned of on a signature that uses it, whichever algorithm it is") {

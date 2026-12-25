@@ -127,6 +127,30 @@ class Asn1WorkEstimateTest : FunSpec({
 		time(DERSequence(Array<ASN1Encodable>(1_000) { ASN1ObjectIdentifier("1.2.3.$it") })) shouldBe Duration.ZERO
 	}
 
+	test("a number longer than any key has takes for ever, wherever it lies") {
+		/** A number of [bytes] bytes. */
+		fun number(bytes: Int) = ASN1Integer(ByteArray(bytes) { 1 })
+
+		time(sequence(number(2_048))) shouldBe Duration.ZERO
+		time(sequence(number(2_049))) shouldBe Duration.INFINITE
+		time(DERSequence(arrayOf<ASN1Encodable>(number(2_049), accents(1_000)))) shouldBe Duration.INFINITE
+		time(sequence(DEROctetString(sequence(number(2_049))))) shouldBe Duration.INFINITE
+		time(sequence(DEROctetString(number(2_048)))) shouldBe Duration.ZERO
+		time(sequence(DEROctetString(number(2_049)))) shouldBe Duration.INFINITE
+		time(BEROctetString(arrayOf(DEROctetString(number(2_049)))), ASN1Encoding.BER) shouldBe Duration.INFINITE
+		time(sequence(DERTaggedObject(false, 0, number(2_049)))) shouldBe Duration.INFINITE
+		time(sequence(DERTaggedObject(false, 1, number(2_049)))) shouldBe Duration.INFINITE
+	}
+
+	test("what only looks like a long number counts for nothing") {
+		val number = ASN1Integer(ByteArray(2_049) { 1 })
+
+		time(sequence(DEROctetString(number.encoded + byteArrayOf(0)))) shouldBe Duration.ZERO
+		time(sequence(DERBitString(sequence(number).encoded))) shouldBe Duration.ZERO
+		time(sequence(DERTaggedObject(false, 2, number))) shouldBe Duration.ZERO
+		time(DERTaggedObject(true, 0, DERTaggedObject(false, 1, number))) shouldBe Duration.ZERO
+	}
+
 	test("what several parts take adds up") {
 		time(DERSequence(arrayOf<ASN1Encodable>(accents(1_000), DERSequence(identified(100))))) shouldBe 20.milliseconds
 	}

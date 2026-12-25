@@ -4,12 +4,13 @@ import org.bouncycastle.asn1.ASN1OctetString
 import kotlin.math.pow
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.nanoseconds
+import kotlin.time.DurationUnit
 
 /**
  * About how long the steps take that DSS makes with one ASN.1 object, such as a certificate, a revocation list or
  * a signature, and that need far more time than its size suggests while they call nothing back.
  *
- * There are three kinds of them:
+ * There are four kinds of them:
  * - Java brings the accents that follow one another in a name into a fixed order, for which it compares each with
  *   those before it.
  * - Things that an identifier tells apart, such as the extensions of a certificate or the attributes of a signature,
@@ -17,10 +18,12 @@ import kotlin.time.Duration.Companion.nanoseconds
  * - A signature can hold a list of references to certificates or revocation data, most of them by a digest. DSS
  *   compares each with everything it has of that kind, in several places, and here it counts as if a document had
  *   as much of it as references.
+ * - DSS writes some numbers in decimal, such as the serial number of a certificate or the number of a revocation
+ *   list, and that takes the longer for each digit the more of them there are.
  *
- * An honest object has two or three accents in a row, a dozen extensions and a reference or two. So few count for
- * nothing here. An object that is not well-formed is estimated up to the place where that shows, since nothing
- * reads it further.
+ * An honest object has two or three accents in a row, a dozen extensions, a reference or two and serial numbers of
+ * 20 bytes. So few count for nothing here, while a number that no honest object needs counts as if it took for ever.
+ * An object that is not well-formed is estimated up to the place where that shows, since nothing reads it further.
  *
  * @param encoded The object, in DER or BER.
  * @param maxJoins How many objects may lie in one another that are each cut into pieces, as BER allows it. The
@@ -68,8 +71,9 @@ class Asn1WorkEstimate(private val encoded: ByteArray, private val maxJoins: Int
 			return element.until ?: until
 		}
 		val until = element.until ?: return null
+		if (until - element.from > MAX_NUMBER_BYTES && isNumber(element, parent)) nanoseconds = Double.POSITIVE_INFINITY
 		if (element.tag == TEXT) addAccents(String(encoded, element.from, until - element.from, Charsets.UTF_8))
-		if (element.tag == OCTETS && parent != OCTETS_IN_PIECES && depth > 0 && element.holdsFirst(SEQUENCE)) {
+		if (element.tag == OCTETS && parent != OCTETS_IN_PIECES && depth > 0 && holdsObject(element, until)) {
 			walk(element.from, until, depth - 1, OCTETS)
 		}
 		return until
@@ -79,7 +83,7 @@ class Asn1WorkEstimate(private val encoded: ByteArray, private val maxJoins: Int
 	private fun addPieces(from: Int, until: Int) {
 		if (maxJoins == 0) return
 		runCatching { ASN1OctetString.getInstance(encoded.copyOfRange(from, until)).octets }
-			.onSuccess { nanoseconds += Asn1WorkEstimate(it, maxJoins - 1).time.inWholeNanoseconds }
+			.onSuccess { nanoseconds += Asn1WorkEstimate(it, maxJoins - 1).time.toDouble(DurationUnit.NANOSECONDS) }
 	}
 
 	/** Add up what the accents in [text] take. */
@@ -124,6 +128,17 @@ class Asn1WorkEstimate(private val encoded: ByteArray, private val maxJoins: Int
 	private fun isListed(element: Element, parent: Int): Boolean =
 		element.holdsFirst(IDENTIFIER) || parent == SEQUENCE && REFERENCES.any { element.holdsFirst(it) }
 
+	/**
+	 * Whether [element], which stands in a [parent], is a number. How many times a certificate allows or excludes a
+	 * name is one without its usual tag.
+	 */
+	private fun isNumber(element: Element, parent: Int): Boolean =
+		element.tag == NUMBER || parent == SEQUENCE && element.tag in LIMITS_OF_NAMES
+
+	/** Whether an object lies in the octets of [element], which ends at [until]: a sequence, or a number alone. */
+	private fun holdsObject(element: Element, until: Int): Boolean =
+		element.holdsFirst(SEQUENCE) || element.holdsFirst(NUMBER) && elementAt(element.from, until)?.until == until
+
 	/** Whether this element holds one of the kind [tag] first. */
 	private fun Element.holdsFirst(tag: Int): Boolean =
 		from < (until ?: encoded.size) && encoded[from].toInt() and 0xFF == tag
@@ -136,6 +151,7 @@ class Asn1WorkEstimate(private val encoded: ByteArray, private val maxJoins: Int
 		private const val MAX_DEPTH = 64
 
 		private const val END_OF_CONTENTS = 0x00
+		private const val NUMBER = 0x02
 		private const val OCTETS = 0x04
 		private const val IDENTIFIER = 0x06
 		private const val TEXT = 0x0C
@@ -145,6 +161,12 @@ class Asn1WorkEstimate(private val encoded: ByteArray, private val maxJoins: Int
 		private const val SEQUENCE = 0x30
 		private const val SET = 0x31
 		private const val UNKNOWN_LENGTH = 0x80
+
+		/** The tags of the least and the most times that a certificate allows or excludes a name. */
+		private val LIMITS_OF_NAMES = 0x80..0x81
+
+		/** The most bytes that a number may have, twice as many as those of the largest keys that OmniSign uses. */
+		private const val MAX_NUMBER_BYTES = 2_048
 
 		/** What a reference begins with: a digest, or first the algorithm that made it. */
 		private val REFERENCES = listOf(OCTETS, OCTETS_IN_PIECES, SEQUENCE)

@@ -202,7 +202,11 @@ class DssSigningRepository(
 	 * by then, as when its PIN dialog was closed without a PIN.
 	 */
 	override suspend fun signDocument(parameters: SigningParameters): OperationResult<SigningResult> =
-		withinUnpackingLimits(parameters.inputBytes.size.toLong(), SigningError.unpacksTooLarge()) { sign(parameters) }
+		withinWorkLimits(workLimits, { SigningError.documentTooCostly(details = it.message, cause = it) }) {
+			withinUnpackingLimits(parameters.inputBytes.size.toLong(), SigningError.unpacksTooLarge()) {
+				sign(parameters)
+			}
+		}
 
 	/**
 	 * Do what [signDocument] describes, except for the limits on what the document unpacks to.
@@ -299,10 +303,9 @@ class DssSigningRepository(
 					signingChainRevocation(signatureParams, verifier)?.let { return certificateRevokedError(it).left() }
 				}
 				val certIdNames = buildCertIdNames(privateKey)
-				val work = DocumentWork(workLimits)
 				val keyLogSession = logCapture.start()
 				val (signatureValue, keyWarnings) = try {
-					val dataToSign: ToBeSigned = work.run { service.getDataToSign(document, signatureParams) }
+					val dataToSign: ToBeSigned = service.getDataToSign(document, signatureParams)
 					signWith(resolvedKey, dataToSign, signatureParams.signatureAlgorithm) to keyLogSession.stop()
 				} finally {
 					keyLogSession.stop()
@@ -310,16 +313,15 @@ class DssSigningRepository(
 				giveBack(resolvedKey)
 				val logSession = logCapture.start()
 				try {
-					val signedDocument = work.run { service.signDocument(document, signatureParams, signatureValue) }
+					val signedDocument = service.signDocument(document, signatureParams, signatureValue)
 					val signingWarnings = statusAlert.drain() + (keyWarnings + logSession.stop()).distinct()
 					
 					val outputBytes = withContext(Dispatchers.IO) {
 						signedDocument.openStream().use { it.readAllBytes() }
 					}
 					
-					val created = work.run {
+					val created =
 						readCreatedSignature(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
-					}
 					val reachedLevel = created?.level
 					val fallsShort = reachedLevel == null || reachedLevel < effectiveLevel
 					val sanitized = warningSanitizer.sanitize(
@@ -367,8 +369,6 @@ class DssSigningRepository(
 			} else {
 				SigningError.signingFailed(details = details, cause = e).left()
 			}
-		} catch (e: DocumentTooCostlyError) {
-			SigningError.documentTooCostly(details = e.message, cause = e).left()
 		} catch (e: Error) {
 			SigningError.signingFailed(details = loggedDetailsOf(e), cause = e).left()
 		}

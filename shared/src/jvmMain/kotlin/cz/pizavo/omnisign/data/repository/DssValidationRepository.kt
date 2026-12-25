@@ -206,11 +206,13 @@ class DssValidationRepository(
 	 * A JVM [Error], which [Either.catch] lets pass, is returned as a [ValidationError] (see [loggedDetailsOf]).
 	 */
 	override suspend fun validateDocument(parameters: ValidationParameters): OperationResult<ValidationReport> =
-		withinUnpackingLimits(parameters.inputBytes.size.toLong(), ValidationError.unpacksTooLarge()) {
-			try {
-				validate(parameters)
-			} catch (e: Error) {
-				ValidationError.validationFailed(details = loggedDetailsOf(e), cause = e).left()
+		withinWorkLimits(workLimits, { ValidationError.documentTooCostly(details = it.message, cause = it) }) {
+			withinUnpackingLimits(parameters.inputBytes.size.toLong(), ValidationError.unpacksTooLarge()) {
+				try {
+					validate(parameters)
+				} catch (e: Error) {
+					ValidationError.validationFailed(details = loggedDetailsOf(e), cause = e).left()
+				}
 			}
 		}
 
@@ -232,8 +234,7 @@ class DssValidationRepository(
 				parameters.resolvedConfig, storedTrust.anchors
 			) { statusAlert }
 			cv.rememberDownloads()
-			val work = DocumentWork(workLimits)
-			val validator = work.run { validatorFor(document, policy) }
+			val validator = validatorFor(document, policy)
 				.apply {
 					setCertificateVerifier(cv)
 					setValidationContextExecutor(validationContextExecutor)
@@ -262,7 +263,7 @@ class DssValidationRepository(
 
 			/** What DSS makes of the document as the validator is set up now, as DSS's reports and as ours. */
 			fun judge(): Pair<Reports, ValidationReport> {
-				val reports = work.run { validator.validateDocument(policy) }
+				val reports = validator.validateDocument(policy)
 				val verifierMessages = statusAlert.drain()
 				val summariesConcerning: ((String?) -> Boolean) -> List<LocalizableText> = { concerns ->
 					warningSanitizer.sanitize(verifierMessages, concerns = concerns)
@@ -340,9 +341,7 @@ class DssValidationRepository(
 				notices = trustStoreNotice + revocationDownloads.warnings() + report.notices,
 			)
 		}.mapLeft { exception ->
-			if (exception is DocumentTooCostlyError) {
-				ValidationError.documentTooCostly(details = exception.message, cause = exception)
-			} else if (documentInputErrorDetector.isUnreadable(exception, parameters.inputBytes)) {
+			if (documentInputErrorDetector.isUnreadable(exception, parameters.inputBytes)) {
 				ValidationError.invalidDocument(details = exception.message, cause = exception)
 			} else {
 				ValidationError.validationFailed(details = exception.message, cause = exception)
@@ -525,6 +524,7 @@ class DssValidationRepository(
 		trustSourcesOf: (CertificateWrapper) -> List<CertificateTrustSource>,
 		trustedByList: (CertificateWrapper) -> Boolean,
 	): TimestampValidationResult {
+		DocumentWork.current()?.check()
 		val id = tsw.id
 		
 		var rawIndication: Indication? = simpleReport.getIndication(id)
@@ -625,6 +625,7 @@ class DssValidationRepository(
 		trustSourcesOf: (CertificateWrapper) -> List<CertificateTrustSource>,
 		trustedByList: (CertificateWrapper) -> Boolean,
 	): SignatureValidationResult {
+		DocumentWork.current()?.check()
 		val indication = when (simpleReport.getIndication(signatureId)) {
 			Indication.TOTAL_PASSED, Indication.PASSED -> ValidationIndication.TOTAL_PASSED
 			Indication.TOTAL_FAILED, Indication.FAILED -> ValidationIndication.TOTAL_FAILED
@@ -737,6 +738,7 @@ class DssValidationRepository(
 		trustSourcesOf: (CertificateWrapper) -> List<CertificateTrustSource>,
 	): List<CertificateChainLink> =
 		chain.orEmpty().mapNotNull { cert ->
+			DocumentWork.current()?.check()
 			val der = cert.binaries ?: return@mapNotNull null
 			val details = extractCertificateDetails(der)
 			CertificateChainLink(
@@ -984,6 +986,7 @@ class DssValidationRepository(
 		formats: Set<RawReportFormat>,
 	): Map<RawReportFormat, String> = buildMap {
 		for (format in formats) {
+			DocumentWork.current()?.check()
 			runCatching {
 				when (format) {
 					RawReportFormat.XML_DETAILED -> reports.xmlDetailedReport

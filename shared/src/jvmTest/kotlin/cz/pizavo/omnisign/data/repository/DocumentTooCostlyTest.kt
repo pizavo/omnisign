@@ -8,6 +8,7 @@ import cz.pizavo.omnisign.domain.model.error.LocalizableError
 import cz.pizavo.omnisign.domain.model.error.OperationError
 import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.error.ValidationError
+import cz.pizavo.omnisign.domain.model.parameters.RawReportFormat
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
@@ -34,7 +35,7 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Verifies that every operation of the DSS repositories that takes in a document ends with an error of its own
  * family when the document takes more computing time than the limits allow, and does its work when it does not.
- * All its calls into DSS share one [DocumentWork].
+ * All it does with the document shares one [DocumentWork].
  */
 class DocumentTooCostlyTest : FunSpec({
 
@@ -43,6 +44,8 @@ class DocumentTooCostlyTest : FunSpec({
 	val root = pki.root("root")
 	val signer = pki.issue("signer", root)
 	val timestamps = pki.issue("timestamps", root, LoopbackPki.Purpose.TIMESTAMPS)
+	val forSignatures = pki.root("root-for-signatures")
+	val distrusted = pki.issue("distrusted-timestamps", forSignatures, LoopbackPki.Purpose.TIMESTAMPS)
 	val tsa = LocalTestTsa.start(timestamps.p12(), LoopbackPki.PASSWORD)
 	afterSpec { tsa.close() }
 	val trustStore = FileTrustStore(tempdir().toPath())
@@ -113,6 +116,23 @@ class DocumentTooCostlyTest : FunSpec({
 		}
 	}
 
+	test("a document with a long serial number, whatever the time and before the raw reports write it in decimal") {
+		val numbered = CostlyDocuments().serialNumber(100_000)
+		val operations = operations(10.minutes)
+
+		mapOf<String, suspend () -> OperationResult<*>>(
+			"validation with raw reports" to { operations.validate(numbered, RawReportFormat.entries.toSet()) },
+			"extension" to { operations.extend(numbered) },
+			"renewal check" to { operations.assessRenewal(numbered) },
+			"inspection" to { operations.inspect(numbered) },
+		).forEach { (name, perform) ->
+			withClue(name) {
+				perform().shouldBeLeft().shouldBeInstanceOf<LocalizableError>().text shouldBe
+					LocalizableText.of(MessageKey.DOCUMENT_TOO_COSTLY)
+			}
+		}
+	}
+
 	test("a document whose chain allows too many policies, whatever the time") {
 		val policies = CostlyDocuments().policies(17, times = 2)
 		val operations = operations(10.minutes)
@@ -129,7 +149,19 @@ class DocumentTooCostlyTest : FunSpec({
 		}
 	}
 
-	test("DSS works on a document only within the one work of its operation") {
+	/** Every format of a raw report, which calls [reached] as soon as the validation asks which ones to write. */
+	fun rawReports(reached: () -> Unit) = object : Set<RawReportFormat> by RawReportFormat.entries.toSet() {
+		override fun iterator(): Iterator<RawReportFormat> = RawReportFormat.entries.iterator().also { reached() }
+	}
+
+	test("a validation whose raw reports take too long to write") {
+		val formats = rawReports { DocumentWork.current().shouldNotBeNull().check(ahead = 10.minutes) }
+
+		operations(10.minutes).validate(document, formats).shouldBeLeft()
+			.shouldBeInstanceOf<ValidationError.DocumentTooCostly>()
+	}
+
+	test("everything is done with a document within the one work of its operation") {
 		val works = mutableListOf<DocumentWork?>()
 		val factory = spyk(DssServiceFactory(mockk(relaxed = true)))
 		every { factory.buildPdfObjectFactory() } answers {
@@ -143,9 +175,18 @@ class DocumentTooCostlyTest : FunSpec({
 			}
 		}
 		val operations = DocumentOperations(factory, trustStore, tempdir(), tsa.url)
+		trustStore.add(TrustScope.Global, forSignatures.certificate.encoded, TrustedCertificateType.CA).shouldBeRight()
 
 		mapOf<String, suspend () -> OperationResult<*>>(
 			"validation" to { operations.validate(document) },
+			"validation with raw reports" to {
+				operations.validate(document, rawReports { works += DocumentWork.current() })
+			},
+			"validation that judges twice" to {
+				operations.validate(pki.signedPdf(signer, timestamps = distrusted)).onRight { report ->
+					report.signatures.single().timestamps.single().policyUntrusted shouldBe true
+				}
+			},
 			"extension" to { operations.extend(document) },
 			"renewal check" to { operations.assessRenewal(document) },
 			"inspection" to { operations.inspect(document) },

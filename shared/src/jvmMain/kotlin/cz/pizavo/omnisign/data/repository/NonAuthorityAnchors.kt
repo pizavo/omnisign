@@ -43,6 +43,7 @@ internal fun DiagnosticData.vouchedForByNonAuthority(
 	trustedByList: (CertificateWrapper) -> Boolean,
 ): Set<String> = (signatures + timestampList + allRevocationData)
 	.filter { token ->
+		DocumentWork.current()?.step()
 		token.signingCertificate?.takeUnless { it.isTrusted }
 			?.certificateChain?.firstOrNull { it.isTrusted }
 			?.let { anchor -> anchor.entityKey in nonAuthorities && !trustedByList(anchor) } == true
