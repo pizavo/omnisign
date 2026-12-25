@@ -1,82 +1,113 @@
 package cz.pizavo.omnisign.plugins
 
 import io.ktor.server.netty.NettyApplicationCall
-import io.netty.channel.ChannelDuplexHandler
+import io.netty.buffer.Unpooled
 import io.netty.channel.ChannelHandlerContext
+import io.netty.channel.ChannelInboundHandlerAdapter
+import io.netty.handler.codec.http2.DefaultHttp2DataFrame
 import io.netty.handler.codec.http2.DefaultHttp2ResetFrame
+import io.netty.handler.codec.http2.DefaultHttp2WindowUpdateFrame
 import io.netty.handler.codec.http2.Http2DataFrame
 import io.netty.handler.codec.http2.Http2Error
 import io.netty.handler.codec.http2.Http2StreamChannel
+import io.netty.handler.codec.http2.Http2StreamChannelOption
 
 /**
- * Lets the body of an HTTP/2 request in only as fast as it is read.
+ * Lets the body of an HTTP/2 request in only as fast as it is read, and keeps nothing else that comes with it.
  *
  * Ktor's engine queues every frame of a body for the reader without a limit, and Netty opens the client's flow-control
  * window again for each, whether anybody reads the body or not. A client may therefore send as much as it likes into
  * the server's memory: ahead of a reader that is slower than the network, or while the server works on the request and
  * reads no more of it.
  *
- * This handler stands in front of Ktor's in the pipeline of the request's stream. Once [MOST_WAITING_BYTES] wait for
- * the reader, it holds back the stream's requests for more, so Netty leaves the window shut until some of them have
- * been read. Ktor reads up to a mebibyte ahead of the reader, which comes on top.
+ * This handler stands in front of Ktor's in the pipeline of the request's stream and opens the window itself, for a
+ * piece of the body once Ktor has let go of it. No more than the window of 64 KiB therefore waits here, which all
+ * requests of a connection share. Ktor reads up to a mebibyte ahead of the reader, which comes on top.
+ *
+ * The stream goes on reading meanwhile. If it did not, Netty would queue its frames, and the window covers only those
+ * of the body: a client could send any number of others, which are now dropped as they come. What waits of the body is
+ * kept in one buffer, since a client may also send it in frames of a single byte, each of which would take some hundred
+ * bytes and hold on to the network buffer it came in.
  *
  * It also tells Ktor when the stream closes, which Ktor passes on to a reader only when the client resets the stream
  * itself: a reader would otherwise go on waiting for the rest of a body whose connection is gone.
  */
-internal class Http2BodyGate : ChannelDuplexHandler() {
+internal class Http2BodyGate : ChannelInboundHandlerAdapter() {
 
-	/** How much of the body, as [weight] has it, waits for the reader. */
-	private var waiting = 0
+	/** What has arrived of the body since Ktor was handed the last piece. */
+	private var waiting = Unpooled.buffer()
 
-	/** Whether the stream asked for more of the body while too much of it was [waiting]. */
-	private var heldBack = false
+	/** Whether the last frame of the body has arrived, and Ktor does not know yet. */
+	private var ended = false
 
+	/** Whether Ktor still holds the last piece, because its reader has not taken what came before. */
+	private var pieceHeld = false
+
+	/** Take the window over from Netty, once Netty has opened it again for what arrived before this handler. */
+	override fun handlerAdded(ctx: ChannelHandlerContext) {
+		ctx.read()
+		ctx.flush()
+		ctx.channel().config().setOption(Http2StreamChannelOption.AUTO_STREAM_FLOW_CONTROL, false)
+	}
+
+	/** Keep the bytes of a piece of the body, which cost the client some of its window, and hand on everything else. */
 	override fun channelRead(ctx: ChannelHandlerContext, msg: Any) {
 		if (msg !is Http2DataFrame) {
 			ctx.fireChannelRead(msg)
 			return
 		}
-		val weight = msg.weight()
-		waiting += weight
-		ctx.fireChannelRead(WaitingFrame(msg) { ctx.executor().execute { passed(ctx, weight) } })
+		val size = msg.content().readableBytes()
+		val padding = msg.initialFlowControlledBytes() - size
+		waiting.writeBytes(msg.content())
+		ended = msg.isEndStream
+		msg.release()
+		openWindow(ctx, padding)
+		handOn(ctx)
 	}
 
-	override fun read(ctx: ChannelHandlerContext) {
-		if (waiting < MOST_WAITING_BYTES) ctx.read() else heldBack = true
-	}
-
+	/** Hand on what still waits, which nothing can follow, and then that the stream has closed. */
 	override fun channelInactive(ctx: ChannelHandlerContext) {
+		pieceHeld = false
+		handOn(ctx)
 		ctx.fireChannelRead(DefaultHttp2ResetFrame(Http2Error.NO_ERROR))
 		ctx.fireChannelInactive()
 	}
 
-	/**
-	 * Note that frames of [weight] no longer wait, and ask for more of the body if that was held back. Netty writes the
-	 * message that opens the client's window then, but does not always send it off itself.
-	 */
-	private fun passed(ctx: ChannelHandlerContext, weight: Int) {
-		waiting -= weight
-		if (heldBack && waiting < MOST_WAITING_BYTES) {
-			heldBack = false
-			ctx.read()
-			ctx.flush()
-		}
+	/** Hand all that waits to Ktor as one piece, unless it still holds the last one. */
+	private fun handOn(ctx: ChannelHandlerContext) {
+		if (pieceHeld || !waiting.isReadable && !ended) return
+		val size = waiting.readableBytes()
+		val piece = DefaultHttp2DataFrame(waiting, ended)
+		waiting = Unpooled.buffer()
+		ended = false
+		pieceHeld = true
+		ctx.fireChannelRead(Piece(piece) { ctx.executor().execute { passed(ctx, size) } })
 	}
 
-	/** What the frame counts for: its bytes, and [FRAME_BYTES] for the objects around them, however few they are. */
-	private fun Http2DataFrame.weight(): Int = content().readableBytes() + FRAME_BYTES
+	/** Let the client send as much again as the [size] bytes of the piece that Ktor has let go of. */
+	private fun passed(ctx: ChannelHandlerContext, size: Int) {
+		pieceHeld = false
+		if (ctx.isRemoved) return
+		openWindow(ctx, size)
+		handOn(ctx)
+	}
+
+	/** Let the client send [size] bytes more. */
+	private fun openWindow(ctx: ChannelHandlerContext, size: Int) {
+		if (size > 0) ctx.writeAndFlush(DefaultHttp2WindowUpdateFrame(size))
+	}
 
 	/**
 	 * [frame], which reports with [onPassed] when Ktor lets go of it, having handed its bytes to the reader.
 	 *
 	 * Netty hands on what [touch] returns, which therefore has to be this frame and not [frame].
 	 */
-	private class WaitingFrame(
+	private class Piece(
 		private val frame: Http2DataFrame,
 		private val onPassed: () -> Unit,
 	) : Http2DataFrame by frame {
 
-		override fun release(): Boolean = frame.release().also { onPassed() }
+		override fun release(): Boolean = frame.release().also { gone -> if (gone) onPassed() }
 
 		override fun touch(): Http2DataFrame = apply { frame.touch() }
 
@@ -88,12 +119,6 @@ internal class Http2BodyGate : ChannelDuplexHandler() {
 	}
 
 	companion object {
-
-		/** How much of a body waits for the reader at most, beside what is on its way when the window shuts. */
-		private const val MOST_WAITING_BYTES = 64 * 1024
-
-		/** About what a frame takes in memory beside its bytes. */
-		private const val FRAME_BYTES = 256
 
 		/** Let in the body of [call] only as fast as it is read, if [call] came over HTTP/2. */
 		fun guard(call: NettyApplicationCall) {

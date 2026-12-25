@@ -14,6 +14,7 @@ import io.kotest.matchers.comparables.shouldBeGreaterThan
 import io.kotest.matchers.comparables.shouldBeLessThan
 import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.ints.shouldBeLessThan
+import io.kotest.matchers.longs.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldStartWith
 import io.ktor.http.HttpStatusCode
@@ -25,6 +26,8 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.cancel
 import io.ktor.utils.io.readAvailable
+import io.netty.buffer.UnpooledByteBufAllocator
+import io.netty.channel.ChannelOption
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -129,6 +132,33 @@ class UnreadBodiesTest : FunSpec({
 				mayRead.complete(Unit)
 
 				stream.body.await().decodeToString() shouldBe CRC32().apply { update(body) }.value.toString()
+			}
+		}
+	}
+
+	test("over HTTP/2 nothing piles up beside a body that nobody reads, however small its frames or what else comes") {
+		val memory = UnpooledByteBufAllocator(true)
+		withTlsTestServer(
+			application = { unreadBodiesApp() },
+			configure = { configureBootstrap = { childOption(ChannelOption.ALLOCATOR, memory) } },
+		) { port ->
+			Http2TestClient(port).use { client ->
+				val first = Random(1).nextBytes(FULL_BUFFER_BYTES)
+				val tiny = Random(2).nextBytes(TINY_FRAMES)
+				val stream = client.post("/reads")
+				stream.send(first)
+				eventually(timeout) { stream.sent shouldBe first.size }
+				stream.sendOneByOne(tiny)
+				stream.sendUncovered(UNCOVERED_FRAMES)
+				withTimeout(timeout) { client.ping().await() }
+
+				eventually(timeout) { memory.usedBytes() shouldBeLessThan KEPT_BYTES }
+				bytesRead.isCompleted shouldBe false
+				mayRead.complete(Unit)
+				stream.end()
+
+				val checksum = CRC32().apply { update(first + tiny) }
+				stream.body.await().decodeToString() shouldBe checksum.value.toString()
 			}
 		}
 	}
@@ -255,6 +285,24 @@ class UnreadBodiesTest : FunSpec({
 
 		/** Size of the answer of `/refuses`: more than a stream's flow-control window. */
 		private const val ANSWER_BYTES = 200 * 1024
+
+		/**
+		 * A little more than the mebibyte that ktor-io reads ahead. Once a client has sent as much, the engine takes no
+		 * more until somebody reads.
+		 */
+		private const val FULL_BUFFER_BYTES = 1024 * 1024 + 4 * 1024
+
+		/** How many frames of one byte follow, of which only as many come at first as the client's window has bytes. */
+		private const val TINY_FRAMES = 60_000
+
+		/** How many frames of 16 KiB that no window covers a client sends then. */
+		private const val UNCOVERED_FRAMES = 1024
+
+		/** What the server may keep of all these frames in Netty's buffers, beside the bytes of the body. */
+		private const val KEPT_BYTES = 128L * 1024
+
+		/** How many bytes of buffers this allocator has handed out and not got back. */
+		private fun UnpooledByteBufAllocator.usedBytes(): Long = metric().run { usedDirectMemory() + usedHeapMemory() }
 
 		/** Read the head of an answer. */
 		private fun InputStream.readHead(): String = buildString {
