@@ -65,6 +65,14 @@ jobs:
         if: steps.detect.outputs.relevant == 'true'
         run: ./gradlew :shared:jvmTest :composeApp:jvmTest :composeApp:checkRuntimeModules :composeApp:createDistributable
 
+      - name: Upload the test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-desktop-${{ matrix.os }}
+          path: '*/build/test-results/*/TEST-*.xml'
+          if-no-files-found: ignore
+
       # Compose writes the app's Info.plist itself, declaring only the document types its own
       # fileAssociation DSL names, and Finder offers the app for a PDF only when one of them is PDF.
       - name: Check the app declares PDF documents

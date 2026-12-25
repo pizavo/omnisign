@@ -81,7 +81,9 @@ therefore matches no spec there, and the task fails with *"No tests found for gi
 `cli` and `server` filter through Gradle alone and accept it.
 :::
 
-Per-spec results are written to `build/test-results/<task>/TEST-*.xml`.
+Per-spec results are written to `build/test-results/<task>/TEST-*.xml`. When the tests of a CI job fail,
+it uploads them as an artifact named `test-reports-…`, because its log shows only the line of a failed
+assertion, not what was expected.
 
 ## Asserting on results
 
