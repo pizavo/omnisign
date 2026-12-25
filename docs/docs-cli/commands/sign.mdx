@@ -228,6 +228,10 @@ has to be more than 10 units wide and high. `--vis-text` may hold Latin, Greek a
 digits, common signs and line breaks. It is always drawn 12 units high, and what does not fit into the
 box is cut off, so give `--vis-width 0 --vis-height 0` for a box as large as the text.
 
+PDF/A-1 allows no transparency, unlike the later parts of PDF/A. When the document says that it conforms
+to PDF/A-1 and the image has an alpha channel, as many PNG files do, `sign` signs it, but warns that the
+signed document does not conform any more. Use an image without transparency there, such as a JPEG file.
+
 ## JSON output
 
 Pass `--json` (the global flag) to get machine-readable output:

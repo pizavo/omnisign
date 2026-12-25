@@ -356,6 +356,8 @@ class DssSigningRepository(
 						signatureParams.bLevel().signingDate.toKotlinInstant(),
 						extractSubjectCN(certificate.subjectX500Principal),
 					).getOrElse { return it.left() }
+					expiryWarnings +=
+						listOfNotNull(transparentImageWarning(document, signatureParams.imageParameters.image))
 				}
 				if (resolvedConfig.validation.checkRevocation != false) {
 					signingChainRevocation(signatureParams, verifier)?.let { return certificateRevokedError(it).left() }
