@@ -89,13 +89,28 @@ class TextStylesTest : FunSpec({
 		}
 	}
 
-	test("a style that cannot be read is drawn with any of the fonts") {
+	test("a style that is more than a few names, numbers and operators is drawn with any of the fonts") {
 		/** A form with two fonts, of which the second holds [data]. */
 		fun form(data: String) = dictionary(fonts("F" to font("Courier", "a"), "G" to font("Courier", data)))
 
-		drawn(form("a"), style("/F 9 Tf <41")) shouldBe drawn(form("a"), style("/F 9 Tf <41"))
-		drawn(form("a"), style("/F 9 Tf <41")) shouldNotBe drawn(form("b"), style("/F 9 Tf <41"))
-		drawn(form("a"), style("/F 9 Tf <41>")) shouldBe drawn(form("b"), style("/F 9 Tf <41>"))
+		listOf(
+			"/F 9 Tf <41", "/F 9 Tf <41>", "/F 9 Tf (/G 9 Tf)", "/F 9 Tf % /G 9 Tf", "/F 9 Tf [/G]", "/F\u000c9 Tf",
+			"/F 9 Tf / 1", "/F 9 5e1 Tf", "/F 9 Tf \u00e9", "/F 9 Tf" + " ".repeat(1018),
+		).forEach { text ->
+			withClue(text.trim()) {
+				drawn(form("a"), style(text)) shouldBe drawn(form("a"), style(text))
+				drawn(form("a"), style(text)) shouldNotBe drawn(form("b"), style(text))
+			}
+		}
+		listOf(
+			"/F 9 Tf", "0 0 .5 rg/F 9.5 Tf", "\r\n/F +9 Tf\t0 g", "0.2 0.3 0.4 0.5 k /F 9 Tf 0 Tr T* '", "",
+			"/F 9 Tf" + " ".repeat(1017),
+		).forEach { text ->
+			withClue(text.trim()) { drawn(form("a"), style(text)) shouldBe drawn(form("b"), style(text)) }
+		}
+		listOf("/F 9 Tf BI /W 1 ID /G 9 Tf EI", "/#47 9 Tf").forEach { text ->
+			withClue(text) { drawn(form("a"), style(text)) shouldNotBe drawn(form("b"), style(text)) }
+		}
 		drawn(form("a"), "DA" to COSInteger.ONE) shouldBe drawn(form("b"), "DA" to COSInteger.ONE)
 	}
 

@@ -8,6 +8,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import org.apache.pdfbox.cos.COSName
 
 /**
  * Verifies that [PageListReader] finds the pages that are there, in their order, whatever the page tree says about
@@ -96,6 +97,17 @@ class PageListReaderTest : FunSpec({
 		listOf("/Type/Page/Kids[]", "/Type/Page/Kids null", "/Type/X", "/Type/Pages", "/Type(Page)").forEach {
 			withClue(it) { waysIn(2 to part("8 0 R"), 8 to "<<$it>>") shouldContainExactly listOf(1L to false, null) }
 		}
+	}
+
+	test("the parts above a page are those that name it, whatever it says itself") {
+		/** The number that each part above the pages of the document with [objects] gives for its size. */
+		fun sizesAbove(vararg objects: Pair<Int, String>) = reading(*objects) { reader ->
+			(1..reader.numberOfPages).map { page -> reader.partsAbove(page).map { it.getInt(COSName.COUNT) } }
+		}
+
+		sizesAbove(2 to part("8 0 R 6 0 R 9 0 R", 10), 8 to part("5 0 R", 11), 9 to part("8 0 R", 12), *pages)
+			.shouldContainExactly(listOf(11, 10), listOf(10), listOf(11, 12, 10))
+		sizesAbove(2 to page(8)) shouldContainExactly listOf(emptyList())
 	}
 
 	test("a part of the tree that lies within itself is left out there, and one that is named again is not") {

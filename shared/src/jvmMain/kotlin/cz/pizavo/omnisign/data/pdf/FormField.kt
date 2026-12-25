@@ -5,16 +5,19 @@ import org.apache.pdfbox.cos.COSBase
 import org.apache.pdfbox.cos.COSDictionary
 import org.apache.pdfbox.cos.COSName
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationPopup
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationWidget
 
 /**
- * The form field that [annotation] shows, if it shows one. A field takes most of what it lacks from those above it.
+ * The form field that [annotation] shows, if it shows one. A field takes most of what it lacks from those above it, and
+ * the annotation says itself which one that is. [FieldTree] finds what is above it the other way round.
  */
 internal class FormField(private val annotation: PDAnnotation) {
 
 	/**
-	 * The annotation, which can be the field itself, and all fields above it, the nearest first. An annotation that
-	 * shows no field stands alone.
+	 * The annotation, which can be the field itself, and all fields above it, the nearest first. Any annotation that
+	 * says so has some, as it need not be of the kind that shows a field for every program to take it for one. Only
+	 * the window of a comment has the comment there instead.
 	 */
 	val levels: List<COSDictionary> = levels()
 
@@ -40,7 +43,7 @@ internal class FormField(private val annotation: PDAnnotation) {
 		var level: COSDictionary? = annotation.cosObject
 		while (level != null && found.add(level)) {
 			work?.step()
-			level = if (annotation is PDAnnotationWidget) level.getCOSDictionary(COSName.PARENT) else null
+			level = if (annotation is PDAnnotationPopup) null else level.getCOSDictionary(COSName.PARENT)
 		}
 		return found.toList()
 	}

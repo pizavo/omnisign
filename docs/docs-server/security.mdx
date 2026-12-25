@@ -291,6 +291,10 @@ programs, Adobe's above all, show instead of the pages. A program that signs suc
 part anew, so the server can't tell a harmless change from another. If you accept forms, refuse those
 with an XFA part, or have them saved as plain PDFs before they are signed.
 
+A file that breaks the rules for PDFs can look different from one program to the next. The comparison
+allows for that and reports a change that any of them may show. It can still miss one, for example where
+the file gives the same entry twice in one place.
+
 When the server can't compare the two, for example because what was added is damaged, the report doesn't
 pass over it. The signature or timestamp is judged as if its pages had changed: under the default
 policy its `indication` is `TOTAL_FAILED`. The message `VALIDATION_STATE_NOT_COMPARED` among its

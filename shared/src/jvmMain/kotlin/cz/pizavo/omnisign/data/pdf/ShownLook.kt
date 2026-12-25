@@ -49,8 +49,9 @@ internal fun PDAnnotation.otherLooks(): List<COSBase?> {
 	}
 }
 
-/** Whether there is any room to paint this annotation in. */
-private val PDAnnotation.hasRoom: Boolean get() = rectangle?.let { it.width > 0 && it.height > 0 } == true
+/** Whether any program finds room to paint this annotation in, as some do where PDFBox reads no rectangle. */
+private val PDAnnotation.hasRoom: Boolean
+	get() = cosObject.getDictionaryObject(COSName.RECT).plainRectangle()?.let { it.width > 0 && it.height > 0 } ?: true
 
 /** What this dictionary of looks has, each with its name and, where that stands for several, that of the state. */
 private fun COSDictionary.byName(): List<Pair<List<COSName>, COSBase?>> = keySet().sorted().flatMap { kind ->

@@ -13,6 +13,8 @@ import org.apache.pdfbox.cos.COSDictionary
 import org.apache.pdfbox.cos.COSFloat
 import org.apache.pdfbox.cos.COSInteger
 import org.apache.pdfbox.cos.COSName
+import org.apache.pdfbox.cos.COSNull
+import org.apache.pdfbox.cos.COSNumber
 import org.apache.pdfbox.cos.COSObject
 import org.apache.pdfbox.cos.COSObjectKey
 import org.apache.pdfbox.cos.COSStream
@@ -28,8 +30,8 @@ import java.io.ByteArrayOutputStream
 import java.util.zip.DeflaterOutputStream
 
 /**
- * Verifies that [PageFingerprints] tells two states of a page apart by everything PDFBox draws the page from and by all
- * that its annotations and form fields hold, and not by what a program changes that only signs the document.
+ * Verifies that [PageFingerprints] tells two states of a page apart by everything a program can draw the page from and
+ * by all that its annotations and form fields hold, and not by what a program changes that only signs the document.
  */
 class PageFingerprintsTest : FunSpec({
 
@@ -49,13 +51,16 @@ class PageFingerprintsTest : FunSpec({
 		createOutputStream().use { it.write(content.encodeToByteArray()) }
 	}
 
-	/** The fingerprints of a page, which [adjust] changes, and of its annotations. */
-	fun fingerprints(adjust: PDDocument.(PDPage) -> Unit): List<String> = PDDocument().use { document ->
+	/** The fingerprints of a page, which [adjust] changes, and of its annotations. The tree names it through [above]. */
+	fun fingerprints(
+		vararg above: COSDictionary,
+		adjust: PDDocument.(PDPage) -> Unit,
+	): List<String> = PDDocument().use { document ->
 		val page = PDPage(PDRectangle(200f, 100f)).also(document::addPage)
 		page.cosObject.setItem(COSName.CONTENTS, stream("0 g"))
 		page.resources = PDResources(dictionary("Font" to dictionary("F" to dictionary("Name" to name("F")))))
 		document.adjust(page)
-		PageFingerprints(document).of(document.getPage(0), page.annotations)
+		PageFingerprints(document).of(document.getPage(0), page.annotations, above.toList())
 	}
 
 	/** The fingerprints of a page and of its only annotation, which is of the kind [subtype] and has [entries]. */
@@ -63,6 +68,9 @@ class PageFingerprintsTest : FunSpec({
 		val annotation = dictionary("Subtype" to name(subtype), "Rect" to numbers(10, 10, 60, 30), *entries)
 		page.annotations = listOf(PDAnnotation.createAnnotation(annotation))
 	}
+
+	/** An array of what each of [texts] is as a number in a PDF. */
+	fun written(vararg texts: String) = COSArray(texts.map { COSNumber.get(it) })
 
 	/** The entry with a look whose stream holds [content]. */
 	fun look(content: String) = "AP" to dictionary("N" to stream(content))
@@ -82,12 +90,71 @@ class PageFingerprintsTest : FunSpec({
 			"the shown part" to { it.cropBox = PDRectangle(5f, 0f, 195f, 100f) },
 			"the turn" to { it.rotation = 180 },
 		).forEach { (what, change) ->
-			withClue(what) { fingerprints(change) shouldNotBe plain }
+			withClue(what) { fingerprints(adjust = change) shouldNotBe plain }
 		}
-		fingerprints {
-			it.mediaBox = PDRectangle(-10f, -10f, 300f, 300f)
-			it.cropBox = PDRectangle(200f, 100f)
-		} shouldBe plain
+		listOf("Group" to dictionary("K" to COSBoolean.TRUE), "UserUnit" to COSInteger.TWO, "AA" to dictionary())
+			.forEach { (key, value) ->
+				withClue(key) { fingerprints { it.cosObject.setItem(name(key), value) } shouldNotBe plain }
+			}
+	}
+
+	test("a page is told apart by all it can take from the parts of the page tree above it, whatever their type") {
+		val pages = "Type" to COSName.PAGES
+		val box = "XObject" to dictionary("Names" to stream("0.5 g"))
+		val taken = listOf(
+			"MediaBox" to numbers(0, 0, 90, 90), "CropBox" to numbers(5, 5, 90, 90), "Rotate" to COSInteger.get(90),
+			"Resources" to dictionary(box),
+		)
+
+		/** The fingerprints of a page that has nothing of its own below [above], which it names itself or not. */
+		fun below(vararg above: COSDictionary, isNamed: Boolean) =
+			fingerprints(*if (isNamed) emptyArray() else above) { page ->
+				taken.forEach { (key, _) -> page.cosObject.removeItem(name(key)) }
+				page.cosObject.removeItem(COSName.PARENT)
+				if (isNamed) page.cosObject.setItem(COSName.PARENT, above.first())
+			}
+
+		taken.forEach { (key, value) ->
+			listOf(true, false).forEach { isNamed ->
+				withClue("$key, named by the page: $isNamed") {
+					listOf(arrayOf(pages), emptyArray()).forEach { type ->
+						below(dictionary(*type, key to value), isNamed = isNamed) shouldNotBe
+							below(dictionary(*type), isNamed = isNamed)
+					}
+				}
+			}
+		}
+		val top = dictionary("Resources" to dictionary(box))
+		below(dictionary("Parent" to top), isNamed = true) shouldNotBe
+			below(dictionary("Parent" to dictionary()), isNamed = true)
+		below(dictionary("Parent" to top, "Resources" to dictionary()), isNamed = true) shouldNotBe
+			below(dictionary("Parent" to dictionary(), "Resources" to dictionary()), isNamed = true)
+		below(dictionary(), top, isNamed = false) shouldNotBe below(dictionary(), dictionary(), isNamed = false)
+		below(dictionary("Parent" to top.apply { setItem(COSName.PARENT, this) }), isNamed = true) shouldBe
+			below(dictionary("Parent" to dictionary("Resources" to dictionary(box))), isNamed = true)
+	}
+
+	test("a page that has for itself now what it took from above it, or what every program takes, is the same") {
+		val above = dictionary(
+			"Type" to COSName.PAGES, "Resources" to dictionary("Font" to dictionary("F" to dictionary())),
+			"MediaBox" to numbers(0, 0, 90, 90),
+		)
+
+		/** The fingerprints of a page below [above] that has [entries] for itself. */
+		fun page(vararg entries: Pair<String, COSBase>) = fingerprints(above) { page ->
+			page.cosObject.run {
+				listOf(COSName.MEDIA_BOX, COSName.RESOURCES).forEach(::removeItem)
+				setItem(COSName.PARENT, above)
+				addAll(dictionary(*entries))
+			}
+		}
+
+		page(
+			"Resources" to dictionary("Font" to dictionary("F" to dictionary())),
+			"MediaBox" to COSArray(listOf(COSInteger.ZERO, COSInteger.ZERO, COSInteger.get(90), COSFloat("90.0"))),
+			"CropBox" to numbers(0, 0, 90, 90), "Rotate" to COSInteger.ZERO,
+		) shouldBe page()
+		page("CropBox" to numbers(0, 0, 90, 80)) shouldNotBe page()
 	}
 
 	test("a page is told apart by which of its layers are shown") {
@@ -129,6 +196,48 @@ class PageFingerprintsTest : FunSpec({
 		}
 	}
 
+	test("an annotation is told apart by its look wherever a program may find room for it") {
+		listOf(
+			arrayOf("50", "400", "150", "420", "0"), arrayOf("5e1", "400", "150", "420"), arrayOf("50", "400", "150"),
+			arrayOf("50", "400", "5e1", "400"),
+		).forEach { place ->
+			withClue(place.toList()) {
+				val rectangle = "Rect" to written(*place)
+
+				annotated("Widget", look("0.2 g"), rectangle) shouldNotBe annotated("Widget", look("0.9 g"), rectangle)
+			}
+		}
+		annotated("Widget", look("0.2 g"), "Rect" to COSNull.NULL) shouldNotBe
+			annotated("Widget", look("0.9 g"), "Rect" to COSNull.NULL)
+	}
+
+	test("the place of an annotation counts by its corners, and by how it is written where programs may differ") {
+		/** The fingerprints of a page and of a field in [place]. */
+		fun at(vararg place: String) = annotated("Widget", "Rect" to written(*place))
+		val field = at("50", "400", "150", "420")
+
+		at("50.0", "+400", "150.", "420.00") shouldBe field
+		at("150", "420", "50", "400") shouldBe field
+		listOf(
+			at("5e1", "400", "150", "420"), at("50", "400", "150", "420", "0"), at("50", "400", "150"),
+			annotated("Widget", "Rect" to COSNull.NULL),
+		).also { it.shouldBeUnique() }.forEach { it shouldNotBe field }
+	}
+
+	test("flags that are not written as a whole number count as they are") {
+		listOf("F", "Ff").forEach { key ->
+			withClue(key) {
+				listOf(
+					annotated("Widget"), annotated("Widget", key to COSInteger.TWO),
+					annotated("Widget", key to COSFloat("2.0")), annotated("Widget", key to COSFloat("4.0")),
+				).shouldBeUnique()
+				annotated("Widget", key to COSInteger.get((1L shl 32) + 2)) shouldNotBe
+					annotated("Widget", key to COSInteger.TWO)
+				annotated("Widget", key to COSInteger.ZERO) shouldBe annotated("Widget")
+			}
+		}
+	}
+
 	test("what a program changes that only signs the document does not count, and neither does what leads elsewhere") {
 		val lock = 64 + 128 + 512L
 
@@ -156,13 +265,14 @@ class PageFingerprintsTest : FunSpec({
 	test("a page, a field or an annotation that an annotation names counts by its number and not by what is in it") {
 		/** The fingerprints of an annotation that leads through [entries] to the object 7, which holds [content]. */
 		fun leading(entries: (COSBase) -> Pair<String, COSBase>, content: String, number: Long = 7) =
-			annotated("Link", entries(COSObject(dictionary("X" to COSString(content)), COSObjectKey(number, 0))))
+			annotated("Popup", entries(COSObject(dictionary("X" to COSString(content)), COSObjectKey(number, 0))))
 
 		mapOf<String, (COSBase) -> Pair<String, COSBase>>(
 			"a place" to { "Dest" to COSArray(listOf(it, name("Fit"))) },
 			"an action" to { "A" to dictionary("S" to name("GoTo"), "D" to COSArray(listOf(it, name("Fit")))) },
 			"fields to send" to { "A" to dictionary("Fields" to COSArray(listOf(it))) },
 			"the comment it answers" to { "IRT" to it },
+			"the comment whose window it is" to { "Parent" to it },
 		).forEach { (what, entries) ->
 			withClue(what) {
 				leading(entries, "a") shouldBe leading(entries, "b")
@@ -170,6 +280,44 @@ class PageFingerprintsTest : FunSpec({
 			}
 		}
 		leading({ "A" to it }, "a") shouldNotBe leading({ "A" to it }, "b")
+	}
+
+	test("a link that names a place is told apart by where the document has that place") {
+		/** The object with [number] of a page. */
+		fun page(number: Long) = COSObject(dictionary("X" to COSString("$number")), COSObjectKey(number, 0))
+
+		/** The fingerprints of a link with [entries] in a document whose catalog has [names]. */
+		fun link(names: Pair<String, COSBase>, vararg entries: Pair<String, COSBase>) = fingerprints { page ->
+			documentCatalog.cosObject.addAll(dictionary(names))
+			val link = dictionary("Subtype" to name("Link"), "Rect" to numbers(10, 10, 60, 30), *entries)
+			page.annotations = listOf(PDAnnotation.createAnnotation(link))
+		}
+
+		/** The tree of names with "terms", which leads to the page with [number], through a dictionary or not. */
+		fun tree(number: Long, isWrapped: Boolean): Pair<String, COSBase> {
+			val place = COSArray(listOf(page(number), name("Fit")))
+			val leaf = dictionary(
+				"Names" to COSArray(listOf(COSString("terms"), if (isWrapped) dictionary("D" to place) else place)),
+			)
+			return "Names" to dictionary("Dests" to dictionary("Kids" to COSArray(listOf(leaf))))
+		}
+
+		listOf(
+			"Dest" to COSString("terms"), "A" to dictionary("S" to name("GoTo"), "D" to COSString("terms")),
+		).forEach { entry ->
+			listOf(true, false).forEach { isWrapped ->
+				withClue("$entry, $isWrapped") {
+					link(tree(7, isWrapped), entry) shouldBe link(tree(7, isWrapped), entry)
+					link(tree(7, isWrapped), entry) shouldNotBe link(tree(8, isWrapped), entry)
+				}
+			}
+		}
+		val old = "Dest" to name("terms")
+		link("Dests" to dictionary("terms" to COSArray(listOf(page(7)))), old) shouldNotBe
+			link("Dests" to dictionary("terms" to COSArray(listOf(page(8)))), old)
+		link(tree(7, false), "Dest" to COSString("other")) shouldBe link(tree(8, false), "Dest" to COSString("other"))
+		link(tree(7, false), "Contents" to COSString("terms")) shouldBe
+			link(tree(8, false), "Contents" to COSString("terms"))
 	}
 
 	test("a picture that an annotation names counts with everything in it, whatever the names of its parts") {
@@ -356,7 +504,8 @@ class PageFingerprintsTest : FunSpec({
 		}
 		field("Parent" to dictionary().apply { setItem(COSName.PARENT, this) }) shouldBe
 			field("Parent" to dictionary())
-		annotated("Stamp", look("0.2 g"), "Parent" to dictionary(value)) shouldBe annotated("Stamp", look("0.2 g"))
+		annotated("Stamp", "Parent" to dictionary(value)) shouldNotBe
+			annotated("Stamp", "Parent" to dictionary("V" to COSString("900")))
 
 		val signature = "V" to dictionary("Contents" to COSString("signature"))
 		field("FT" to COSName.SIG, signature) shouldBe field("FT" to COSName.SIG)
@@ -364,6 +513,51 @@ class PageFingerprintsTest : FunSpec({
 			field("Parent" to dictionary("FT" to COSName.SIG))
 		field("V" to packedLook("100".encodeToByteArray())) shouldNotBe
 			field("V" to packedLook("900".encodeToByteArray()))
+	}
+
+	test("an annotation is told apart by the fields that list it, though it does not say that they are above it") {
+		/**
+		 * The fingerprints of an annotation that a field with [entries] lists, through [between] others, in a form
+		 * whose font "G" is [font].
+		 */
+		fun listed(
+			vararg entries: Pair<String, COSBase>,
+			between: Int = 0,
+			isNamed: Boolean = false,
+			font: String = "Courier",
+		) =
+			fingerprints { page ->
+				val annotation = dictionary("Subtype" to COSName.WIDGET, "Rect" to numbers(10, 10, 60, 30))
+				val field = (0 until between).fold(annotation) { part, _ -> dictionary("Kids" to COSArray(listOf(part))) }
+					.let { dictionary("Kids" to COSArray(listOf(it)), *entries) }
+				if (isNamed) annotation.setItem(COSName.PARENT, field)
+				documentCatalog.cosObject.setItem(
+					COSName.ACRO_FORM,
+					dictionary(
+						"Fields" to COSArray(listOf(field)),
+						"DR" to dictionary("Font" to dictionary("F" to dictionary(), "G" to dictionary("X" to name(font)))),
+					),
+				)
+				page.annotations = listOf(PDAnnotation.createAnnotation(annotation))
+			}
+		val value = "V" to COSString("100")
+
+		listOf(0, 1, 5).forEach { between ->
+			withClue(between) {
+				listOf(
+					listed(value, between = between), listed("V" to COSString("900"), between = between),
+					listed(value, "Ff" to COSInteger.get(4096), between = between),
+					listed(value, "DA" to COSString("/F 9 Tf"), between = between),
+					listed(value, "DA" to COSString("/G 9 Tf"), between = between),
+				).shouldBeUnique()
+				listed(value, "Ff" to COSInteger.ONE, between = between) shouldBe listed(value, between = between)
+			}
+		}
+		listed("DA" to COSString("/G 9 Tf")) shouldNotBe listed("DA" to COSString("/G 9 Tf"), font = "Mine")
+		listed("DA" to COSString("/F 9 Tf")) shouldBe listed("DA" to COSString("/F 9 Tf"), font = "Mine")
+		listed(value, isNamed = true) shouldNotBe listed("V" to COSString("900"), isNamed = true)
+		listed("FT" to COSName.SIG, "V" to dictionary("Contents" to COSString("signature"))) shouldBe
+			listed("FT" to COSName.SIG)
 	}
 
 	test("a field that is locked for itself keeps the other flags it has from the field above it") {

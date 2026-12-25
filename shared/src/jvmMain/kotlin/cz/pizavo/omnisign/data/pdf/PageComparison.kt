@@ -10,6 +10,7 @@ import eu.europa.esig.dss.pdf.modifications.PdfDifferencesFinder
 import eu.europa.esig.dss.pdf.modifications.PdfModification
 import eu.europa.esig.dss.pdf.pdfbox.PdfBoxDocumentReader
 import io.github.oshai.kotlinlogging.KotlinLogging
+import org.apache.pdfbox.cos.COSDictionary
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation
 
 private val logger = KotlinLogging.logger {}
@@ -65,8 +66,8 @@ class PageComparison : PdfDifferencesFinder by DefaultPdfDifferencesFinder() {
 		return (1..minOf(signed.numberOfPages, final.numberOfPages)).filter { number ->
 			DocumentWork.current()?.check()
 			try {
-				before.of(signed.getPDPage(number), annotationsBefore(number, signed, final)) !=
-					now.of(final.getPDPage(number), annotationsKept(number, signed, final))
+				before.of(signed.getPDPage(number), annotationsBefore(number, signed, final), signed.partsAbove(number)) !=
+					now.of(final.getPDPage(number), annotationsKept(number, signed, final), final.partsAbove(number))
 			} catch (e: Exception) {
 				unreadable(number, e)
 			} catch (e: StackOverflowError) {
@@ -78,6 +79,10 @@ class PageComparison : PdfDifferencesFinder by DefaultPdfDifferencesFinder() {
 	/** The reader that PDFBox gives the pages through, which a [WorkCheckingPdfReader] stands in front of. */
 	private fun PdfDocumentReader.ofPdfBox(): PdfBoxDocumentReader =
 		(if (this is WorkCheckingPdfReader) reader else this) as PdfBoxDocumentReader
+
+	/** The parts of the page tree that name the page with [number], if this reads the tree itself. */
+	private fun PdfBoxDocumentReader.partsAbove(number: Int): List<COSDictionary> =
+		(this as? PageListReader)?.partsAbove(number).orEmpty()
 
 	/** Take the page with [number] for one that looks different, as [cause] keeps it from being read. */
 	private fun unreadable(number: Int, cause: Throwable): Boolean {

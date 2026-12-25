@@ -12,7 +12,6 @@ import org.apache.pdfbox.cos.COSStream
 import org.apache.pdfbox.cos.COSString
 import org.apache.pdfbox.pdmodel.documentinterchange.markedcontent.PDPropertyList
 import org.apache.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentGroup
-import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 import java.util.IdentityHashMap
 
@@ -26,10 +25,14 @@ import java.util.IdentityHashMap
  * Whatever is added and whatever is read of a stream counts towards the computing time of the document, as many
  * annotations can share one look that takes long to go through.
  *
+ * @param places What the document has a name for, if it can have any.
  * @param isEnabled Whether the document shows the contents of a layer. A layer that is switched on or off has another
  *   fingerprint, and so does all that refers to it.
  */
-internal class Fingerprints(private val isEnabled: (PDOptionalContentGroup) -> Boolean) {
+internal class Fingerprints(
+	private val places: NamedPlaces? = null,
+	private val isEnabled: (PDOptionalContentGroup) -> Boolean,
+) {
 
 	private val work = DocumentWork.current()
 	private val streams = IdentityHashMap<COSStream, ByteArray>()
@@ -46,7 +49,8 @@ internal class Fingerprints(private val isEnabled: (PDOptionalContentGroup) -> B
 	/**
 	 * The fingerprint of [part], which is the entries of an annotation or a form field. It can lead to pages, fields
 	 * and other annotations, and through them to the whole document. The number of such an object counts and not what
-	 * is in it, since that is compared by itself.
+	 * is in it, since that is compared by itself. Where the part names a place by the name the document has for it,
+	 * the place counts too.
 	 *
 	 * @throws java.io.IOException When a stream cannot be read.
 	 */
@@ -105,7 +109,11 @@ internal class Fingerprints(private val isEnabled: (PDOptionalContentGroup) -> B
 			add(key)
 			when {
 				role == Role.DRAWN && key == COSName.RESOURCES -> addResources(value)
-				isPart -> add(value, seen, if (key in NAMES_ANOTHER) Role.NAMED else Role.PART)
+				isPart && key in NAMES_ANOTHER -> {
+					add(value, seen, Role.NAMED)
+					places?.under(value.resolved())?.forEach { add(it.resolved(), seen, Role.NAMED) }
+				}
+				isPart -> add(value, seen, Role.PART)
 				else -> add(value, seen, Role.OTHER)
 			}
 		}
@@ -128,13 +136,6 @@ internal class Fingerprints(private val isEnabled: (PDOptionalContentGroup) -> B
 			add(">>")
 		}
 	}
-
-	/**
-	 * This number as the document has it, unless it is written as numbers are in a PDF. PDFBox reads one with an
-	 * exponent, for example, which a PDF must not have, and another program may take it for something else.
-	 */
-	private fun COSFloat.oddlyWritten(): String? =
-		ByteArrayOutputStream().also(::writePDF).toString(Charsets.ISO_8859_1).takeUnless(NUMBER::matches)
 
 	/** What this refers to, if it is a reference, or else itself. */
 	private fun COSBase?.resolved(): COSBase? = if (this is COSObject) getObject() else this
@@ -195,8 +196,5 @@ internal class Fingerprints(private val isEnabled: (PDOptionalContentGroup) -> B
 
 		const val ALGORITHM = "SHA-256"
 		const val BUFFER_SIZE = 8192
-
-		/** How a number that need not be whole is written in a PDF. */
-		val NUMBER = Regex("[+-]?(\\d+\\.?\\d*|\\.\\d+)")
 	}
 }

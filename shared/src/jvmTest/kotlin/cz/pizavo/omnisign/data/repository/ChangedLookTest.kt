@@ -37,6 +37,9 @@ import org.apache.pdfbox.cos.COSBase
 import org.apache.pdfbox.cos.COSDictionary
 import org.apache.pdfbox.cos.COSInteger
 import org.apache.pdfbox.cos.COSName
+import org.apache.pdfbox.cos.COSNumber
+import org.apache.pdfbox.cos.COSStream
+import org.apache.pdfbox.cos.COSString
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
 import org.apache.pdfbox.pdmodel.PDResources
@@ -164,8 +167,8 @@ class ChangedLookTest : FunSpec({
 	fun OperationResult<ValidationReport>.warnings(): List<List<String>> =
 		allWarnings().map { warnings -> warnings.filter { "Visual difference" in it } }
 
-	/** The warning that names the page with [number]. */
-	fun warning(number: Int) = listOf("Visual difference is detected on page(s) [$number]")
+	/** The warning that names [pages]. */
+	fun warning(vararg pages: Int) = listOf("Visual difference is detected on page(s) ${pages.toList()}")
 
 	/** For each signature in [document], the pages that the services of [pdf] find to look different. */
 	fun differences(
@@ -295,6 +298,83 @@ class ChangedLookTest : FunSpec({
 			withClue(what) {
 				operations.validate(signed.changed { listOf(change()) }).warnings() shouldBe listOf(warning(3))
 			}
+		}
+	}
+
+	test("a change of a file that is not written as a PDF has it is a changed look, however PDFBox reads it") {
+		val lastPage: PDDocument.() -> COSDictionary = { getPage(2).cosObject }
+		val places = COSName.getPDFName("Dests")
+
+		/** The boxes that the root of the page tree has for all pages. */
+		fun PDDocument.boxes(): COSDictionary =
+			pages.cosObject.getCOSDictionary(COSName.RESOURCES).getCOSDictionary(COSName.XOBJECT)
+
+		/** A stream with a box that is filled with [gray]. */
+		fun PDDocument.box(gray: String): COSStream =
+			look("$gray g 0 0 100 20 re f").normalAppearance.appearanceStream.cosObject
+
+		/** The field that lists "Note", which does not say so. */
+		fun PDDocument.above(): COSDictionary = (form().getCOSArray(COSName.FIELDS).getObject(1) as COSDictionary)
+
+		/** A link to the place that the document calls "terms". */
+		fun link() = COSDictionary().apply {
+			setItem(COSName.SUBTYPE, COSName.getPDFName("Link"))
+			setItem(COSName.RECT, PDRectangle(50f, 200f, 100f, 20f).cosArray)
+			setString(COSName.DEST, "terms")
+		}
+
+		/** The entry of the catalog that says that "terms" is the page with [number]. */
+		fun PDDocument.terms(number: Int) = COSDictionary().apply {
+			val place = COSArray(listOf(getPage(number).cosObject, COSName.getPDFName("Fit")))
+			setItem(places, COSDictionary().apply {
+				setItem(COSName.NAMES, COSArray(listOf(COSString("terms"), place)))
+			})
+		}
+
+		val signed = pki.signedPdf(signer, document = unsigned {
+			amount().cosObject.setItem(
+				COSName.RECT, COSArray(listOf(50L, 400L, 150L, 420L, 0L).map(COSInteger::get)),
+			)
+			pages.cosObject.setItem(COSName.RESOURCES, COSDictionary().apply {
+				setItem(COSName.XOBJECT, COSDictionary().apply { setItem(COSName.NAMES, box("0.2")) })
+			})
+			pages.cosObject.removeItem(COSName.TYPE)
+			lastPage().removeItem(COSName.RESOURCES)
+			getPage(2).setContents(PDStream(this).apply {
+				createOutputStream().use { it.write("/Names Do".encodeToByteArray()) }
+			})
+			val note = field("Note").cosObject
+			form().getCOSArray(COSName.FIELDS).set(1, COSDictionary().apply {
+				setString(COSName.V, "100")
+				setItem(COSName.KIDS, COSArray(listOf(note)))
+			})
+			lastPage().getCOSArray(COSName.ANNOTS).add(link())
+			documentCatalog.cosObject.setItem(COSName.NAMES, terms(0))
+		})
+
+		operations.validate(signed).warnings() shouldBe listOf(emptyList())
+		mapOf<String, PDDocument.() -> COSDictionary>(
+			"a field whose place has five numbers" to
+				{ amount().apply { appearance = look("0.9 g 0 0 100 20 re f") }.cosObject },
+			"a place with an exponent" to {
+				field("Later").cosObject.apply {
+					setItem(COSName.RECT, COSArray(listOf("5e1", "300", "150", "340").map { COSNumber.get(it) }))
+				}
+			},
+			"the value of a field that only lists its annotation" to { above().apply { setString(COSName.V, "900") } },
+			"where a link leads by the name of a place" to
+				{ documentCatalog.cosObject.apply { setItem(COSName.NAMES, terms(1)) } },
+		).forEach { (what, change) ->
+			withClue(what) {
+				operations.validate(signed.changed { listOf(change()) }).warnings() shouldBe listOf(warning(3))
+			}
+		}
+		withClue("a box of a part of the page tree without a type, which all pages can take") {
+			val changed = signed.changed {
+				boxes().setItem(COSName.NAMES, box("0.9"))
+				listOf(pages.cosObject)
+			}
+			operations.validate(changed).warnings() shouldBe listOf(warning(1, 2, 3))
 		}
 	}
 

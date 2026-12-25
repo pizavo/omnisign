@@ -545,8 +545,22 @@ document, such as the flags that lock a field and the date of the last change, a
 A program that signs also adds fonts to the form, so a font counts only for the fields that are drawn
 with it, and the two that PDFBox and Acrobat add to every form count as if they had been there
 (`isStandardFormFont`). A page, field or annotation that an action or a comment names counts by its
-object number, as it would lead through the whole document otherwise. An empty signature field that
-showed nothing is left out once somebody has signed in it.
+object number, as it would lead through the whole document otherwise. Where a link names a place that
+the document has a name for, the place counts too (`NamedPlaces`). An empty signature field that showed
+nothing is left out once somebody has signed in it.
+
+All of this goes by what the file says and not by what PDFBox reads from it. PDFBox finds no rectangle
+in `/Rect [50 400 150 420 0]`, for example, and takes nothing from a part of the page tree that lacks its
+`/Type`, while MuPDF does both. So a rectangle counts in one common form only when every program reads
+the same from it (`plainRectangle`), and otherwise as it is written, and a look counts wherever some
+program may find room for it. What a page can take from above it counts for every part of the page tree
+on both ways there: the one that the `/Parent` entries give and the one through the `/Kids`. The fields
+above an annotation count on both ways as well (`FormField`, `FieldTree`). A page that has for itself now
+what it took from above it before stays the same, since Acrobat writes it that way when somebody signs.
+A style that is more than a few names, numbers and operators may be drawn with any font of the form.
+Keep to this when you add an entry: compare what is there, and use what PDFBox makes of it only on top.
+Two things still get past it, because PDFBox drops them while it reads the file: an entry that stands
+twice in one dictionary, of which it keeps the last, and a number it repairs, such as `--16.33`.
 
 Nothing tells of a change in the XFA part of a form (`/AcroForm /XFA`). It belongs to no page, a program
 may write it anew when it signs the form, and DSS takes every stream that was replaced for a part of

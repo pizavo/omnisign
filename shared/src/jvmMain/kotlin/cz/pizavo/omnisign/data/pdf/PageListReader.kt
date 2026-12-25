@@ -27,7 +27,7 @@ internal class PageListReader(document: DSSDocument, password: String?, memory: 
 
 	override fun getNumberOfPages(): Int = pages.size
 
-	override fun getPDPage(page: Int): PDPage = PDPage(pages[page - 1].dictionary)
+	override fun getPDPage(page: Int): PDPage = PDPage(pages[page - 1].part.dictionary)
 
 	/**
 	 * How programs come to the [page], or `null` if there is none with this number: the number it has for a program
@@ -35,6 +35,10 @@ internal class PageListReader(document: DSSDocument, password: String?, memory: 
 	 * whether every program takes it for a page.
 	 */
 	fun wayTo(page: Int): Pair<Long?, Boolean>? = pages.getOrNull(page - 1)?.let { it.number to it.isPlain }
+
+	/** The parts of the page tree that name the [page], the nearest first, whatever the page says is above it. */
+	fun partsAbove(page: Int): List<COSDictionary> =
+		generateSequence(pages[page - 1].part.above) { it.above }.map { it.dictionary }.toList()
 
 	/**
 	 * The pages in their order, and with them whatever only some programs take for one. Every step on the way counts in
@@ -44,24 +48,26 @@ internal class PageListReader(document: DSSDocument, password: String?, memory: 
 		val found = mutableListOf<Leaf>()
 		val above = mutableSetOf<COSDictionary>()
 		var passed = 0L
-		val read = DeepRecursiveFunction<Pair<COSDictionary, Long>, Unit> { (part, last) ->
+		val read = DeepRecursiveFunction<Pair<Part, Long>, Unit> { (part, last) ->
 			meter.add(STEP)
-			val kids = part.getCOSArray(COSName.KIDS)
-			if (kids == null || !part.isOnlyTreePart()) {
+			val dictionary = part.dictionary
+			val kids = dictionary.getCOSArray(COSName.KIDS)
+			if (kids == null || !dictionary.isOnlyTreePart()) {
 				passed++
-				found += Leaf(part, passed.takeIf { it <= last }, part.isPlainPage())
+				found += Leaf(part, passed.takeIf { it <= last }, dictionary.isPlainPage())
 			}
-			if (kids != null && above.add(part)) {
-				val end = passed + part.getInt(COSName.COUNT, 0)
+			if (kids != null && above.add(dictionary)) {
+				val end = passed + dictionary.getInt(COSName.COUNT, 0)
 				kids.forEach { kid ->
 					val named = if (kid is COSObject) kid.`object` else kid
-					if (named is COSDictionary) callRecursive(named to minOf(last, end))
+					if (named is COSDictionary) callRecursive(Part(named, part) to minOf(last, end))
 				}
 				passed = end
-				above -= part
+				above -= dictionary
 			}
 		}
-		pdDocument.documentCatalog.cosObject.getCOSDictionary(COSName.PAGES)?.let { read(it to Long.MAX_VALUE) }
+		pdDocument.documentCatalog.cosObject.getCOSDictionary(COSName.PAGES)
+			?.let { read(Part(it, above = null) to Long.MAX_VALUE) }
 		return found
 	}
 
@@ -79,11 +85,14 @@ internal class PageListReader(document: DSSDocument, password: String?, memory: 
 	private fun COSDictionary.isPlainPage(): Boolean =
 		getDictionaryObject(COSName.TYPE).let { it == null || it == COSName.PAGE } && !containsKey(COSName.KIDS)
 
-	/** A page with its [dictionary], as [wayTo] tells of it. */
-	private class Leaf(val dictionary: COSDictionary, val number: Long?, val isPlain: Boolean)
+	/** A part of the page tree, or a page, with the part [above] it that names it. */
+	private class Part(val dictionary: COSDictionary, val above: Part?)
+
+	/** The [part] that is a page, as [wayTo] tells of it. */
+	private class Leaf(val part: Part, val number: Long?, val isPlain: Boolean)
 
 	private companion object {
 		/** What a page takes in the list, and in those DSS makes of the pages while it compares two states. */
-		const val STEP = 128L
+		const val STEP = 160L
 	}
 }

@@ -83,6 +83,25 @@ class CostlyPagesTest : FunSpec({
 		).plain()
 	}
 
+	/** A document in which each of [annotations] is the same, which [fields] fields list, one through the other. */
+	fun sharedListing(annotations: Int, fields: Int): ByteArray {
+		val chain = Array(fields) { 10 + it to "<</Kids[${if (it == fields - 1) 5 else 11 + it} 0 R]>>" }
+		return HandwrittenPdf(
+			1 to "<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[10 0 R]>>>>",
+			page(sharing(annotations)), 5 to "<</Type/Annot/Subtype/Widget/Rect[10 10 60 30]>>", *chain,
+		).plain()
+	}
+
+	/** A document of [pages] pages that have [parts] parts of the page tree above them, which none names below it. */
+	fun sharedTree(pages: Int, parts: Int): ByteArray {
+		val chain = Array(parts) { 10 + it to if (it == parts - 1) "<<>>" else "<</Parent ${11 + it} 0 R>>" }
+		val numbers = 10 + parts until 10 + parts + pages
+		return HandwrittenPdf(
+			2 to "<</Type/Pages/Kids[${numbers.joinToString(" ") { "$it 0 R" }}]/Count $pages>>",
+			*chain, *numbers.map { it to "<</Type/Page/Parent 10 0 R/MediaBox[0 0 9 9]>>" }.toTypedArray(),
+		).plain()
+	}
+
 	/** A document in which each of [annotations] has the same looks for [states] states, all of which are blank. */
 	fun sharedStates(annotations: Int, states: Int): ByteArray = HandwrittenPdf(
 		page(sharing(annotations)),
@@ -109,6 +128,10 @@ class CostlyPagesTest : FunSpec({
 		"streams that share their data" to (sharedData(streams = 3, size = 1_500_000) to "Fingerprints.contentsOf"),
 		"fields above many annotations" to
 			(sharedFields(annotations = 2, fields = 1_000) to "FormField.levels"),
+		"fields that list many annotations" to
+			(sharedListing(annotations = 2, fields = 1_000) to "FieldTree.above"),
+		"parts of the page tree above many pages" to
+			(sharedTree(pages = 2, parts = 1_000) to "PageFingerprints.inherited"),
 		"looks that show nothing" to (sharedStates(annotations = 2, states = 1_000) to "ShownLookKt.otherLooks"),
 	).forEach { (what, case) ->
 		val (document, step) = case
@@ -140,6 +163,8 @@ class CostlyPagesTest : FunSpec({
 		"objects that many annotations share" to { sharedLook(annotations = 10 * it, references = 5_000) },
 		"streams that share their data" to { sharedData(streams = 20 * it, size = 4_000_000) },
 		"fields above many annotations" to { sharedFields(annotations = 5_000, fields = 40 * it) },
+		"fields that list many annotations" to { sharedListing(annotations = 5_000, fields = 40 * it) },
+		"parts of the page tree above many pages" to { sharedTree(pages = 5_000, parts = 40 * it) },
 	).forEach { (what, document) ->
 		test("a document with $what is refused as too costly to validate") {
 			withClue("few") {
