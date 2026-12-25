@@ -6,6 +6,7 @@
 	<string name="warning_revocation_after_certificate_expiry">Revocation data for %1$s was issued after the certificate expired and cannot be used: the issuer no longer vouches for that period. Long-term validation material has to be added while the certificate is still valid.</string>
 	<string name="warning_revocation_access_point_missing">Revocation status cannot be checked for %1$s: no CRL distribution point or OCSP address is given, so timestamps and revocation data signed with such a certificate are disregarded while long-term validation data is gathered. Retrying will not change that; a timestamp server whose certificate names an address avoids it.</string>
 	<string name="warning_revocation_untrusted_chain">Revocation checks were skipped for %1$s in untrusted chain(s). This is expected when no trusted list is configured.</string>
+	<string name="warning_issuer_not_found">The certificate chain of "%1$s" is incomplete: the certificate of its issuer was not found.</string>
 	<string name="warning_revocation_status_unknown">Revocation status could not be confirmed for %1$s. The certificate chain may not be fully trusted by all validators.</string>
 	<string name="warning_revocation_poe_missing">Revocation data required for proof-of-existence is missing for %1$s.</string>
 	<string name="warning_revocation_poe_stale_by_time">Revocation data for %1$s predates the signature timestamp, so it does not cover the timestamp's proof-of-existence. The issuer guarantees newer revocation data by %2$s; augmenting the signature after that time closes the gap.</string>

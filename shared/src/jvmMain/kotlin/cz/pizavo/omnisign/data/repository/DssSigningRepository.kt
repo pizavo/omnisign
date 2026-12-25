@@ -329,6 +329,11 @@ class DssSigningRepository(
 						certIdNames,
 						if (fallsShort) SHORTFALL_SUPPRESSED_CATEGORIES else SIGNING_SUPPRESSED_CATEGORIES,
 						ownWarnings = expiryWarnings + tlWarnings + revocationDownloads.warnings(),
+						withoutIssuer = { certificates ->
+							holdersWithoutIssuer(certificates, verifier, signatureParams.certificateChain) {
+								certificatesIn(outputBytes, dssServiceFactory.buildPdfObjectFactory())
+							}
+						},
 					).let { if (fallsShort) it.withLevelShortfall(reachedLevel, effectiveLevel) else it }
 
 					SigningResult(

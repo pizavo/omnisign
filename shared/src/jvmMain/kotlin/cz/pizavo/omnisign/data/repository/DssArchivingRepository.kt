@@ -303,6 +303,9 @@ class DssArchivingRepository(
 		/** The OCSP answers in the document that do not count ([refusedAnswers]). */
 		val refused: Map<String, Set<String>> = finished?.let { refusedAnswers(it, verifier, anchors) }.orEmpty()
 
+		/** The certificates in the document, which is read again for them only when one is asked for. */
+		private val held by lazy { certificatesIn(output, dssServiceFactory.buildPdfObjectFactory()) }
+
 		/** What the warnings say of the whole document. */
 		val sanitized: SanitizedWarnings = sanitize { true }
 
@@ -336,6 +339,7 @@ class DssArchivingRepository(
 				embeddedFor = finished?.let { certificatesWithUsableRevocation(it, refused) }.orEmpty(),
 				staleFor = finished?.let { certificatesWithStaleRevocation(it, targetLevel, refused) }.orEmpty(),
 				obtainedFor = { certificatesWithNewRevocation(it, finished, input, verifier, refused) },
+				withoutIssuer = { certificates -> holdersWithoutIssuer(certificates, verifier) { held } },
 				concerns = concerns,
 			)
 		}

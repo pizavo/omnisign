@@ -630,7 +630,9 @@ such whichever status names it, and only revocation data older than the time it 
 as stale. Validation asks for these sentences once per signature, once per timestamp and once for the
 document, through `sanitize`'s `concerns`, so each counts and dates only the certificates that
 belong to the signature or timestamp it is shown on, and what belongs to none is reported once, for
-the document.
+the document. DSS's line that it found no issuer for a certificate belongs to no category: each such
+certificate gets one sentence of its own, which names its holder. `holdersWithoutIssuer` finds the name
+and leaves out a certificate the user trusts, whose issuer nobody needs.
 
 The categories, and roughly what each means:
 

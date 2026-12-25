@@ -28,8 +28,9 @@ class DssWarningSanitizer {
 	 * Each raw message is matched against known DSS warning patterns and placed into a
 	 * [WarningCategory] bucket. A compound status, which names several objects, is matched one
 	 * object at a time, so one status can feed several buckets. Categories are emitted in enum
-	 * declaration order, one summary line per bucket, followed by the caller's [ownWarnings] and then
-	 * by any unmatched messages verbatim.
+	 * declaration order, one summary line per bucket, followed by one line for each certificate whose issuer
+	 * was not found (see [withoutIssuer]), by the caller's [ownWarnings] and then by any unmatched messages
+	 * verbatim.
 	 * When only some objects of a compound status match, each of the others is kept as the
 	 * status's base message followed by that object's own entry.
 	 *
@@ -71,6 +72,13 @@ class DssWarningSanitizer {
 	 *   asked only about certificates of both [embeddedFor] and [staleFor] for which a download failed,
 	 *   since telling it can take judging the document as it was. For a certificate it does not give, the
 	 *   failed download is why the document holds old data only, and is reported.
+	 * @param withoutIssuer Gives the names of the holders of those of the certificates it is handed whose
+	 *   missing issuer is worth a warning. DSS logs that it found no issuer for a certificate, once for each
+	 *   time it looks for one, for a trusted certificate too, whose issuer nobody needs (see
+	 *   [holdersWithoutIssuer]). Each certificate it names gets one warning. It is not asked about a
+	 *   certificate that [WarningCategory.REVOCATION_UNTRUSTED_CHAIN] names already, as that says that its
+	 *   chain ends at no trusted certificate, nor when there is none to ask about, since telling the names can
+	 *   take parsing the document.
 	 * @param concerns Whether to report on the object with the given DSS identifier, or, when that is
 	 *   `null`, on what a message naming no object says. The count, the identifiers and the due time
 	 *   of each summary then cover the reported objects alone, and a category left without any is not
@@ -86,6 +94,7 @@ class DssWarningSanitizer {
 		embeddedFor: Set<String> = emptySet(),
 		staleFor: Set<String> = emptySet(),
 		obtainedFor: (Set<String>) -> Set<String> = { emptySet() },
+		withoutIssuer: (Set<String>) -> Map<String, String> = { ids -> ids.associateWith { certIdNames[it] ?: it } },
 		concerns: (String?) -> Boolean = { true },
 	): SanitizedWarnings {
 		if (rawWarnings.isEmpty() && findings.isEmpty() && ownWarnings.isEmpty()) {
@@ -94,6 +103,7 @@ class DssWarningSanitizer {
 
 		val buckets = mutableMapOf<WarningCategory, MutableMap<String, Instant?>>()
 		val unmatched = mutableListOf<String>()
+		val issuerNotFound = mutableSetOf<String>()
 		val notRefreshed = certificatesNotRefreshed(rawWarnings, embeddedFor intersect staleFor, obtainedFor)
 
 		for ((category, ids) in findings) {
@@ -104,6 +114,11 @@ class DssWarningSanitizer {
 			val texts = objectTexts(raw)
 			val unclassified = mutableListOf<String>()
 			for (text in texts) {
+				val lacksIssuer = ISSUER_NOT_FOUND.find(text)?.groupValues?.get(1)
+				if (lacksIssuer != null) {
+					if (concerns(lacksIssuer)) issuerNotFound += lacksIssuer
+					continue
+				}
 				val match = classify(text)
 				if (match == null) {
 					unclassified += text
@@ -134,6 +149,10 @@ class DssWarningSanitizer {
 				idNames = names,
 			)
 		}
+		annotated += issuerWarnings(
+			issuerNotFound - buckets[WarningCategory.REVOCATION_UNTRUSTED_CHAIN]?.keys.orEmpty(),
+			withoutIssuer,
+		)
 		ownWarnings.mapTo(annotated) { AnnotatedWarning(summary = it) }
 		for (raw in unmatched) {
 			annotated += AnnotatedWarning(summary = LocalizableText.Literal(raw))
@@ -162,6 +181,23 @@ class DssWarningSanitizer {
 		val inQuestion = withOldData intersect failed.toSet()
 		return if (inQuestion.isEmpty()) emptySet() else inQuestion - obtainedFor(inQuestion)
 	}
+
+	/**
+	 * One warning for each of the certificates [ids], which DSS found no issuer for, whose holder
+	 * [withoutIssuer] names.
+	 */
+	private fun issuerWarnings(
+		ids: Set<String>,
+		withoutIssuer: (Set<String>) -> Map<String, String>,
+	): List<AnnotatedWarning> =
+		if (ids.isEmpty()) emptyList()
+		else withoutIssuer(ids).map { (id, holder) ->
+			AnnotatedWarning(
+				summary = LocalizableText.of(MessageKey.WARNING_ISSUER_NOT_FOUND, holder),
+				affectedIds = listOf(id),
+				idNames = mapOf(id to holder),
+			)
+		}
 
 	/** Whether [text] says that revocation data could not be downloaded, rather than that none was found. */
 	private fun isFailedDownload(text: String): Boolean = FAILED_DOWNLOAD.any { it.containsMatchIn(text) }
@@ -276,6 +312,9 @@ class DssWarningSanitizer {
 		 * by an object identifier and its colon counts, so punctuation within a detail cannot split it.
 		 */
 		private val OBJECT_SEPARATOR = Regex("""; (?=[A-Z]-[A-F0-9]{4,}: )""")
+
+		/** What DSS logs when it finds no certificate of the issuer of a certificate, whose identifier it captures. */
+		private val ISSUER_NOT_FOUND = Regex("""Issuer not found for certificate ($CERT_ID)""")
 
 		/** What DSS logs when it cannot download a certificate's revocation data from an address. */
 		private val FAILED_DOWNLOAD = listOf(
