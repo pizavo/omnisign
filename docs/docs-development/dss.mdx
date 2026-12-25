@@ -759,7 +759,9 @@ certificate gets one sentence of its own, which names its holder. `holdersWithou
 and leaves out a certificate the user trusts, whose issuer nobody needs. When it is the certificate of a
 signer or a timestamp server itself, no authority is left in its chain, and no level from B-LT on can be
 reached. `withLevelShortfall` then gives that as the reason and drops the sentence, as well as what the
-warning about untrusted chains says of the same certificate.
+warning about untrusted chains says of the same certificate. A line that matches no pattern is shown as
+DSS wrote it, except for the few in `NOTHING_TO_DO`, which nobody can do anything about, such as that a
+form has an empty signature field. Those are among the raw warnings only.
 
 The categories, and roughly what each means:
 

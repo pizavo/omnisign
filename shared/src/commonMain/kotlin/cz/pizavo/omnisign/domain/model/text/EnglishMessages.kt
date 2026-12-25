@@ -554,8 +554,8 @@ internal object EnglishMessages {
 				"while long-term validation data is gathered. Retrying will not change that; a timestamp " +
 				"server whose certificate names an address avoids it."
 		MessageKey.WARNING_REVOCATION_UNTRUSTED_CHAIN ->
-			"Revocation checks were skipped for %1\$s in untrusted chain(s). " +
-				"This is expected when no trusted list is configured."
+			"Revocation checks were skipped for %1\$s whose chain ends at no trusted certificate. Trust the " +
+				"certificate authority, directly or through a trusted list, to have them made."
 		MessageKey.WARNING_ISSUER_NOT_FOUND ->
 			"The certificate chain of \"%1\$s\" is incomplete: the certificate of its issuer was not found."
 		MessageKey.WARNING_REVOCATION_STATUS_UNKNOWN ->

@@ -14,7 +14,8 @@ import kotlin.time.Instant
  * and ASN.1 error details. This class classifies each raw message into a
  * [WarningCategory], groups them, and emits one human-readable sentence per category.
  * Messages that do not match any known pattern are kept verbatim, so no information is
- * silently lost.
+ * silently lost. The few that nobody can do anything about get no summary and are among the
+ * raw warnings only, as they are in the log.
  *
  * The [sanitize] entry point returns a [SanitizedWarnings] bundle containing both the
  * user-friendly summaries (for display) and the original raw list (for JSON / verbose
@@ -116,6 +117,7 @@ class DssWarningSanitizer {
 
 		for (raw in rawWarnings) {
 			if (saysWhatIsBroken && raw.startsWith(SIGNER_NOT_DETERMINED)) continue
+			if (NOTHING_TO_DO.any { it.matches(raw) }) continue
 			val texts = objectTexts(raw)
 			val unclassified = mutableListOf<String>()
 			for (text in texts) {
@@ -311,6 +313,18 @@ class DssWarningSanitizer {
 		 * by an object identifier and its colon counts, so punctuation within a detail cannot split it.
 		 */
 		private val OBJECT_SEPARATOR = Regex("""; (?=[A-Z]-[A-F0-9]{4,}: )""")
+
+		/**
+		 * What DSS logs of things that are as they should be, or that a user could not change: that a form has a
+		 * signature field nobody has signed yet, that the image of a visible signature does not state its
+		 * resolution, and that the address of a certificate's issuer gave none. A chain that is incomplete because
+		 * of that is reported by the certificate whose issuer was not found (see [ISSUER_NOT_FOUND]).
+		 */
+		private val NOTHING_TO_DO = listOf(
+			Regex("""Signature field with name '.*' does not contain a signature""", RegexOption.DOT_MATCHES_ALL),
+			Regex("""Cannot access the image metadata : .*""", RegexOption.DOT_MATCHES_ALL),
+			Regex("""No AIA certificates have been retrieved for a certificate with Id '$CERT_ID'"""),
+		)
 
 		/** What DSS logs when it finds no certificate of the issuer of a certificate, whose identifier it captures. */
 		private val ISSUER_NOT_FOUND = Regex("""Issuer not found for certificate ($CERT_ID)""")
@@ -511,8 +525,8 @@ class DssWarningSanitizer {
 		},
 
 		/**
-		 * Revocation checks were skipped because the certificate chain is not anchored
-		 * in a configured trusted list.
+		 * Revocation checks were skipped because the certificate chain ends at no trusted
+		 * certificate, whether the user trusts one or a trusted list does.
 		 */
 		REVOCATION_UNTRUSTED_CHAIN {
 			override fun toSummary(ids: Set<String>, nextUpdate: Instant?) =

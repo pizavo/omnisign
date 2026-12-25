@@ -129,7 +129,7 @@ class DssWarningSanitizerTest : FunSpec({
 		)
 		val result = sanitizer.sanitize(raw)
 		result.summaries shouldHaveSize 1
-		result.summaries[0] shouldContain "untrusted chain"
+		result.summaries[0] shouldContain "chain ends at no trusted certificate"
 	}
 
 	test("REVOCATION_STATUS_UNKNOWN patterns are matched") {
@@ -415,7 +415,7 @@ class DssWarningSanitizerTest : FunSpec({
 		)
 		val result = sanitizer.sanitize(raw)
 		result.summaries shouldHaveSize 1
-		result.summaries[0] shouldContain "untrusted chain"
+		result.summaries[0] shouldContain "chain ends at no trusted certificate"
 	}
 
 	test("a missing-revocation status naming missing data beside an untrusted chain reports both, in either order") {
@@ -1148,6 +1148,32 @@ class DssWarningSanitizerTest : FunSpec({
 			listOf("No revocation found for the certificate C-AAAA1111"),
 			withoutIssuer = { error("There is none to ask about.") },
 		).withoutAuthority shouldBe emptyMap()
+	}
+
+	listOf(
+		"Signature field with name 'Approval' does not contain a signature",
+		"Signature field with name 'Two\nlines' does not contain a signature",
+		"Cannot access the image metadata : Cannot read image metadata. MimeType or image name must be specified!. " +
+			"Returns default info.",
+		"No AIA certificates have been retrieved for a certificate with Id 'C-AAAA1111'",
+	).forEach { line ->
+		test("'${line.take(40)}', which nobody can do anything about, stays among the raw warnings") {
+			val other = "Unable to retrieve AIA certificates with URL 'http://127.0.0.1/ca' : no answer"
+
+			val result = sanitizer.sanitize(listOf(line, other))
+
+			result.annotatedSummaries shouldContainExactly listOf(AnnotatedWarning(LocalizableText.Literal(other)))
+			result.raw shouldContainExactly listOf(line, other)
+		}
+	}
+
+	test("a sentence about skipped revocation checks holds whether or not an authority is trusted") {
+		val summary = sanitizer
+			.sanitize(listOf("External revocation check is skipped for untrusted certificate : C-AAAA1111"))
+			.summaries.single()
+
+		summary shouldBe "Revocation checks were skipped for 1 certificate whose chain ends at no trusted " +
+			"certificate. Trust the certificate authority, directly or through a trusted list, to have them made."
 	}
 
 	test("of the certificates without an issuer, only those the caller names are reported") {
