@@ -35,7 +35,9 @@ import org.bouncycastle.asn1.esf.OcspListID
 import org.bouncycastle.asn1.esf.OcspResponsesID
 import org.bouncycastle.asn1.esf.OtherHash
 import org.bouncycastle.asn1.esf.OtherHashAlgAndValue
+import org.bouncycastle.asn1.ess.ESSCertIDv2
 import org.bouncycastle.asn1.ess.OtherCertID
+import org.bouncycastle.asn1.ess.SigningCertificateV2
 import org.bouncycastle.asn1.nist.NISTObjectIdentifiers
 import org.bouncycastle.asn1.ocsp.ResponderID
 import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers
@@ -308,6 +310,35 @@ class CostlyDocuments {
 		val values = RevocationInfoArchival(held.map(CertificateList::getInstance).toTypedArray(), null, null)
 		val attribute = Attribute(OID.adbe_revocationInfoArchival, DERSet(values))
 		return withReferences(references, Place.DOCUMENT, document = sign(blank(), signed = listOf(attribute)))
+	}
+
+	/**
+	 * A document with a dictionary of [lists] revocation lists of a stranger and a document timestamp that refers to
+	 * [count] other lists by their digests, then [dictionaries] times a dictionary without any list and one more
+	 * document timestamp.
+	 */
+	fun forgottenReferences(count: Int, lists: Int, dictionaries: Int): ByteArray =
+		strangers(dictionaries).fold(listReferences(count, lists)) { document, other ->
+			timestamp(withRevocationMaterial(listOf(other), document = document))
+		}
+
+	/**
+	 * A document whose signature names [count] certificates that nobody has as its signer's, by their digests alone,
+	 * and carries [timestamps] timestamps. After it come the certificates of [others] strangers and then [later]
+	 * document timestamps.
+	 */
+	fun signerReferences(count: Int, others: Int = 0, timestamps: Int = 0, later: Int = 0): ByteArray {
+		val names = Array(count) {
+			ESSCertIDv2(MessageDigest.getInstance("SHA-256").digest(byteArrayOf(it.toByte(), (it shr 8).toByte())))
+		}
+		val attribute = Attribute(PKCSObjectIdentifiers.id_aa_signingCertificateV2, DERSet(SigningCertificateV2(names)))
+		val document = sign(
+			blank(), signed = listOf(attribute).filter { count > 0 },
+			unsigned = List(timestamps) { signatureTimestamp(token(byteArrayOf(it.toByte()))) },
+		)
+		return (1..later).fold(withRevocationMaterial(strangers(others), document = document)) { covered, _ ->
+			timestamp(covered)
+		}
 	}
 
 	/**

@@ -461,10 +461,10 @@ take together, so `validatorFor` refuses everything that is no PDF.
 
 Objects that are harmless by themselves can still take long together. For each signature and at each
 timestamp of a PDF, DSS compares everything that came before with one another, and it looks for what
-each reference in a timestamp refers to in all that the document holds. An OCSP answer that a reference
-names without a digest is found by the name of its responder, part by part. `RevisionWorkCheck` works
-out how long all this takes, as soon as DSS has read the revisions of the PDF and from the objects it
-has read.
+each reference in a timestamp or to a signer refers to in all that the document holds. An OCSP answer
+that a reference names without a digest is found by the name of its responder, part by part.
+`RevisionWorkCheck` works out how long all this takes, as soon as DSS has read the revisions of the PDF
+and from the objects it has read.
 
 In the last stage, which writes the reports, two checks can take as long: the tree of the policies that
 a chain of certificates allows, down which DSS goes by every way there is, and the comparison of its

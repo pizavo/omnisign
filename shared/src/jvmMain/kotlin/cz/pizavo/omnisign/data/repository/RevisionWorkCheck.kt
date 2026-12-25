@@ -26,8 +26,9 @@ import kotlin.time.Duration.Companion.nanoseconds
  * For each signature DSS goes through all revisions of the document, the oldest first, and puts what it finds in
  * them into a list, which it searches before it adds anything. At each document timestamp it makes such a list
  * again for every timestamp before it, and looks for what each reference in that timestamp refers to in everything
- * that the document held until then. When it describes the document for the report, it looks for each reference
- * again, in all that the signatures and the timestamps hold. Nothing is called back meanwhile.
+ * that the document held until then. It does the same with the certificates that the signature names as its
+ * signer's, for each timestamp that covers the signature. When it describes the document for the report, it looks
+ * for each reference again, in all that the signatures and the timestamps hold. Nothing is called back meanwhile.
  *
  * So [check] works out beforehand how long that takes, from the objects that DSS itself has read. The attributes
  * of a signature can carry timestamps as well, and so can what a document holds for the revocation of one
@@ -39,6 +40,8 @@ class RevisionWorkCheck(private val work: DocumentWork) {
 	private var sizes = 0.0
 	private var squares = 0.0
 	private var references = Lookups()
+	private var signers = Lookups()
+	private var merged = Lookups()
 	private var everything = Lookups()
 	private var ownReferences = 0.0
 	private var perSignature = 0.0
@@ -56,8 +59,14 @@ class RevisionWorkCheck(private val work: DocumentWork) {
 	fun check(revisions: List<PdfRevision>) {
 		val signatures = revisions.filterIsInstance<PdfSignatureRevision>()
 		signatures.forEach { runCatching { everything += Holdings(it.signer(), it).lookups() } }
-		val dictionary = revisions.filterIsInstance<PdfDocDssRevision>().firstOrNull()?.let(::Holdings)?.lookups()
-			?: Lookups()
+		val dictionaries = revisions.filterIsInstance<PdfDocDssRevision>()
+		merged = dictionaries.map(::Holdings).let { all ->
+			Lookups(
+				lists = NANOSECONDS_PER_MERGED * all.flatMapTo(mutableSetOf()) { it.lists }.size,
+				answers = NANOSECONDS_PER_MERGED * all.flatMapTo(mutableSetOf()) { it.answers }.size,
+			)
+		}
+		val dictionary = dictionaries.firstOrNull()?.let { Holdings(it).lookups() + merged } ?: Lookups()
 		revisions.asReversed().forEach { revision ->
 			when (revision) {
 				is PdfDocDssRevision -> addDictionary(revision)
@@ -71,15 +80,19 @@ class RevisionWorkCheck(private val work: DocumentWork) {
 		}
 	}
 
-	/** Add what DSS does with the certificates and the revocation data that came with [revision]. */
+	/**
+	 * Add what DSS does with the certificates and the revocation data that came with [revision]. To find those of one
+	 * dictionary, it goes through the revocation data of all of them.
+	 */
 	private fun addDictionary(revision: PdfDocDssRevision) {
 		val holdings = Holdings(revision)
 		val things = holdings.things()
 		covered.addAll(things)
 		perSignature += NANOSECONDS_PER_COMPARISON * things.size * (things.size + covered.size.toDouble())
-		everything += holdings.lookups()
+		everything += holdings.lookups() + merged
 		revision.dssDictionary.vrIs.filter { it.tsStream?.isNotEmpty() == true }.forEach { dictionary ->
 			addTimestamp { TimestampToken(dictionary.tsStream, TimestampType.VRI_TIMESTAMP) }
+			perSignature += addCovered(signers.certificates) + signers * everything
 		}
 	}
 
@@ -90,26 +103,43 @@ class RevisionWorkCheck(private val work: DocumentWork) {
 	private fun addDocumentTimestamp(token: TimestampToken, dictionary: Lookups) {
 		val size = covered.size.toDouble()
 		perSignature += NANOSECONDS_PER_COMPARISON * (size * size + squares / 2 + sizes * size / 2)
-		perSignature += ownReferences + references * (everything + dictionary)
+		perSignature += ownReferences + (references + signers) * (everything + dictionary)
 		addTimestamp { token }
-		sizes += covered.size
-		squares += covered.size.toDouble() * covered.size
+		addCovered(covered.size.toDouble())
 	}
 
 	/**
 	 * Add the timestamps that the attributes of [revision] carry, and what DSS does with its references to
-	 * certificates, which it looks for in the newest [dictionary] as well.
+	 * certificates, which it looks for in the newest [dictionary] as well. Those that name the signer's certificate
+	 * are covered by each of the timestamps.
 	 */
 	private fun addSignature(revision: PdfSignatureRevision, dictionary: Lookups) {
 		val signer = revision.signer()
+		val source = CAdESCertificateSource(revision.cms, signer)
+		val holdings = Holdings(signer, revision)
+		val signing = Lookups(certificates = source.signingCertificateRefs.size.toDouble())
 		(CAdESSignedAttributes.build(signer).attributes + CAdESUnsignedAttributes.build(signer).attributes)
 			.filter(CAdESAttribute::isTimeStampToken)
 			.mapNotNull { it.toTimeStampToken() }
-			.forEach { addTimestamp { TimestampToken(it, TimestampType.SIGNATURE_TIMESTAMP, emptyList()) } }
-		val holdings = Holdings(signer, revision)
-		covered.addAll(holdings.things())
-		val named = CAdESCertificateSource(revision.cms, signer).allCertificateRefs.size.toDouble()
+			.forEach {
+				addTimestamp { TimestampToken(it, TimestampType.SIGNATURE_TIMESTAMP, emptyList()) }
+				forReport += addCovered(signing.certificates) + signing * holdings.lookups()
+			}
+		signers += signing
+		covered.addAll(holdings.things() + source.signingCertificateRefs.map { it.dssId })
+		val named = source.allCertificateRefs.size.toDouble()
 		forReport += SEARCHES_IN_OWN * (Lookups(certificates = named) * (holdings.lookups() + dictionary))
+	}
+
+	/**
+	 * Add a timestamp that covers [count] things to those that each later document timestamp goes through.
+	 *
+	 * @return How many nanoseconds it takes to put the [count] things into a list.
+	 */
+	private fun addCovered(count: Double): Double {
+		sizes += count
+		squares += count * count
+		return NANOSECONDS_PER_COMPARISON * count * count / 2
 	}
 
 	/**
@@ -154,11 +184,12 @@ class RevisionWorkCheck(private val work: DocumentWork) {
 	 */
 	private class Holdings(
 		private val certificates: Collection<CertificateToken>,
-		private val lists: Collection<EncapsulatedRevocationTokenIdentifier<*>>,
+		val lists: Collection<EncapsulatedRevocationTokenIdentifier<*>>,
 		answers: Collection<EncapsulatedRevocationTokenIdentifier<*>>,
 		private val dictionaries: Int = 0,
 	) {
-		private val answers = answers.map { it as OCSPResponseBinary }
+		/** Its OCSP answers. */
+		val answers = answers.map { it as OCSPResponseBinary }
 
 		/** What came with [revision]. */
 		constructor(revision: PdfDocDssRevision) : this(
@@ -230,6 +261,9 @@ class RevisionWorkCheck(private val work: DocumentWork) {
 		private const val NANOSECONDS_PER_CERTIFICATE = 60.0
 		private const val NANOSECONDS_PER_REVOCATION = 400.0
 		private const val NANOSECONDS_PER_DICTIONARY = 20.0
+
+		/** For each piece of revocation data of any dictionary, when DSS looks for those of one dictionary. */
+		private const val NANOSECONDS_PER_MERGED = 15.0
 		private const val NANOSECONDS_PER_BYTE_OF_NAME = 16.0
 
 		/** How often DSS looks for a reference in the part of the document that it stands in, for the report. */

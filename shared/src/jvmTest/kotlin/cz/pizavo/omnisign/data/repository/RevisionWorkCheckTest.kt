@@ -110,6 +110,49 @@ class RevisionWorkCheckTest : FunSpec({
 			(4 * 200 * 103 * 60).nanoseconds
 	}
 
+	test("a reference is looked for in each dictionary among the revocation data of all of them") {
+		val references = 200
+		val lists = 200
+
+		listOf(1, 3, 20).forEach { dictionaries ->
+			/** How long it takes to look for one reference while there are [held] dictionaries, the newest twice. */
+			fun search(held: Int) = lists * (400 + 15 * (held + 1L))
+			val later = (1..dictionaries).sumOf { 2 * references * search(1 + it) }
+			val report = (2 * references + 4) * search(1 + dictionaries)
+			val comparisons = 2 * 6L * (references + lists) * (references + lists) * (1..dictionaries).sum()
+
+			withClue("$dictionaries more dictionaries") {
+				timeFor(costly.forgottenReferences(references, lists, dictionaries)) shouldBeAbout
+					(later + report + comparisons).nanoseconds
+			}
+		}
+	}
+
+	test("each timestamp that covers a signature lists again what names the signer's certificate") {
+		val names = 2_000
+		val comparisons = 6L * names * names
+
+		listOf(3 to 0, 0 to 1, 0 to 3, 2 to 2).forEach { (timestamps, later) ->
+			withClue("$timestamps timestamps of the signature, $later of the document") {
+				timeFor(costly.signerReferences(names, timestamps = timestamps, later = later)) shouldBeAbout
+					(comparisons * timestamps / 2 + 2 * comparisons * (1..later).sumOf { timestamps + it }).nanoseconds
+			}
+		}
+	}
+
+	test("what names the signer's certificate is looked for among all certificates at each document timestamp") {
+		val names = 100
+		val certificates = 600
+		val timestamps = 2
+		val without = timeFor(costly.signerReferences(0, certificates, later = timestamps))
+
+		timeFor(costly.signerReferences(names, certificates, later = timestamps)) - without shouldBeAbout (
+			(2 * timestamps * 2 + 4) * names * certificates * 60L +
+				2 * 6 * (1..timestamps).sum() *
+				((names + certificates) * (names + certificates) - certificates * certificates.toLong())
+			).nanoseconds
+	}
+
 	test("the references of a timestamp are compared with the certificates that it holds itself as well") {
 		val references = 200
 		val certificates = 200
