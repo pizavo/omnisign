@@ -445,7 +445,8 @@ class RenewBatchUseCaseTest : FunSpec({
         val original = "original".toByteArray()
         val file = File(dir, "expired-signer.pdf").also { it.writeBytes(original) }
         coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
-            RenewalAssessment.unrecoverable(RenewalReason.BELOW_LT, Clock.System.now() - 30.days).right()
+            RenewalAssessment.unrecoverable(RenewalReason.BELOW_LT, Clock.System.now() - 30.days, listOf("Jane Doe"))
+                .right()
 
         val job = RenewalJob(name = "j", globs = listOf(globDir(dir)))
         val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))()
@@ -457,7 +458,7 @@ class RenewBatchUseCaseTest : FunSpec({
         result.success shouldBe true
         val status = result.jobs.first().files.first()
         status.status shouldBe RenewFileStatus.Status.UNRECOVERABLE
-        status.message.shouldNotBeNull() shouldContain "signing certificate expired"
+        status.message.shouldNotBeNull() shouldStartWith "the signing certificate of Jane Doe expired on "
         file.readBytes() shouldBe original
         coVerify(exactly = 0) { archivingRepository.extendDocument(any()) }
     }
@@ -488,7 +489,7 @@ class RenewBatchUseCaseTest : FunSpec({
                 RenewalReason.LT_REFRESH_NEEDED,
                 Clock.System.now() - 30.days,
                 deadlineIsFinal = true,
-            ).right()
+            ).copy(expiredSigners = listOf("Jane Doe")).right()
         coEvery {
             archivingRepository.extendDocument(match { it.inputName == file.name })
         } returns ArchivingResult(
@@ -506,7 +507,9 @@ class RenewBatchUseCaseTest : FunSpec({
         result.unrecoverable shouldBe 1
         result.errors shouldBe 0
         result.success shouldBe true
-        result.jobs.first().files.first().status shouldBe RenewFileStatus.Status.UNRECOVERABLE
+        val row = result.jobs.first().files.first()
+        row.status shouldBe RenewFileStatus.Status.UNRECOVERABLE
+        row.message.shouldNotBeNull() shouldContain "can be obtained for the signature of Jane Doe: the deadline passed"
         file.readBytes() shouldBe original
     }
 
@@ -3868,6 +3871,18 @@ class RenewBatchUseCaseTest : FunSpec({
     /** A signature of [signer] that is lost, whose identifier is the signer's name in lower case. */
     fun lostSignatureOf(signer: String) =
         LostSignature(signer.lowercase(), signer, Instant.parse("2026-05-01T00:00:00Z"))
+
+    test("the name in the warning about a lost signature cannot start a line of its own") {
+        val dir = subDir("lost-name")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
+            RenewalAssessment.notNeeded().copy(lostSignatures = listOf(lostSignatureOf("Jane\n[ERROR] all"))).right()
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)))
+
+        val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+
+        result.jobs.single().files.single().warnings.single() shouldContain "the signature of Jane\\u000a[ERROR] all "
+    }
 
     /** What an extension that reached [achieved] produced: a document that holds [output]. */
     fun extensionTo(

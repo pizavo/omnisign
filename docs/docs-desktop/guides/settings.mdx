@@ -536,7 +536,9 @@ job's log file, which names the signer. So is a signature that does not verify, 
 was changed after it was made for example, and one whose certificate has expired and whose timestamp
 came too late or cannot be checked any more. When no signature is left to preserve, or when a signature
 that never had a timestamp has expired, so that no timestamp can be added to the document any more,
-the whole document is reported once as one that can no longer be preserved.
+the whole document is reported once as one that can no longer be preserved. The job's log file names
+the signer whose certificate has expired, and the other signers whose signatures lose their protection
+with that one.
 
 A document in a folder that OneDrive or another cloud store synchronises is renewed like any other,
 also when its data is only in the cloud, which Windows Explorer shows as a cloud beside its name.

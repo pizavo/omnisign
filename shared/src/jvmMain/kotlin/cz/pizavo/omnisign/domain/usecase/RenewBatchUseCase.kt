@@ -44,6 +44,7 @@ import cz.pizavo.omnisign.domain.model.result.StalenessAlert
 import cz.pizavo.omnisign.domain.model.result.renewedTag
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.domain.model.text.shownUrl
 import cz.pizavo.omnisign.domain.port.RenewalAlertSink
 import cz.pizavo.omnisign.domain.port.RenewalCheckCache
@@ -1075,10 +1076,7 @@ class RenewBatchUseCase(
                                     val deadline = assessment.dueAt
                                     if (assessment.deadlineIsFinal && deadline != null && deadline <= clock.now()) {
                                         recordTerminal(
-                                            path,
-                                            "the attempt confirmed no usable revocation data can be obtained: the " +
-                                                "deadline passed $deadline and the original was left unchanged",
-                                            assessment.reason,
+                                            path, confirmedUnrecoverableMessage(assessment), assessment.reason,
                                         )
                                         return@fold
                                     }
@@ -1428,7 +1426,7 @@ class RenewBatchUseCase(
      * document, as the status of the last run shows the warnings without their documents.
      */
     private fun lostWarning(path: String, signature: LostSignature): String {
-        val signer = signature.signer?.let { "the signature of $it" } ?: "a signature"
+        val signer = signature.signer?.let { "the signature of ${shownInReport(it)}" } ?: "a signature"
         val cause = when {
             signature.isBroken ->
                 "cannot be preserved, as it does not verify: the document or the signature was changed after it was " +
@@ -1486,25 +1484,6 @@ class RenewBatchUseCase(
         } else {
             SignatureLevel.PADES_BASELINE_LTA
         }
-
-    /**
-     * A human-readable explanation of why nothing can be done for a document any more, naming the
-     * deadline that has passed, if one has, so the operator can see how long ago the chance was lost.
-     */
-    private fun unrecoverableMessage(assessment: RenewalAssessment): String {
-        val deadline = assessment.dueAt?.let { " (expired $it)" } ?: ""
-        return when (assessment.reason) {
-            RenewalReason.BELOW_LT ->
-                "the signing certificate expired$deadline before revocation data was embedded, so this " +
-                    "document can no longer reach ${SignatureLevel.PADES_BASELINE_LT.name}"
-
-            RenewalReason.SIGNATURES_BROKEN ->
-                "none of its signatures verifies: the document or the signatures were changed after they were made, " +
-                    "so there is nothing to preserve"
-
-            else -> "the deadline for the required preservation step has passed$deadline"
-        }
-    }
 
     /**
      * Expand a list of glob patterns to a deduplicated, sorted list of existing

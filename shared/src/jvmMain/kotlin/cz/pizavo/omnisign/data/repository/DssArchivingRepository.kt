@@ -491,7 +491,10 @@ class DssArchivingRepository(
 				cached.lastModifiedMillis == file.lastModified()
 			) {
 				if (cached.terminal) {
-					return RenewalAssessment.unrecoverable(RenewalReason.BELOW_LT, cached.earliestRenewalAt).right()
+					return RenewalAssessment.unrecoverable(
+						RenewalReason.BELOW_LT, cached.earliestRenewalAt,
+						expiredSigners = cached.lostSignatures.map { it.signer ?: it.id },
+					).right()
 				}
 				if (now < cached.earliestRenewalAt - renewalBufferDays.days) {
 					return RenewalAssessment.notNeeded().copy(lostSignatures = cached.lostSignatures).right()
@@ -568,7 +571,7 @@ class DssArchivingRepository(
 			val unusable =
 				unsealed.filterNot { hasUsableSigningCertificateRevocation(it, refused, levels.getValue(it)) }
 			val passedOver = broken + lost.filter { levels.getValue(it) > SignatureLevel.PADES_BASELINE_B }
-			val barredSince = extensionBarredSince(levels, passedOver.toSet(), now, resolved)
+			val barring = signaturesBarringExtension(levels, passedOver.toSet(), now, resolved)
 			val lostSignatures =
 				lost.map { lostSignature(it, isUnproven = isUnproven(it)) } + broken.map(::brokenSignature)
 			val archiveTimestamps =
@@ -595,9 +598,13 @@ class DssArchivingRepository(
 
 				kept.isEmpty() -> assessLost(filePath, file, lost, profile, algorithmDates, settled)
 
-				barredSince != null -> {
+				barring.isNotEmpty() -> {
 					renewalCheckCache.remove(filePath)
-					RenewalAssessment.unrecoverable(RenewalReason.BELOW_LT, barredSince).right()
+					RenewalAssessment.unrecoverable(
+						RenewalReason.BELOW_LT, barring.minOf { it.signingCertificate.notAfter.toKotlinInstant() },
+						expiredSigners = barring.map(::signerOf),
+						strandedSigners = (kept - barring.toSet()).map(::signerOf),
+					).right()
 				}
 
 				belowLt.isNotEmpty() -> dueSeal?.also { renewalCheckCache.remove(filePath) }?.right()
@@ -606,7 +613,7 @@ class DssArchivingRepository(
 				unusable.isNotEmpty() || unsealed.any { isStale(it, refused) } ->
 					dueSealWithoutNewData()?.also { renewalCheckCache.remove(filePath) }?.right()
 						?: if (unusable.isNotEmpty()) {
-							assessUnusableRevocation(filePath, unsealed)
+							assessUnusableRevocation(filePath, unsealed, unusable.filter { hasExpired(it, now) })
 						} else {
 							assessLt(filePath, unsealed, refused)
 						}
@@ -939,8 +946,8 @@ class DssArchivingRepository(
 	)
 
 	/**
-	 * When the signing certificate expired that keeps DSS from extending the document whose signatures have
-	 * [levels], or `null` when none does.
+	 * The signatures that keep DSS from extending the document whose signatures have [levels], as their signing
+	 * certificates have expired.
 	 *
 	 * An extension first adds a document timestamp when a signature has no timestamp yet, and so is at B-B,
 	 * and DSS adds none to a document that has a signature whose certificate has expired, unless a timestamp
@@ -948,18 +955,18 @@ class DssArchivingRepository(
 	 * ends the renewal of its document, also for the signatures beside it, unless it is among those [passedOver] by
 	 * the extension. The verdict is not cached, because it does not hold once [resolved] allows expired certificates.
 	 */
-	private fun extensionBarredSince(
+	private fun signaturesBarringExtension(
 		levels: Map<SignatureWrapper, SignatureLevel>,
 		passedOver: Set<SignatureWrapper>,
 		now: Instant,
 		resolved: ResolvedConfig?,
-	): Instant? {
-		if (resolved?.validation?.allowExpiredCertificate == true) return null
-		if (levels.values.none { it == SignatureLevel.PADES_BASELINE_B }) return null
-		return (levels.keys - passedOver).filter { hasExpired(it, now) }
-			.map { it.signingCertificate.notAfter.toKotlinInstant() to bestSignatureTime(it) }
-			.filter { (expiredAt, proof) -> proof == null || proof > expiredAt }
-			.minOfOrNull { (expiredAt) -> expiredAt }
+	): List<SignatureWrapper> {
+		if (resolved?.validation?.allowExpiredCertificate == true) return emptyList()
+		if (levels.values.none { it == SignatureLevel.PADES_BASELINE_B }) return emptyList()
+		return (levels.keys - passedOver).filter { hasExpired(it, now) }.filter { signature ->
+			val proof = bestSignatureTime(signature)
+			proof == null || proof > signature.signingCertificate.notAfter.toKotlinInstant()
+		}
 	}
 
 	/**
@@ -1005,12 +1012,13 @@ class DssArchivingRepository(
 					file.length(), file.lastModified(), expiredAt,
 					terminal = true, profile = profile, profileRecorded = true,
 					algorithmDates = algorithmDates.fingerprint,
+					lostSignatures = lost.map { lostSignature(it, isUnproven = false) },
 				),
 			)
 		} else {
 			renewalCheckCache.remove(filePath)
 		}
-		return RenewalAssessment.unrecoverable(RenewalReason.BELOW_LT, expiredAt).right()
+		return RenewalAssessment.unrecoverable(RenewalReason.BELOW_LT, expiredAt, lost.map(::signerOf)).right()
 	}
 
 	/**
@@ -1019,7 +1027,7 @@ class DssArchivingRepository(
 	 *
 	 * The deadline is the earliest expiry of their signing certificates after which nothing more can be done:
 	 * that of one for which the document holds no revocation data that counts, since none can be obtained then,
-	 * and that of one without a timestamp, since DSS adds none then ([extensionBarredSince]). A signature that
+	 * and that of one without a timestamp, since DSS adds none then ([signaturesBarringExtension]). A signature that
 	 * has both lacks something an extension can bring afterwards too, so its certificate sets no deadline.
 	 *
 	 * A signing certificate of theirs that DSS could not resolve leaves the deadline unknown; that is
@@ -1072,14 +1080,18 @@ class DssArchivingRepository(
 	 * document this check doubts may still be promotable. If what it embeds is still unusable, the
 	 * attempt reports [ArchivingResult.revocationDataMissing] and the original is left alone — an
 	 * honest failure beats a premature "never".
+	 *
+	 * @param expired Those whose data cannot be used and whose certificates have expired, which that failure names.
 	 */
 	private fun assessUnusableRevocation(
 		filePath: String,
 		signatures: List<SignatureWrapper>,
+		expired: List<SignatureWrapper>,
 	): OperationResult<RenewalAssessment> {
 		renewalCheckCache.remove(filePath)
 		val deadline = signatures.mapNotNull { it.signingCertificate?.notAfter?.toKotlinInstant() }.minOrNull()
-		return RenewalAssessment.needed(RenewalReason.LT_REFRESH_NEEDED, deadline, deadlineIsFinal = true).right()
+		return RenewalAssessment.needed(RenewalReason.LT_REFRESH_NEEDED, deadline, deadlineIsFinal = true)
+			.copy(expiredSigners = expired.map(::signerOf)).right()
 	}
 
 	/**

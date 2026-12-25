@@ -29,7 +29,8 @@ import kotlin.time.Instant
  *   assessment under the same dates. `null` in an entry written before they were recorded, which is
  *   never replayed.
  * @property lostSignatures The signatures of the file that can no longer be preserved, which a replayed
- *   verdict names too. Empty for a [terminal] file, whose signatures all are.
+ *   verdict names too. For a [terminal] file, those are all that verify; an entry written by a version that
+ *   did not name them has none.
  */
 @Serializable
 data class RenewalCheckCacheEntry(
