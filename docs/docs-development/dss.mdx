@@ -389,8 +389,9 @@ although its issuer revoked the responder. So `withAnswersOfRevokedResponders` r
 a revoked signer, whatever time the answer names, unless a valid timestamp from before the revocation
 covers it. A timestamp proves nothing by such an answer itself: the timestamps that count are gathered
 from none upwards, or a stolen responder key and a stolen key of a timestamp authority could vouch for
-each other. A signer that is trusted itself, or whose certificate carries `id-pkix-ocsp-nocheck`, is not
-asked about.
+each other. A refused answer does not end the suspension of another signer either, so the search repeats
+with what it refused until it finds nothing more. A signer that is trusted itself, or whose certificate
+carries `id-pkix-ocsp-nocheck`, is not asked about.
 
 `DssValidationRepository` validates a document that holds any answer refused by one of the two rules a
 second time without it: `refusedOcspAnswers` and `withAnswersOfRevokedResponders` find those answers and

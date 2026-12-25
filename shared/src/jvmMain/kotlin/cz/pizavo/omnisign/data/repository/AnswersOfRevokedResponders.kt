@@ -19,6 +19,10 @@ import java.util.Date
  * alone. So the proofs are gathered from none upwards: otherwise a stolen responder key could vouch for a stolen
  * key of a timestamp authority, whose timestamp then proves that the responder's answers are old.
  *
+ * An answer that counts for nothing does not end the suspension of another signer either. So the search goes on
+ * with what it found among the [refused] until there is nothing more to find. It ends because nothing it refused
+ * is taken back.
+ *
  * A signer whose certificate carries `id-pkix-ocsp-nocheck` is not asked about, since its issuer says so (RFC 6960,
  * section 4.2.2.2.1), nor is one that is trusted itself.
  *
@@ -40,7 +44,7 @@ internal fun DiagnosticData.withAnswersOfRevokedResponders(
 		}
 		val resting = restingOn(all.keys)
 		val next = candidates.filter { it.id !in resting }
-		if (next.size == proofs.size) return all
+		if (next.size == proofs.size) return if (all == refused) all else withAnswersOfRevokedResponders(all, valid)
 		proofs = next
 	}
 }

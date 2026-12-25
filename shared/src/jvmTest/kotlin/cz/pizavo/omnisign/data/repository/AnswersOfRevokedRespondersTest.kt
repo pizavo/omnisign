@@ -13,6 +13,7 @@ import io.kotest.matchers.types.shouldBeSameInstanceAs
 import io.mockk.every
 import io.mockk.mockk
 import java.util.Date
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * Verifies what [withAnswersOfRevokedResponders] and [isIntactAndTrusted] read from DSS's diagnostic data, whose
@@ -136,6 +137,45 @@ class AnswersOfRevokedRespondersTest : FunSpec({
 			answerRefused
 		refusedOf(statement("R-list", revoked = 5, made = 6), statement("R-later", made = 7)) shouldBe answerRefused
 	}
+
+	test("a refused answer does not end a suspension, whatever the order in which they are found") {
+		val hold = RevocationReason.CERTIFICATE_HOLD
+		val revoked = certificate("C-revoked", statement("R-list", revoked = 5))
+		val good = certificate("C-good", statement("R-good"))
+
+		/** A responder that was suspended, and then good again as [lifting] said in the answer [name]. */
+		fun suspended(name: String, lifting: CertificateWrapper) = certificate(
+			"C-$name",
+			statement("R-hold-$name", revoked = 5, made = 6, why = hold),
+			statement("R-$name", lifting, made = 7),
+		)
+
+		/** What does not count when the answer about the signer rests on [chain], the last of which is asked first. */
+		fun refusedBehind(vararg chain: CertificateWrapper): Map<String, Set<String>> {
+			val signer = certificate("C-signer", statement("R-answer", chain.last()))
+			return dataOf(listOf(signer) + chain.reversed()).withAnswersOfRevokedResponders(emptyMap()) { true }
+		}
+
+		val first = suspended("first", revoked)
+		refusedBehind(revoked, first, suspended("second", first)) shouldBe mapOf(
+			"C-first" to setOf("R-first"),
+			"C-second" to setOf("R-second"),
+			"C-signer" to setOf("R-answer"),
+		)
+		val sound = suspended("first", good)
+		refusedBehind(good, sound, suspended("second", sound)) shouldBe emptyMap()
+	}
+
+	test("two responders that say of each other that they are revoked hold nothing up")
+		.config(timeout = 1.minutes, blockingTest = true) {
+			val ofFirst = mutableListOf<CertificateRevocationWrapper>()
+			val first = certificate("C-first").also { every { it.certificateRevocationData } returns ofFirst }
+			val second = certificate("C-second", statement("R-second", first, revoked = 5))
+			ofFirst += statement("R-first", second, revoked = 5)
+
+			dataOf(listOf(first, second)).withAnswersOfRevokedResponders(emptyMap()) { true } shouldBe
+				mapOf("C-first" to setOf("R-first"), "C-second" to setOf("R-second"))
+		}
 
 	test("a revocation list is no answer, and a refused answer is not refused twice") {
 		val responder = certificate("C-responder", statement("R-list", revoked = 5))
