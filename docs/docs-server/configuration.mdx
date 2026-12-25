@@ -157,6 +157,11 @@ redirect every request there over HTTPS (`301`) and to answer `GET` and `HEAD` r
 `/api/v1/health`, so a health probe needs no TLS. The two ports must then differ, or the server
 refuses to start.
 
+Before it changes anything, the server checks that it can open `port`, and `tls.port` when it serves
+TLS itself. If it can't, for example because another OmniSign server already runs there, it logs the
+address, the setting and the reason in one line and exits with status 1. The trust directory and the
+sessions database, which the running server uses too, stay as they are.
+
 ### `development`
 
 `true` enables Ktor development mode (auto-reload, verbose error pages that echo internal details).

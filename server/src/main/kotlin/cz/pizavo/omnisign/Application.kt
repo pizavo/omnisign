@@ -59,6 +59,7 @@ import java.nio.file.Path
 import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.UnrecoverableKeyException
+import kotlin.system.exitProcess
 
 /**
  * Logger of the server entry point.
@@ -83,6 +84,10 @@ private val logger = run {
  * ALPN negotiation, and a plain HTTP connector on `listen.port`, where [configureHttpsRedirect]
  * answers only the health check. Otherwise, a plain HTTP connector alone is used (suitable for
  * deployment behind a TLS-terminating reverse proxy).
+ *
+ * The server first checks that it can open these ports ([unavailablePort]). When it cannot, it logs why in
+ * one line and exits with status 1, before the application module changes anything that a server which
+ * already runs on them uses.
  *
  * The `--config <path>` argument can be passed on the command line to point to a non-default
  * YAML config file location.
@@ -113,6 +118,11 @@ fun main(args: Array<String>) {
 	}
 
 	val tlsCfg = serverConfig.tls?.takeUnless { serverConfig.proxy?.enabled == true }
+
+	unavailablePort(serverConfig.listen, tlsCfg, ::openAndClose)?.let { reason ->
+		logger.error { "Refusing to start: $reason" }
+		exitProcess(1)
+	}
 
 	if (tlsCfg != null) {
 		val keystorePassword = checkNotNull(secrets.tlsKeystorePassword) {
