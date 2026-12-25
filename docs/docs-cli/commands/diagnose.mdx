@@ -39,7 +39,8 @@ keystore, and never calls `C_Login` (no PIN is requested).
 - **p11-kit truth (Linux)** — `p11-kit` version and `list-modules` / `list-tokens` output, the
   out-of-process source of truth on Linux.
 - **PC/SC readers** — the card readers the OS reports (empty usually means `pcscd`/winscard is
-  unreachable or no reader is connected).
+  unreachable or no reader is connected, or that it did not answer within 10 seconds, which the log
+  notes). A card that does not answer within 10 seconds is listed without its ATR.
 - **Per-candidate probes** — each library is probed in an isolated subprocess, stopped after the
   probe timeout; the report shows the outcome (`SUCCESS` / `CRASHED` / `TIMED OUT` / `NO COMMAND`
   / `COULD NOT START`, with the reason the system gave for refusing to start the probe),

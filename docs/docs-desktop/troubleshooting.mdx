@@ -129,7 +129,7 @@ the "no tokens detected" rescan toast). The dialog has three read-only sections:
 
 - **PC/SC readers** — the card readers the OS reports, including the card ATR when one is
   inserted. An empty list usually means the platform smart-card service is stopped or no
-  compatible reader is connected.
+  compatible reader is connected, or that the service did not answer within 10 seconds.
 - **Candidate PKCS#11 libraries** — the middleware libraries discovery would probe right now,
   merged across OS-native sources, the drop directory, and your custom entries.
 - **Drop directory** — the folder where you can copy a PKCS#11 library file for automatic
@@ -207,3 +207,8 @@ up to ten minutes for a store and up to a minute for a token.
 On Windows, a card reader that does not answer within 10 seconds is left out of the search too. The
 log then names it: open the log folder with **Open folder** in the Help panel's
 [Support section](#the-support-section) and look in `omnisign.log` for `going on without it`.
+
+While the smart-card service, a reader or a card does not answer, OmniSign may not notice that you
+insert or remove a card or plug in a reader. It asks again every few seconds, and once it gets an
+answer, it catches up and refreshes the certificate list by itself. The log has a line for it that
+starts with `PC/SC monitor`.
