@@ -246,9 +246,11 @@ requests without one, which a proxy that asks for one refuses.
   or finds its cached copy younger than the interval. Below it, a warning names the member-state
   lists that refresh could not download, by the host each is downloaded from, such as
   *eidas.gov.ie*. Validation uses the last downloaded copy of each, if there is one, and the warning
-  goes once a refresh of the EU LOTL downloads them. While the refresh
-  runs, a **Loading trusted lists…** progress bar appears below the row — indeterminate until the
-  member-state and custom lists are known, then a determinate *"loaded of N"* count.
+  goes once a refresh of the EU LOTL downloads them. Further warnings name the lists it downloaded
+  but could not use, because their signature could not be verified or their content could not be read
+  as a trusted list: no certificate listed there is trusted until a refresh can use them. While the
+  refresh runs, a **Loading trusted lists…** progress bar appears below the row — indeterminate until
+  the member-state and custom lists are known, then a determinate *"loaded of N"* count.
 
 When the EU LOTL or a custom list could not be refreshed, the application's log says why in a warning
 that starts with *Could not refresh*: the answer of the list's server, for instance, or a signature

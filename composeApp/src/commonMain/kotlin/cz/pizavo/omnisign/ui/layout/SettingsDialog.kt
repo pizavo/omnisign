@@ -44,6 +44,7 @@ import cz.pizavo.omnisign.ui.model.RegionChoice
 import cz.pizavo.omnisign.ui.model.RegionPreset
 import cz.pizavo.omnisign.ui.model.SettingsCategory
 import cz.pizavo.omnisign.ui.model.TrustedCertAddError
+import cz.pizavo.omnisign.ui.model.localized
 import cz.pizavo.omnisign.ui.model.resolve
 import cz.pizavo.omnisign.ui.platform.VerticalScrollableColumn
 import cz.pizavo.omnisign.ui.platform.formattedDateTime
@@ -118,6 +119,8 @@ private const val MaxPortDigits = 5
  * @param trustedListsNotDownloaded The hosts of the trusted lists that the last refresh of their
  *   source could not download though it refreshed the source, such as member-state lists of the EU
  *   LOTL, which the Validation Policy panel names below the time of the last refresh.
+ * @param trustedListsNotUsable The warnings about the trusted lists that refresh downloaded but could
+ *   not use, such as one whose signature could not be verified, shown in the same place.
  * @param loading When `true`, the configuration is still being read: the settings render view-only, as
  *   [readOnly] renders them, so that nothing typed is lost to the values the read brings, while the
  *   navigation, the Backup panel and the **Language & Region** panel stay as they are.
@@ -148,6 +151,7 @@ fun SettingsDialog(
 	trustedListLastRefreshAt: Instant? = null,
 	trustedListLoadProgress: TrustedListLoadProgress = TrustedListLoadProgress(),
 	trustedListsNotDownloaded: List<String> = emptyList(),
+	trustedListsNotUsable: List<LocalizableText> = emptyList(),
 	onRefreshTrustedLists: () -> Unit = {},
 	onExportConfig: () -> Unit = {},
 	onImportConfig: () -> Unit = {},
@@ -206,6 +210,7 @@ fun SettingsDialog(
 						trustedListLastRefreshAt = trustedListLastRefreshAt,
 						trustedListLoadProgress = trustedListLoadProgress,
 						trustedListsNotDownloaded = trustedListsNotDownloaded,
+						trustedListsNotUsable = trustedListsNotUsable,
 						onRefreshTrustedLists = onRefreshTrustedLists,
 						onExportConfig = onExportConfig,
 						onImportConfig = onImportConfig,
@@ -467,6 +472,7 @@ private fun SettingsContentPanel(
 	trustedListLastRefreshAt: Instant? = null,
 	trustedListLoadProgress: TrustedListLoadProgress = TrustedListLoadProgress(),
 	trustedListsNotDownloaded: List<String> = emptyList(),
+	trustedListsNotUsable: List<LocalizableText> = emptyList(),
 	onRefreshTrustedLists: () -> Unit = {},
 	onExportConfig: () -> Unit = {},
 	onImportConfig: () -> Unit = {},
@@ -531,6 +537,7 @@ private fun SettingsContentPanel(
 				trustedListLastRefreshAt = trustedListLastRefreshAt,
 				trustedListLoadProgress = trustedListLoadProgress,
 				trustedListsNotDownloaded = trustedListsNotDownloaded,
+				trustedListsNotUsable = trustedListsNotUsable,
 				onRefreshTrustedLists = onRefreshTrustedLists,
 				readOnly = readOnly,
 			)
@@ -1129,12 +1136,14 @@ private fun ProxySection(
  *
  * Beneath them the trusted lists show when they were last refreshed, with a control to refresh them
  * now, and name the lists that refresh could not download though it refreshed their source, which
- * are then used from their last downloaded copies. Where the configuration is the server's
- * ([readOnly]), the server refreshes them on its own schedule and this app never does, so they are
- * said to be refreshed by the server instead.
+ * are then used from their last downloaded copies, and those it downloaded but could not use, with
+ * the reason. Where the configuration is the server's ([readOnly]), the server refreshes them on its
+ * own schedule and this app never does, so they are said to be refreshed by the server instead.
  *
  * @param trustedListsNotDownloaded The hosts of the lists the last refresh of their source could not
  *   download, empty when there are none.
+ * @param trustedListsNotUsable The warnings about the lists that refresh could not use, empty when
+ *   there are none.
  * @param readOnly Whether the configuration is the server's, as on the web.
  */
 @Composable
@@ -1145,6 +1154,7 @@ private fun ValidationPolicySection(
 	trustedListLastRefreshAt: Instant? = null,
 	trustedListLoadProgress: TrustedListLoadProgress = TrustedListLoadProgress(),
 	trustedListsNotDownloaded: List<String> = emptyList(),
+	trustedListsNotUsable: List<LocalizableText> = emptyList(),
 	onRefreshTrustedLists: () -> Unit = {},
 	readOnly: Boolean,
 ) {
@@ -1294,25 +1304,15 @@ private fun ValidationPolicySection(
 				color = LumoTheme.colors.textSecondary,
 			)
 			if (trustedListsNotDownloaded.isNotEmpty()) {
-				Spacer(modifier = Modifier.height(4.dp))
-				Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-					Icon(
-						painter = painterResource(Res.drawable.icon_alert_warning),
-						contentDescription = null,
-						tint = LumoTheme.colors.warning,
-						modifier = Modifier.padding(top = 2.dp).size(14.dp),
-					)
-					Text(
-						text = pluralStringResource(
-							Res.plurals.settings_validation_tl_not_downloaded,
-							trustedListsNotDownloaded.size,
-							trustedListsNotDownloaded.joinToString(", "),
-						),
-						style = LumoTheme.typography.body2,
-						color = LumoTheme.colors.warning,
-					)
-				}
+				TrustedListRefreshWarning(
+					text = pluralStringResource(
+						Res.plurals.settings_validation_tl_not_downloaded,
+						trustedListsNotDownloaded.size,
+						trustedListsNotDownloaded.joinToString(", "),
+					),
+				)
 			}
+			trustedListsNotUsable.forEach { TrustedListRefreshWarning(text = it.localized()) }
 		}
 		if (!readOnly) {
 			TooltipBox(
@@ -1338,6 +1338,24 @@ private fun ValidationPolicySection(
 	if (trustedListRefreshing) {
 		Spacer(modifier = Modifier.height(8.dp))
 		TrustedListLoadingBar(progress = trustedListLoadProgress)
+	}
+}
+
+/**
+ * [text], which names trusted lists the last refresh could not download or not use, below the time of
+ * that refresh, marked as a warning.
+ */
+@Composable
+private fun TrustedListRefreshWarning(text: String) {
+	Spacer(modifier = Modifier.height(4.dp))
+	Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+		Icon(
+			painter = painterResource(Res.drawable.icon_alert_warning),
+			contentDescription = null,
+			tint = LumoTheme.colors.warning,
+			modifier = Modifier.padding(top = 2.dp).size(14.dp),
+		)
+		Text(text = text, style = LumoTheme.typography.body2, color = LumoTheme.colors.warning)
 	}
 }
 

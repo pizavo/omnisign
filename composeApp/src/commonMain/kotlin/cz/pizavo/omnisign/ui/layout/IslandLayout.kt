@@ -201,6 +201,9 @@ fun IslandLayout(
 	val trustedListsNotDownloaded by (settingsViewModel?.trustedListsNotDownloaded ?: remember {
 		kotlinx.coroutines.flow.MutableStateFlow(emptyList<String>())
 	}).collectAsState()
+	val trustedListsNotUsable by (settingsViewModel?.trustedListsNotUsable ?: remember {
+		kotlinx.coroutines.flow.MutableStateFlow(emptyList<cz.pizavo.omnisign.domain.model.text.LocalizableText>())
+	}).collectAsState()
 	var showSettingsDialog by remember { mutableStateOf(false) }
 
 	LaunchedEffect(showSettingsDialog) {
@@ -498,6 +501,7 @@ fun IslandLayout(
 						trustedListLastRefreshAt = trustedListLastRefreshAt,
 						trustedListLoadProgress = trustedListLoadProgress,
 						trustedListsNotDownloaded = trustedListsNotDownloaded,
+						trustedListsNotUsable = trustedListsNotUsable,
 						onRefreshTrustedLists = { settingsViewModel?.refreshTrustedListsNow() },
 						onExportConfig = {
 							scope.launch {

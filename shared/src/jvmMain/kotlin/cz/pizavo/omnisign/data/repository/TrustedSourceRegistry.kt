@@ -59,7 +59,8 @@ private val logger = KotlinLogging.logger {}
  * reported to the signal as failed; the lists a refreshed source points to that the refresh could
  * not download, such as a member-state list of the EU LOTL, are reported as not downloaded instead
  * ([TrustedListRefreshSignal.undownloadedLists]), and go on supplying the trust of their last
- * downloaded copies.
+ * downloaded copies. Those it downloaded but could not use are reported with the reason
+ * ([TrustedListRefreshSignal.unusableLists]).
  *
  * A list supplies trust only while its signature verifies against the certificates that vouch
  * for it (see [RetainedTl.synchronizationStrategy]). One that does not, for instance because it
@@ -192,7 +193,8 @@ class TrustedSourceRegistry(
 
 		/**
 		 * The warnings of the last refresh that refreshed this source about lists that supply no trust (see
-		 * [recordRefreshed]), so that each is logged at WARN once rather than at every refresh.
+		 * [recordRefreshed]), which the source reports, and which keep each of them from being logged at WARN
+		 * at every refresh.
 		 */
 		@Volatile
 		var unusableWarnings: List<LocalizableText> = emptyList()
@@ -268,10 +270,11 @@ class TrustedSourceRegistry(
 	/**
 	 * Run [block] as one progress session: zero the shared [countingExecutor] counters and the
 	 * failure accumulator when the outermost session starts, and when it ends clear the published
-	 * progress, publish the lists the retained sources' last refreshes could not download though they
-	 * refreshed the sources ([RetainedTl.undownloadedWhenRefreshed]), and flush any accumulated
-	 * failures as a single aggregate [TrustedListRefreshFailure] — so the progress count spans every
-	 * source the refresh touches and failures collapse to one notification (EU LOTL prioritised).
+	 * progress, publish the lists the retained sources' last refreshes could not download or not use
+	 * though they refreshed the sources ([RetainedTl.undownloadedWhenRefreshed],
+	 * [RetainedTl.unusableWarnings]), and flush any accumulated failures as a single aggregate
+	 * [TrustedListRefreshFailure] — so the progress count spans every source the refresh touches and
+	 * failures collapse to one notification (EU LOTL prioritised).
 	 */
 	private fun <T> withProgressSession(block: () -> T): T {
 		if (progressSessionDepth.getAndIncrement() == 0) {
@@ -285,6 +288,7 @@ class TrustedSourceRegistry(
 			if (progressSessionDepth.decrementAndGet() == 0) {
 				signal.resetTrustedListProgress()
 				signal.reportUndownloadedLists(entries.values.flatMap { it.undownloadedWhenRefreshed }.distinct())
+				signal.reportUnusableLists(entries.values.flatMap { it.unusableWarnings }.distinct())
 				TrustedListRefreshFailure.of(
 					lotlReason = sessionLotlReason.get(),
 					failedCustomLists = sessionFailedCustomLists.toList(),
@@ -320,15 +324,19 @@ class TrustedSourceRegistry(
 	 * A member-state list the EU LOTL points to that could not be downloaded is reported so, as one
 	 * not refreshed, rather than as a failure of its source, which would notify the user.
 	 *
-	 * The warning about those of its lists that were downloaded but supply no trust, because their signature
-	 * could not be verified or their content could not be read as a trusted list, is logged, at WARN
-	 * when it is new and at DEBUG while it stays the same.
+	 * The warnings about those of its lists that were downloaded but supply no trust, because their signature
+	 * could not be verified or their content could not be read as a trusted list, become those the source
+	 * reports in the same way. Each is logged, too, at WARN when it is new and at DEBUG while it stays the
+	 * same or when the refresh was [askedFor]: whoever asks for a refresh is shown what it reports, on the
+	 * terminal by `config tl refresh`, where the log line would only repeat it.
+	 *
+	 * @param askedFor Whether the refresh is a manual hard refresh or the warm-up before one.
 	 */
-	private fun recordRefreshed(entry: RetainedTl) {
+	private fun recordRefreshed(entry: RetainedTl, askedFor: Boolean = false) {
 		entry.undownloadedWhenRefreshed = entry.undownloadedHosts
 		val unusable = entry.warnings.filter { (it as? LocalizableText.Keyed)?.key in UNUSABLE_LIST_KEYS }
 		unusable.forEach { warning ->
-			if (warning in entry.unusableWarnings) logger.debug { warning.english() }
+			if (askedFor || warning in entry.unusableWarnings) logger.debug { warning.english() }
 			else logger.warn { warning.english() }
 		}
 		entry.unusableWarnings = unusable
@@ -392,7 +400,8 @@ class TrustedSourceRegistry(
 	 * an empty one no longer makes the scheduler retry soon (see [hasIncompleteTrust]). An entry
 	 * that is still used is kept as it is, without being loaded again.
 	 *
-	 * @param beforeHardRefresh Whether [forceRefreshAll] follows, which then logs why a source fails.
+	 * @param beforeHardRefresh Whether [forceRefreshAll] follows, which then logs why a source fails and
+	 *   reports the lists it could not use.
 	 */
 	fun warmUp(
 		useEuLotl: Boolean,
@@ -425,7 +434,8 @@ class TrustedSourceRegistry(
 	 * when the session ends, and a fresh "Last refreshed" timestamp is stamped when at least one
 	 * source refreshed — both when the cycle is mixed. A source counts as refreshed when the cycle
 	 * downloaded its list, the EU LOTL or the custom list, and it holds trust (see [refreshOnline]);
-	 * the lists it points to that the cycle could not download are then recorded (see [recordRefreshed]).
+	 * the lists it points to that the cycle could not download or not use are then recorded (see
+	 * [recordRefreshed]).
 	 *
 	 * A source that has no retained job, because its signing certificate could not be
 	 * read or its last job left it without certificates (see [retainUnlessEmpty]), gets
@@ -489,7 +499,7 @@ class TrustedSourceRegistry(
 	 * update the source. The old job is kept, too, when the refresh threw.
 	 *
 	 * The outcome is recorded on the signal as [refreshAll] records it, the lists a refreshed source
-	 * points to that could not be downloaded included, and the failures are also
+	 * points to that could not be downloaded or not used included, and the failures are also
 	 * returned, because the session flush may merge them with the failures of an
 	 * operation running at the same time. A source whose signing certificate cannot
 	 * be read gets no fresh job and is among the failed ones; the others are still
@@ -521,7 +531,7 @@ class TrustedSourceRegistry(
 					}
 					if (downloaded && entry.source.certificates.isNotEmpty()) {
 						loadedAny = true
-						recordRefreshed(entry)
+						recordRefreshed(entry, askedFor = true)
 					} else {
 						val reason = accumulateFailure(entry)
 						if (entry.displayName == null) lotlReason = reason
@@ -647,7 +657,7 @@ class TrustedSourceRegistry(
 				entry.initialized = true
 				if (loaded) {
 					signal.markRefreshed(Clock.System.now())
-					recordRefreshed(entry)
+					recordRefreshed(entry, askedFor = beforeHardRefresh)
 				} else {
 					accumulateFailure(entry, beforeHardRefresh)
 				}

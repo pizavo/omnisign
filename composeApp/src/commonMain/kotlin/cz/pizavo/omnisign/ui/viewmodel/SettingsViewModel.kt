@@ -14,6 +14,7 @@ import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.localizableText
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.port.ConfigArchivePort
@@ -171,6 +172,15 @@ class SettingsViewModel(
      */
     val trustedListsNotDownloaded: StateFlow<List<String>> =
         trustedListRefreshPort?.undownloadedLists ?: MutableStateFlow(emptyList())
+
+    /**
+     * The warnings about the trusted lists that the last refresh of their source downloaded but could not
+     * use though it refreshed the source, such as member-state lists of the EU LOTL whose signature could
+     * not be verified, which Settings shows beside the last refresh. Empty when there are none or no
+     * refresh backend is available (web).
+     */
+    val trustedListsNotUsable: StateFlow<List<LocalizableText>> =
+        trustedListRefreshPort?.unusableLists ?: MutableStateFlow(emptyList())
 
     /**
      * Live progress of loading the trusted lists (EU LOTL members + custom lists), driving the

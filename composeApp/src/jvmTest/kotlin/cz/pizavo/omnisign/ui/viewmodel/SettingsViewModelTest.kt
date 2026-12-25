@@ -3360,13 +3360,17 @@ class SettingsViewModelTest : FunSpec({
         }
     }
 
-    test("names the trusted lists the refresh backend could not download, and none without a backend") {
+    test("names the trusted lists the refresh backend could not download or use, and none without a backend") {
         runTest(testDispatcher) {
+            val unusable = LocalizableText.of(
+                MessageKey.WARNING_TRUSTED_LIST_SIGNATURE_UNVERIFIED, "1 trusted list", "www.gns.gov.pt",
+            )
             val port: TrustedListRefreshPort = mockk {
                 every { running } returns MutableStateFlow(emptySet())
                 every { lastRefreshAt } returns MutableStateFlow(null)
                 every { trustedListLoadProgress } returns MutableStateFlow(TrustedListLoadProgress())
                 every { undownloadedLists } returns MutableStateFlow(listOf("eidas.gov.ie"))
+                every { unusableLists } returns MutableStateFlow(listOf(unusable))
             }
 
             val withPort = SettingsViewModel(
@@ -3379,6 +3383,8 @@ class SettingsViewModelTest : FunSpec({
 
             withPort.trustedListsNotDownloaded.value shouldBe listOf("eidas.gov.ie")
             withoutPort.trustedListsNotDownloaded.value.shouldBeEmpty()
+            withPort.trustedListsNotUsable.value shouldBe listOf(unusable)
+            withoutPort.trustedListsNotUsable.value.shouldBeEmpty()
         }
     }
 })

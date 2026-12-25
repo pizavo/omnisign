@@ -141,6 +141,15 @@ such a list, if there is one, and name it among their
 ✅ Trusted lists refreshed at 16/12/2026 18:04.
 ```
 
+It does the same for a list the EU LOTL points to that it downloaded but cannot use, because the
+list's signature could not be verified or its content could not be read as a trusted list. Such a
+list supplies no trust until a refresh can use it, so no certificate listed there is trusted:
+
+```text
+⚠️ Could not use 1 trusted list (tl.example.org): the signature could not be verified, so none of the certificates listed there is trusted.
+✅ Trusted lists refreshed at 16/12/2026 18:04.
+```
+
 ## `config tl build` — Build custom trusted lists
 
 The TL builder lets you create your own Trusted List XML in the format of ETSI TS 119612,
