@@ -94,6 +94,8 @@ import org.jetbrains.compose.resources.stringResource
  *   saved with the profile, or `null` when unavailable.
  * @param onStageTrustedCert Called with the picked certificate bytes, type, and source to parse and
  *   stage an addition to this profile's scope (dedup-checked by the ViewModel); committed on Save.
+ * @param globalTrustedLists The global trusted lists, which this profile takes over: a list of the
+ *   profile that is loaded from the same address as one of them says so.
  */
 @Composable
 fun ProfileEditPanel(
@@ -107,6 +109,7 @@ fun ProfileEditPanel(
     globalSignatureLevel: SignatureLevel = SignatureLevel.PADES_BASELINE_B,
     onBuildTl: ((register: (CustomTrustedListConfig) -> Unit) -> Unit)? = null,
     onStageTrustedCert: (ByteArray, TrustedCertificateType, String) -> Unit = { _, _, _ -> },
+    globalTrustedLists: List<CustomTrustedListConfig> = emptyList(),
 ) {
     var readingCertificate by remember { mutableStateOf(false) }
 
@@ -226,6 +229,7 @@ fun ProfileEditPanel(
                 onClearError = { onFieldChange { it.copy(tlAddError = null) } },
                 onError = { message -> onFieldChange { it.copy(tlAddError = message) } },
                 onBuild = onBuildTl,
+                globalLists = globalTrustedLists,
             )
         }
     }

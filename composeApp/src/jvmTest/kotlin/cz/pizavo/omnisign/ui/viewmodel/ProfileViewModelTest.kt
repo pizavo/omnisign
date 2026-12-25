@@ -1558,6 +1558,20 @@ class ProfileViewModelTest : FunSpec({
         }
     }
 
+    test("the panel gets the global trusted lists") {
+        runTest(testDispatcher) {
+            val lists = listOf(CustomTrustedListConfig("national", "https://tl.omnisign.test/tl.xml"))
+            val config = AppConfig(global = GlobalConfig(validation = ValidationConfig(customTrustedLists = lists)))
+            coEvery { configRepository.loadConfig() } returns config.right()
+            coEvery { configRepository.getCurrentConfig() } returns config
+
+            val vm = ProfileViewModel(manageProfile, getConfig, ioDispatcher = testDispatcher)
+            advanceUntilIdle()
+
+            vm.state.value.globalTrustedLists shouldBe lists
+        }
+    }
+
     test("the panel gets the global level, and saveEdit resolves a timestamp toggle left on Inherit against it") {
         runTest(testDispatcher) {
             var currentConfig = AppConfig(

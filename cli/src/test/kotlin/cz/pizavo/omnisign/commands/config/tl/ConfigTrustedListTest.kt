@@ -53,8 +53,9 @@ import kotlin.io.path.deleteIfExists
  * Each failure is explained on stderr with exit status 1, so a script never takes a trusted list it
  * failed to register for one that validation will use. A list registered without a signing
  * certificate is not verified, which `add` says on stderr, and it says too when such a list is
- * fetched over plain HTTP, where anyone on the network path can change it; `--quiet` leaves out the
- * confirmations of `add` and `remove`, never those warnings. `list --json` writes the lists as a JSON
+ * fetched over plain HTTP, where anyone on the network path can change it, and which other lists are
+ * loaded from the same address; `--quiet` leaves out the confirmations of `add` and `remove`, never
+ * those warnings. `list --json` writes the lists as a JSON
  * object and nothing else, a failure included. A signing certificate given by a relative path is
  * stored by its absolute path, which runs in other directories still find.
  *
@@ -79,7 +80,10 @@ class ConfigTrustedListTest : FunSpec({
 		),
 	)
 
-	beforeTest { clearMocks(manageTl) }
+	beforeTest {
+		clearMocks(manageTl)
+		coEvery { manageTl.listTrustedLists(any()) } returns emptyList<CustomTrustedListConfig>().right()
+	}
 
 	test("add names a profile that does not exist and exits non-zero") {
 		coEvery { manageTl.addTrustedList(any(), "ghost") } returns ConfigurationError.noProfileNamed("ghost").left()
@@ -238,6 +242,56 @@ class ConfigTrustedListTest : FunSpec({
 		result.statusCode shouldBe 0
 		result.stderr shouldContain "TL signature will not be verified"
 		result.stderr shouldNotContain "plain HTTP"
+	}
+
+	test("add names the other lists of the global config that are loaded from the same address") {
+		val source = "https://TL.omnisign.test:443/tl.xml"
+		coEvery { manageTl.addTrustedList(any(), null) } returns Unit.right()
+		coEvery { manageTl.listTrustedLists(null) } returns listOf(
+			CustomTrustedListConfig("national", "https://tl.omnisign.test/tl.xml", "/certs/tl-signer.pem"),
+			CustomTrustedListConfig("elsewhere", "https://tl.omnisign.test/other.xml"),
+			CustomTrustedListConfig("internal", source),
+		).right()
+
+		val result =
+			Omnisign().test(listOf("--quiet", "config", "tl", "add", "--name", "internal", "--source", source))
+
+		result.statusCode shouldBe 0
+		result.stdout shouldBe ""
+		result.stderr shouldContain "Also loaded from this address: 'national'. The certificates on the list stay " +
+			"trusted until all of these lists are removed."
+	}
+
+	test("add to a profile names the lists of the profile and the global ones it takes over") {
+		val source = "https://tl.omnisign.test/tl.xml"
+		coEvery { manageTl.addTrustedList(any(), "archive") } returns Unit.right()
+		coEvery { manageTl.listTrustedLists("archive") } returns listOf(
+			CustomTrustedListConfig("national", source),
+			CustomTrustedListConfig("partners", "https://tl.omnisign.test/partners.xml"),
+			CustomTrustedListConfig("internal", source),
+		).right()
+		coEvery { manageTl.listTrustedLists(null) } returns
+			listOf("internal", "partners", "state").map { CustomTrustedListConfig(it, source) }.right()
+
+		val result = Omnisign().test(
+			listOf("config", "tl", "add", "--name", "internal", "--source", source, "--profile", "archive"),
+		)
+
+		result.statusCode shouldBe 0
+		result.stderr shouldContain "Also loaded from this address: 'national', 'state' (global config). The"
+	}
+
+	test("add says nothing of the address when no other list is loaded from it") {
+		coEvery { manageTl.addTrustedList(any(), null) } returns Unit.right()
+		coEvery { manageTl.listTrustedLists(null) } returns
+			listOf(CustomTrustedListConfig("internal", "https://tl.omnisign.test/tl.xml")).right()
+
+		val result = Omnisign().test(
+			listOf("config", "tl", "add", "--name", "internal", "--source", "https://tl.omnisign.test/tl.xml"),
+		)
+
+		result.statusCode shouldBe 0
+		result.stderr shouldNotContain "this address"
 	}
 
 	test("add stores a signing certificate given by a relative path as its absolute path") {

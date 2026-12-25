@@ -39,6 +39,12 @@ confirmations, but `add` still gives these warnings. A list with an `https://` s
 unencrypted: when its server redirects the download to an `http://` address, OmniSign does not
 follow, and the download fails.
 
+Several lists may have the same address, for example while the signing certificate of a list changes.
+The certificates on it then stay trusted until all of these lists are removed, so `add` names the
+others on stderr: those registered in the same place and, with `--profile`, the global lists the
+profile takes over. A host in capitals, the usual port of a scheme and a fragment make no difference
+to it.
+
 A relative `--signing-cert` path, like a relative `--source` file, is stored as the absolute path
 it names in the directory `add` runs in, so the list is verified wherever OmniSign later runs: in
 another directory, in the desktop app or in a scheduled renewal.

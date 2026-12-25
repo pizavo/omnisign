@@ -130,6 +130,7 @@ class ProfileViewModel(
                         globalDisabledHashAlgorithms = appConfig.global.disabledHashAlgorithms,
                         globalDisabledEncryptionAlgorithms = appConfig.global.disabledEncryptionAlgorithms,
                         globalSignatureLevel = appConfig.global.defaultSignatureLevel,
+                        globalTrustedLists = appConfig.global.validation.customTrustedLists,
                     )
                 }
             },

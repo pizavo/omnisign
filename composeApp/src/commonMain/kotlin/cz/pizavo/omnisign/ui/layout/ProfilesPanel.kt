@@ -119,6 +119,7 @@ fun ProfilesPanel(
                     globalSignatureLevel = state.globalSignatureLevel,
                     onBuildTl = onBuildTl,
                     onStageTrustedCert = onStageTrustedCert,
+                    globalTrustedLists = state.globalTrustedLists,
                 )
             }
         }

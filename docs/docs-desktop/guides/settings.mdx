@@ -342,6 +342,10 @@ though, and now supplies something else, such as the sign-in page of a network, 
 its last good copy and reports the list as not refreshed. When the server of an HTTPS source
 redirects the download to an `http://` address, OmniSign does not follow, and the download fails.
 
+When another list is loaded from the same address, a warning under both names the other one. That is
+allowed, for example while the signing certificate of a list changes, but the certificates on it stay
+trusted until you remove all of these lists.
+
 Within 5 minutes of saving, a list added here or to a profile is loaded in the background, and a
 list that neither these settings nor any profile uses any longer, the EU LOTL included, is no
 longer refreshed or reported.
