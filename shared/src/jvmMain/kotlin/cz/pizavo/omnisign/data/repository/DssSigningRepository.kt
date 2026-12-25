@@ -201,8 +201,11 @@ class DssSigningRepository(
 	 * At B-LT and above, DSS covers the signatures the document already holds along with the new one, so these are
 	 * looked at before any key is looked up. Signing fails with [SigningError.EarlierCertificateExpired] then when DSS
 	 * would add no timestamp to the document because of one of them ([barringTimestamp]), unless the resolved
-	 * configuration allows expired certificates. One that does not verify stops nothing: it is passed over ([passOver])
-	 * and named in a warning. The new signature has to pass every check of DSS all the same.
+	 * configuration allows expired certificates. One that does not verify is passed over ([passOver]). The new
+	 * signature has to pass every check of DSS all the same.
+	 *
+	 * An earlier signature that does not verify stops signing at no level, but a warning names its signer. Below B-LT
+	 * it is found when the finished document is read ([readCreatedSignature]), which takes no reading of its own.
 	 *
 	 * Fails with [SigningError.OversizedDocument] when the document's streams unpack to too much data (see
 	 * [withinUnpackingLimits]).
@@ -382,8 +385,8 @@ class DssSigningRepository(
 						signingWarnings,
 						certIdNames,
 						if (fallsShort) SHORTFALL_SUPPRESSED_CATEGORIES else SIGNING_SUPPRESSED_CATEGORIES,
-						ownWarnings = earlier.brokenWarnings() + expiryWarnings + tlWarnings +
-							revocationDownloads.warnings(),
+						ownWarnings = brokenSignatureWarnings(created?.brokenSigners ?: earlier.brokenSigners()) +
+							expiryWarnings + tlWarnings + revocationDownloads.warnings(),
 						withoutIssuer = { certificates ->
 							holdersWithoutIssuer(certificates, verifier, signatureParams.certificateChain) {
 								certificatesIn(outputBytes, dssServiceFactory.buildPdfObjectFactory())

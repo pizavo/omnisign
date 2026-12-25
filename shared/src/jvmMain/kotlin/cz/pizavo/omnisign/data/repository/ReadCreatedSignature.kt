@@ -13,7 +13,8 @@ private val logger = KotlinLogging.logger {}
 
 /**
  * The signature [pdfBytes] gained last, as DSS reads it back out of the document: the identifier
- * DSS gives it and the PAdES baseline level it reached.
+ * DSS gives it and the PAdES baseline level it reached. The same reading tells which of the signatures
+ * made before it do not verify, so that the operation can say so.
  *
  * A document may carry signatures made before the one a signing operation adds, each at a level
  * of its own, so the level of the document as a whole, which [readPadesLevel] gives the archiving
@@ -42,15 +43,20 @@ internal fun readCreatedSignature(
 	pdfObjectFactory: IPdfObjFactory,
 ): CreatedSignature? =
 	try {
-		PDFDocumentValidator(InMemoryDocument(pdfBytes))
+		val signatures = PDFDocumentValidator(InMemoryDocument(pdfBytes))
 			.apply {
 				setCertificateVerifier(CertificateVerifierBuilder(verifier).buildOfflineAndSilentCopy())
 				setPdfObjFactory(pdfObjectFactory)
 			}
 			.signatures
 			.filterIsInstance<PAdESSignature>()
-			.maxByOrNull { it.pdfRevision.byteRange.length }
-			?.let { CreatedSignature(it.id, it.dataFoundUpToLevel?.toDomainOrNull()) }
+		signatures.maxByOrNull { it.pdfRevision.byteRange.length }?.let { created ->
+			CreatedSignature(
+				id = created.id,
+				level = created.dataFoundUpToLevel?.toDomainOrNull(),
+				brokenSigners = signatures.filter { it !== created && it.isBroken() }.map { it.signerName() },
+			)
+		}
 	} catch (e: Exception) {
 		logger.warn(e) { "Could not read the created signature back out of the signed document" }
 		null

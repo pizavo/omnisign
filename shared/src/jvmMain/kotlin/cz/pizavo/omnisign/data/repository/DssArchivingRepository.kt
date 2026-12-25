@@ -239,7 +239,9 @@ class DssArchivingRepository(
 				val fallsShort = reached == null || reached < parameters.targetLevel
 				val extension = Extension(
 					parameters.inputBytes, outputBytes, parameters.targetLevel, verifier, anchors,
-					warnings, signatures.brokenWarnings() + hashWarnings + tlWarnings + revocationDownloads.warnings(),
+					warnings,
+					brokenSignatureWarnings(signatures.brokenSigners()) + hashWarnings + tlWarnings +
+						revocationDownloads.warnings(),
 					broken,
 				)
 				val sanitized = extension.sanitized

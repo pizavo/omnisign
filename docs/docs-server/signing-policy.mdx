@@ -242,8 +242,8 @@ the level it has. When every signature is above `targetLevel` already, the exten
 and is refused with `422 TARGET_LEVEL_NOT_HIGHER`.
 
 A signature that does not verify, because the document or the signature was changed after it was made,
-stops neither an extension nor signing at B-LT and B-LTA, which covers the earlier signatures too: a
-warning in the header names its signer, and the level in the header is that of the other signatures.
+stops neither an extension nor signing, also not at B-LT and B-LTA, which cover the earlier signatures
+too: a warning in the header names its signer, and the level in the header does not count it.
 An extension of a document without any signature that verifies is refused with
 `422 SIGNATURES_BROKEN`, before the timestamp server is asked for anything.
 

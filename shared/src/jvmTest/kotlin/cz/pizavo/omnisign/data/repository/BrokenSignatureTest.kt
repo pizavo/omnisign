@@ -30,6 +30,7 @@ import cz.pizavo.omnisign.domain.model.validation.ValidationIndication
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.usecase.RenewBatchUseCase
 import cz.pizavo.omnisign.e2e.TestPki
+import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.withClue
@@ -44,6 +45,11 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
+import io.mockk.every
+import io.mockk.mockkStatic
+import io.mockk.spyk
+import io.mockk.unmockkStatic
+import io.mockk.verify
 import org.bouncycastle.cms.CMSSignedData
 import java.io.File
 import java.util.Date
@@ -213,14 +219,71 @@ class BrokenSignatureTest : FunSpec({
 			}
 		}
 
-		test("signing at B-LT and B-LTA goes on after a signature that $name") {
-			listOf(PADES_BASELINE_LT, PADES_BASELINE_LTA).forAll { level ->
+		test("signing goes on after a signature that $name, at every level, and names its signer") {
+			SignatureLevel.entries.forAll { level ->
 				val result = trySigning(documentWithIt(), second, level).shouldBeRight()
 
 				result.signatureLevel shouldBe level.name
 				result.annotatedWarnings.brokenSigners() shouldBe listOf("A First")
 				checkValid(result.outputBytes, "B Second", level)
 			}
+		}
+	}
+
+	test("a warning names each signer of a broken signature once, and none of a sound one") {
+		val twice = scene.plainPdf().signedBy(first).signedBy(first).signedBy(expired, under = lenient).changed()
+		SignatureLevel.entries.forAll { level ->
+			trySigning(twice.signedBy(second), second, level).shouldBeRight()
+				.annotatedWarnings.brokenSigners() shouldBe listOf("A First", "A Expired")
+			trySigning(scene.plainPdf().signedBy(first), second, level).shouldBeRight()
+				.annotatedWarnings.brokenSigners().shouldBeEmpty()
+		}
+	}
+
+	test("the earlier signatures take a reading of their own only where signing covers them too") {
+		val document = changedSince()
+		listOf(PADES_BASELINE_B to 0, PADES_BASELINE_T to 0, PADES_BASELINE_LT to 1, PADES_BASELINE_LTA to 1)
+			.forAll { (level, readings) ->
+				mockkStatic(::readHeldSignatures)
+				try {
+					listOf(document, scene.plainPdf()).forEach { trySigning(it, second, level).shouldBeRight() }
+
+					verify(exactly = readings) { readHeldSignatures(any(), any(), any()) }
+				} finally {
+					unmockkStatic(::readHeldSignatures)
+				}
+			}
+	}
+
+	test("the signatures a document holds are read with the PDF object factory given, and none from what is no PDF") {
+		val factory = spyk(scene.factory.buildPdfObjectFactory())
+		val verifier = CommonCertificateVerifier()
+
+		readHeldSignatures(changedSince(), verifier, factory).single().isBroken.shouldBeTrue()
+
+		verify(atLeast = 1) { factory.newPAdESSignatureService() }
+		readHeldSignatures("no PDF".encodeToByteArray(), verifier, factory).shouldBeEmpty()
+	}
+
+	test("a broken signature is named although the finished document cannot be read back") {
+		val document = changedSince()
+		mockkStatic(::readCreatedSignature)
+		try {
+			every { readCreatedSignature(any(), any(), any()) } returns null
+
+			trySigning(document, second, PADES_BASELINE_LT).shouldBeRight()
+				.annotatedWarnings.brokenSigners() shouldBe listOf("A First")
+		} finally {
+			unmockkStatic(::readCreatedSignature)
+		}
+	}
+
+	test("an earlier signature with a digest algorithm nobody knows hides nothing of the new one") {
+		val unknown = scene.plainPdf().signedBy(first).withContainer {
+			it.encoded.toHexString().replace("608648016503040201", "60864801650304027f").hexToByteArray()
+		}
+		listOf(PADES_BASELINE_B, PADES_BASELINE_T).forAll { level ->
+			trySigning(unknown, second, level).shouldBeRight().signatureLevel shouldBe level.name
 		}
 	}
 

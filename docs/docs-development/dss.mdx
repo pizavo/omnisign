@@ -108,8 +108,10 @@ anything up. Then `passOver` puts a `BrokenSignatureAlert` with the DSS identifi
 in the place of the alerts that throw for a signature: the one above, those on certificates that have
 expired or are not yet valid, and that on a self-signed certificate. The alert lets pass what concerns
 those signatures alone and throws for any other, above all for the one that is being made. A warning
-names each signer (`brokenWarnings`), and the levels of a result are read `besides` the broken
-signatures. An extension of a document whose signatures are all broken ends with
+names each signer (`brokenSignatureWarnings`), and the levels of a result are read `besides` the broken
+signatures. Signing at B-B and B-T asks DSS nothing about the earlier signatures, so there
+`readCreatedSignature`, which reads the finished document in any case, finds the broken ones for the
+warning. An extension of a document whose signatures are all broken ends with
 `ArchivingError.SignaturesBroken`, and signing at B-LT or higher over a signature whose certificate
 expired without a timestamp ends with `SigningError.EarlierCertificateExpired`, both before the token
 or the timestamp server is asked.
