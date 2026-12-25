@@ -26,7 +26,9 @@ import java.util.ResourceBundle
  * must not hide the other. It counts only the *newly* terminal documents
  * ([RenewJobResult.newlyUnrecoverable][cz.pizavo.omnisign.domain.model.result.RenewJobResult.newlyUnrecoverable]):
  * the condition cannot be acted on and cannot change, so repeating it every night would train the
- * user to ignore it.
+ * user to ignore it. The same goes for signatures lost in documents renewal goes on with
+ * ([RenewJobResult.newlyLostSignatures][cz.pizavo.omnisign.domain.model.result.RenewJobResult.newlyLostSignatures]),
+ * which a notification of their own announces.
  *
  * Titles and bodies are resolved from the `renewal-notifications` resource bundle in the locale
  * supplied by [localeProvider], so a Czech- or Slovak-configured run shows its text in that language
@@ -123,12 +125,21 @@ class RenewalNotifier(
 			}
 		}
 		for (job in result.jobs) {
-			if (!job.notify || job.newlyUnrecoverable == 0) continue
-			notificationService.notify(
-				title = messages.format("unrecoverable.title", job.name),
-				body = messages.format("unrecoverable.body", job.newlyUnrecoverable),
-				urgency = NotificationUrgency.CRITICAL,
-			)
+			if (!job.notify) continue
+			if (job.newlyUnrecoverable > 0) {
+				notificationService.notify(
+					title = messages.format("unrecoverable.title", job.name),
+					body = messages.format("unrecoverable.body", job.newlyUnrecoverable),
+					urgency = NotificationUrgency.CRITICAL,
+				)
+			}
+			if (job.newlyLostSignatures > 0) {
+				notificationService.notify(
+					title = messages.format("lostSignatures.title", job.name),
+					body = messages.format("lostSignatures.body", job.newlyLostSignatures),
+					urgency = NotificationUrgency.CRITICAL,
+				)
+			}
 		}
 		result.stalenessAlert?.let { alert ->
 			notificationService.notify(

@@ -134,8 +134,8 @@ the names are formed. Explicit command-line flags always take precedence.
   cannot be written. The [exit status](commands/validate#exit-codes) gives the verdict, and
   `--report-out` still writes the report.
 - `renew` prints only the files that failed (`[ERROR]`) or whose deadline has passed (`[TERMINAL]`),
-  each under the name of its job, and the warnings of renewed files. It leaves out the other files,
-  the summary, and the notes that another run is in progress or that no job is configured.
+  each under the name of its job, and every file's warnings. It leaves out the other files, the
+  summary, and the notes that another run is in progress or that no job is configured.
 - `config tl add` and `remove`, and `config tl build compile`, `delete`, `tsp add` and `remove` and
   `service add` and `remove`, leave out their confirmations. Their warnings, such as that a list is
   registered without a signing certificate or fetched over plain HTTP, still go to stderr.

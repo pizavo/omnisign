@@ -33,7 +33,9 @@ import kotlinx.serialization.Serializable
  *   preservation job is taken as asking for it to be preserved, and the chance to embed revocation
  *   data expires with the signing certificate. Set to false for a job that should only maintain
  *   documents already at B-LT or above; such files are then reported as skipped by policy, never
- *   silently ignored.
+ *   silently ignored. It does not hold back the renewal of an archive timestamp that is due, whose
+ *   protection would end otherwise. A document that has one beside a signature below B-LT is renewed
+ *   whatever this says, and as an extension covers every signature, that one is brought up with it.
  */
 @Serializable
 data class RenewalJob(

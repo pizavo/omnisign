@@ -28,6 +28,8 @@ import kotlin.time.Instant
  *   configuration. [earliestRenewalAt] follows from them, so the entry is replayed only for an
  *   assessment under the same dates. `null` in an entry written before they were recorded, which is
  *   never replayed.
+ * @property lostSignatures The signatures of the file that can no longer be preserved, which a replayed
+ *   verdict names too. Empty for a [terminal] file, whose signatures all are.
  */
 @Serializable
 data class RenewalCheckCacheEntry(
@@ -38,4 +40,5 @@ data class RenewalCheckCacheEntry(
     val profile: String? = null,
     val profileRecorded: Boolean = false,
     val algorithmDates: String? = null,
+    val lostSignatures: List<LostSignature> = emptyList(),
 )

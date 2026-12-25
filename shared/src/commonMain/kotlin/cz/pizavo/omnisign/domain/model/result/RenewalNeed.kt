@@ -27,10 +27,12 @@ enum class RenewalNeed {
     /**
      * The step the document needs can no longer be performed: its deadline has passed.
      *
-     * Reached when a document is found with a signature below B-LT whose signing certificate has
-     * expired — no acceptable revocation data for that certificate can be obtained any more, so the
-     * document can never reach B-LT. Reported once and then left alone, because retrying every run would report a
-     * failure nobody can act on and would keep the run from ever succeeding.
+     * Reached when every signature of the document is lost ([LostSignature]) and below B-LT, with an expired
+     * signing certificate for which no acceptable revocation data can be obtained any more. Also reached
+     * while another signature is worth keeping when DSS refuses every extension of the document, as it does
+     * once the certificate of a signature that was never timestamped has expired. Reported once and then
+     * left alone, because retrying every run would report a failure nobody can act on and would keep the run
+     * from ever succeeding.
      */
     UNRECOVERABLE,
 }

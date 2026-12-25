@@ -410,7 +410,7 @@ class RenewTest : FunSpec({
 			"  ❌ [ERROR] Configuration Error: profile missing\n"
 	}
 
-	test("--quiet prints only failed and terminal files and the warnings of renewed ones, each under its job") {
+	test("--quiet prints only failed and terminal files and the warnings of the others, each under its job") {
 		coEvery { renewBatchUseCase(jobName = null, dryRun = false) } returns mixedRun
 
 		val result = Omnisign().test(listOf("--quiet", "renew"))
@@ -421,6 +421,30 @@ class RenewTest : FunSpec({
 			"  ❌ [ERROR] Configuration Error: profile missing\n"
 		result.stdout shouldBe "\n▶ Job: mixed\n  ⛔ [TERMINAL] /tmp/late.pdf — deadline passed\n"
 		result.output shouldContain "▶ Job: mixed\n  ⚠️ /tmp/warned.pdf"
+	}
+
+	test("the warning of a file nothing was due for is printed after it, and with --quiet under its job alone") {
+		coEvery { renewBatchUseCase(jobName = null, dryRun = false) } returns RenewBatchResult(
+			checked = 1, skipped = 1,
+			jobs = listOf(
+				RenewJobResult(
+					name = "archive",
+					files = listOf(
+						RenewFileStatus("/tmp/a.pdf", RenewFileStatus.Status.SKIPPED, warnings = listOf("Jane lost")),
+						RenewFileStatus("/tmp/b.pdf", RenewFileStatus.Status.SKIPPED),
+					),
+				),
+			),
+		)
+
+		val result = Omnisign().test(listOf("renew"))
+		val quiet = Omnisign().test(listOf("--quiet", "renew"))
+
+		result.stdout shouldContain "  ✔ [SKIP]  /tmp/a.pdf — nothing due yet\n"
+		result.stderr shouldBe "  ⚠️ /tmp/a.pdf — Jane lost\n"
+		quiet.stdout shouldBe "\n▶ Job: archive\n"
+		quiet.stderr shouldBe "  ⚠️ /tmp/a.pdf — Jane lost\n"
+		quiet.statusCode shouldBe 0
 	}
 
 	test("--quiet prints nothing for a run that has nothing to report") {

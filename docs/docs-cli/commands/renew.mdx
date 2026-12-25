@@ -33,10 +33,20 @@ not be later, so waiting only shrinks the window.
 
 A document with several signatures is as far as the lowest of them, as when a contract that was archived
 is signed again. Its step brings every signature to the level named, and none loses the one it has.
-Only the signatures that still lack something set its deadline. An archived one whose certificate has
-expired since does no harm, but once the certificate of a later one expires before that one is archived
-too, the whole document is terminal: the archival timestamp of the first can then no longer be renewed
-either.
+Only the signatures that still lack something set its deadline, so an archived one whose certificate has
+expired since does no harm. An archival timestamp that is due comes first, though, whatever else the
+document needs, as the protection of the signatures it covers would end with it.
+
+A signature is **lost** when its certificate expired before revocation data that counts for it was
+embedded. Data its authority issued after that says nothing about it any more. `renew` then sets it
+aside: the document is still renewed for the other signatures, on the dates that apply to them. The run
+that finds it says so once, naming the signer and the date, on stderr, in the job's log and with a
+notification.
+
+Two kinds of document are terminal all the same. One holds nothing but lost signatures. The other holds
+a signature that never had a timestamp (B-B) and whose certificate has expired: no timestamp can be
+added to such a document any more, not even for an archived signature beside that one, unless the
+configuration [allows expired certificates](sign#expired-certificates).
 
 An algorithm ages out on its date in the default validation policy, or on the one an
 [expiration date override](../configuration/overview#expiration-date-overrides) gives it in the job's
@@ -76,6 +86,9 @@ rather than retrying it, because no later run can succeed either.
 This is why enrolling a document in a renewal job while its certificate is still valid matters, and
 why a B-T document is reported as due on its first run rather than years later when some timestamp
 approaches expiry.
+
+Where such a signature stands beside others that can be preserved, the document is renewed for those, as
+described above.
 :::
 
 Renewal is coverage-aware at B-LTA: a timestamp already sealed by a current document timestamp does
@@ -105,7 +118,9 @@ a successful run of every job does. A run of one job that fails counts as unsucc
 
 A job may decline to bring up documents that carry no long-term validation material, with
 `schedule job add --no-promote` (see [`schedule job add`](schedule#schedule-job-add-options)). Such files are
-then reported as skipped by policy, never silently ignored.
+then reported as skipped by policy, never silently ignored. One in which an archival timestamp is due,
+such as an archived contract that was signed again, is renewed all the same, or the protection the
+timestamp gives would end. As its step covers every signature, the later one is brought up with it.
 
 ## Examples
 
@@ -133,7 +148,7 @@ without the certificates you trust, and the renewal it may need would fail for t
 | `[REFRESHED]` | Stale revocation data was replaced; the document is at B-LT and will be sealed next run |
 | `[RENEWED]`   | Existing B-LTA protection was re-timestamped                                            |
 | `[SKIP]`      | Nothing was due, or the job declines this document's step                               |
-| `[TERMINAL]`  | The deadline has passed — reported once, then left alone                                |
+| `[TERMINAL]`  | The deadline has passed for the whole document — reported once, then left alone         |
 | `[ERROR]`     | The step failed; **the original file is left untouched**                                |
 
 A document that takes more than 15 minutes of [computing time](validate#computing-time) to check or
@@ -151,9 +166,9 @@ A job's [log file](schedule#schedule-job-add-options) has the same tags with the
 be extended to: `[DRY-RUN] [PROMOTED] /archive/a.pdf — would be extended to PADES_BASELINE_LTA`.
 
 With the global `--quiet` flag, as in `omnisign --quiet renew`, a run prints only its `[ERROR]` and
-`[TERMINAL]` lines and the warnings of renewed files, each job's name above its own. It leaves out
-the other files, the summary and the notes that another run is in progress or that no job is
-configured, so a run with nothing to report prints nothing. The exit status, the
+`[TERMINAL]` lines and every file's warnings, each job's name above its own. It leaves out the other
+files, the summary and the notes that another run is in progress or that no job is configured, so a run
+with nothing to report prints nothing. The exit status, the
 [notifications](#os-notifications) and the [JSON output](#json-output) stay as they are.
 
 A renewal only overwrites a file once the output is confirmed to have delivered: the extension must
@@ -161,7 +176,9 @@ report that it embedded the revocation data the target level needs, and the leve
 the produced bytes must have reached that target. A level that cannot be established counts as not
 confirmed. Otherwise the original stays as it was and the run reports an error — replacing an archive
 with a weaker document would also reset the renewal clock, hiding the gap until the new timestamp
-itself ages.
+itself ages. In a document with several signatures, one that is lost, or that cannot be brought up
+today, does not stand in the way of the others: the output is kept when it helped them, took nothing
+from any signature, and hides no gap that a later run could still close.
 
 Terminal files are counted separately from errors, and do not make a run unsuccessful. Nothing
 failed, and treating them as failures would leave the run permanently reporting itself as broken over
@@ -384,6 +401,8 @@ notification after the job completes:
   deadline has passed. Only *newly* terminal documents are announced; a file already reported is not
   announced again, also after runs that did not check it, such as a run of another job alone, since
   the condition cannot be acted on and cannot change.
+- **Lost signatures** — raised in the same way, and once for each signature, when a run finds signatures
+  that can no longer be preserved in documents it goes on renewing for the others.
 
 Two further notifications are run-wide rather than per-job, so they ignore the per-job opt-in:
 

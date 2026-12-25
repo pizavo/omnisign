@@ -201,11 +201,14 @@ class DssArchivingRepositoryAlgorithmDatesTest : FunSpec({
 		}
 	}
 
-	/** A signature DSS reads at [format], whose certificate expired yesterday. */
+	/** A signature DSS reads at [format], whose certificate expired yesterday, with no revocation data for it. */
 	fun signatureAt(format: SignatureLevel): SignatureWrapper = mockk {
+		every { id } returns "S-1"
 		every { signatureFormat } returns format
 		every { signingCertificate } returns mockk {
+			every { readableCertificateName } returns "Signer"
 			every { notAfter } returns Date((Clock.System.now() - 1.days).toEpochMilliseconds())
+			every { certificateRevocationData } returns emptyList()
 		}
 	}
 

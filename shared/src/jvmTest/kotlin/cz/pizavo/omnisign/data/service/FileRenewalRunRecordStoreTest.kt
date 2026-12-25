@@ -71,6 +71,7 @@ class FileRenewalRunRecordStoreTest : FunSpec({
 			lastSuccessAt = Instant.fromEpochSeconds(1_600_000_000),
 			firstRunAt = Instant.fromEpochSeconds(1_500_000_000),
 			failuresSinceSuccess = 1,
+			lostSignatures = mapOf("/docs/b.pdf" to listOf("S-1", "S-2")),
 		)
 
 		store.save(record)
@@ -129,6 +130,7 @@ class FileRenewalRunRecordStoreTest : FunSpec({
 		record.runStartedAt.shouldBeNull()
 		record.consecutiveInterruptions shouldBe 0
 		record.firstRunAt.shouldBeNull()
+		record.lostSignatures shouldBe emptyMap()
 	}
 
 	test("a record carrying unknown fields from a newer version, in an error too, still loads") {

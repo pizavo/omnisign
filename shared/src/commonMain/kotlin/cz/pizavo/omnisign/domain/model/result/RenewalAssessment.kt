@@ -30,6 +30,11 @@ import kotlin.time.Instant
  * @property unreadPolicyFile The custom validation policy file the document should have been judged
  *   by too, when it could not be read, so that only the default policy's algorithm dates counted;
  *   `null` when every policy was read.
+ * @property lostSignatures The signatures that can no longer be preserved. They are set aside, so the rest of
+ *   the assessment speaks of the others. Empty when [need] is [RenewalNeed.UNRECOVERABLE], which leaves none
+ *   to speak of.
+ * @property signaturesBelowLt The DSS identifiers of the other signatures that are below B-LT, also when they
+ *   are not what [reason] is about: an archive timestamp that is due comes before them.
  */
 data class RenewalAssessment(
     val need: RenewalNeed,
@@ -38,7 +43,13 @@ data class RenewalAssessment(
     val deadlineIsFinal: Boolean = false,
     val algorithmRefused: Boolean = false,
     val unreadPolicyFile: String? = null,
+    val lostSignatures: List<LostSignature> = emptyList(),
+    val signaturesBelowLt: Set<String> = emptySet(),
 ) {
+    /** The DSS identifiers of all signatures that are lost or below B-LT. */
+    val unpreserved: Set<String>
+        get() = signaturesBelowLt + lostSignatures.map { it.id }
+
     companion object {
         /** The document needs no action; nothing is due. */
         fun notNeeded(): RenewalAssessment = RenewalAssessment(RenewalNeed.NOT_NEEDED)

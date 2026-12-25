@@ -27,6 +27,7 @@ import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.TimestampFailureKind
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
 import cz.pizavo.omnisign.domain.model.result.ArchivingResult
+import cz.pizavo.omnisign.domain.model.result.LostSignature
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.RenewBatchResult
 import cz.pizavo.omnisign.domain.model.result.RenewFileStatus
@@ -60,6 +61,7 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldEndWith
 import io.kotest.matchers.string.shouldMatch
 import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.string.shouldStartWith
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -3834,6 +3836,242 @@ class RenewBatchUseCaseTest : FunSpec({
         uc().shouldNotBeNull().jobs.single { it.name == "b" }.newlyUnrecoverable shouldBe 1
         uc(jobName = "a").shouldNotBeNull()
         uc().shouldNotBeNull().jobs.single { it.name == "b" }.newlyUnrecoverable shouldBe 0
+    }
+
+    /** A signature of [signer] that is lost, whose identifier is the signer's name in lower case. */
+    fun lostSignatureOf(signer: String) =
+        LostSignature(signer.lowercase(), signer, Instant.parse("2026-05-01T00:00:00Z"))
+
+    /** What an extension that reached [achieved] produced: a document that holds [output]. */
+    fun extensionTo(
+        achieved: SignatureLevel,
+        output: String = "RENEWED",
+        dataMissing: Boolean = false,
+        unobtainable: Boolean = false,
+    ) = ArchivingResult(
+        outputBytes = output.toByteArray(),
+        outputName = "doc.pdf",
+        newSignatureLevel = achieved.name,
+        achievedLevel = achieved,
+        revocationDataMissing = dataMissing,
+        missingDataUnobtainable = unobtainable,
+    )
+
+    /**
+     * The row of a document that is assessed as [before], comes out of its extension as [result] and is then assessed
+     * as [after], with whether the result was written.
+     */
+    suspend fun rowOf(
+        name: String,
+        before: RenewalAssessment,
+        result: ArchivingResult,
+        after: RenewalAssessment,
+    ): Pair<RenewFileStatus, Boolean> {
+        val dir = subDir(name)
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns before.right()
+        coEvery { archivingRepository.needsArchivalRenewal(match { it.contains(".verify.") }, any(), any()) } returns
+            after.right()
+        coEvery { archivingRepository.extendDocument(any()) } returns result.right()
+        val row = renewIn(dir).jobs.single().files.single()
+        return row to (file.readText() == "RENEWED")
+    }
+
+    test("a result that helped some signatures is kept although others gained nothing from it") {
+        val lost = listOf(lostSignatureOf("B"))
+        val aging = RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING)
+        val belowLt = RenewalAssessment.needed(RenewalReason.BELOW_LT)
+        val short = extensionTo(SignatureLevel.PADES_BASELINE_T, dataMissing = true)
+        val current = RenewalAssessment.notNeeded()
+
+        listOf(
+            Triple(aging.copy(lostSignatures = lost), short, current.copy(lostSignatures = lost)),
+            Triple(
+                aging.copy(signaturesBelowLt = setOf("b")), short, belowLt.copy(signaturesBelowLt = setOf("b")),
+            ),
+            Triple(
+                aging.copy(signaturesBelowLt = setOf("b")),
+                extensionTo(SignatureLevel.PADES_BASELINE_LTA, dataMissing = true, unobtainable = true),
+                current,
+            ),
+            Triple(
+                belowLt.copy(signaturesBelowLt = setOf("a"), lostSignatures = lost),
+                extensionTo(SignatureLevel.PADES_BASELINE_T, dataMissing = true, unobtainable = true),
+                current.copy(lostSignatures = lost),
+            ),
+            Triple(
+                belowLt.copy(signaturesBelowLt = setOf("a")),
+                extensionTo(SignatureLevel.PADES_BASELINE_LTA, dataMissing = true, unobtainable = true),
+                current,
+            ),
+        ).forEachIndexed { index, (before, result, after) ->
+            withClue("case $index") {
+                val (row, written) = rowOf("kept-$index", before, result, after)
+
+                row.status shouldBe RenewFileStatus.Status.RENEWED
+                written shouldBe true
+            }
+        }
+    }
+
+    test("a result that took a level from a signature or hides a gap is not kept, whatever it brought the others") {
+        val lost = listOf(lostSignatureOf("B"))
+        val aging = RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING)
+        val belowLt = RenewalAssessment.needed(RenewalReason.BELOW_LT)
+        val short = extensionTo(SignatureLevel.PADES_BASELINE_T, dataMissing = true)
+        val nothingMore = extensionTo(SignatureLevel.PADES_BASELINE_T, dataMissing = true, unobtainable = true)
+        val current = RenewalAssessment.notNeeded()
+        val fellShort = "produced a PADES_BASELINE_T document"
+        val noData = "could not embed the revocation data"
+
+        listOf(
+            listOf(
+                aging.copy(lostSignatures = lost), short,
+                belowLt.copy(signaturesBelowLt = setOf("a"), lostSignatures = lost), fellShort,
+            ),
+            listOf(
+                aging.copy(lostSignatures = lost), short,
+                current.copy(lostSignatures = lost + lostSignatureOf("A")), fellShort,
+            ),
+            listOf(aging.copy(lostSignatures = lost), short, current, fellShort),
+            listOf(
+                aging.copy(signaturesBelowLt = setOf("b")),
+                extensionTo(SignatureLevel.PADES_BASELINE_LTA, dataMissing = true), current, noData,
+            ),
+            listOf(
+                belowLt.copy(signaturesBelowLt = setOf("a"), lostSignatures = lost), short,
+                current.copy(lostSignatures = lost), noData,
+            ),
+            listOf(
+                belowLt.copy(signaturesBelowLt = setOf("a"), lostSignatures = lost), nothingMore,
+                belowLt.copy(signaturesBelowLt = setOf("a"), lostSignatures = lost), noData,
+            ),
+            listOf(
+                belowLt.copy(signaturesBelowLt = setOf("a")), nothingMore,
+                RenewalAssessment.unrecoverable(RenewalReason.BELOW_LT), noData,
+            ),
+        ).forEachIndexed { index, (before, result, after, message) ->
+            withClue("case $index") {
+                val (row, written) = rowOf(
+                    "refused-$index",
+                    before as RenewalAssessment, result as ArchivingResult, after as RenewalAssessment,
+                )
+
+                row.status shouldBe RenewFileStatus.Status.ERROR
+                row.message shouldContain message as String
+                written shouldBe false
+            }
+        }
+    }
+
+    test("a seal due on arrival is kept where it brought up a signature, but no document is sealed for it alone") {
+        val dir = subDir("due-seal-below")
+        val deadline = Clock.System.now() + 30.days
+        val aging = RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING, deadline)
+        val files = listOf("a-below", "b-below", "c-archived").map { name ->
+            File(dir, "$name.pdf").apply { writeText("ORIGINAL") }
+        }
+        files.forEach { file ->
+            val below = if (file.name.contains("below")) setOf(file.name) else emptySet()
+            coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
+                aging.copy(signaturesBelowLt = below).right()
+        }
+        coEvery { archivingRepository.needsArchivalRenewal(match { it.contains(".verify.") }, any(), any()) } returns
+            aging.right()
+        coEvery { archivingRepository.extendDocument(any()) } returns
+            extensionTo(SignatureLevel.PADES_BASELINE_LTA).right()
+
+        val rows = renewIn(dir).jobs.single().files
+
+        rows.map { it.status } shouldContainExactly
+            listOf(RenewFileStatus.Status.RENEWED, RenewFileStatus.Status.RENEWED, RenewFileStatus.Status.ERROR)
+        rows.last().message shouldContain "did not call it again"
+        coVerify(exactly = 2) { archivingRepository.extendDocument(any()) }
+    }
+
+    test("a refreshed document with a lost signature is sealed in the same run, unless the seal lowers another") {
+        val lost = listOf(lostSignatureOf("B"))
+        val refreshable = RenewalAssessment.needed(RenewalReason.LT_REFRESH_NEEDED).copy(lostSignatures = lost)
+        val unsealed = RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED).copy(lostSignatures = lost)
+        val lowered = RenewalAssessment.needed(RenewalReason.BELOW_LT)
+            .copy(signaturesBelowLt = setOf("a"), lostSignatures = lost)
+
+        listOf(
+            RenewalAssessment.notNeeded().copy(lostSignatures = lost) to "SEALED",
+            lowered to "REFRESHED",
+        ).forEach { (sealed, written) ->
+            val dir = subDir("lost-refresh-$written")
+            val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+            val log = File(tmpDir, "lost-refresh-$written.log")
+            coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
+                refreshable.right()
+            coEvery {
+                archivingRepository.needsArchivalRenewal(match { it.contains(".verify.") }, any(), any())
+            } returns unsealed.right() andThen sealed.right()
+            listOf(SignatureLevel.PADES_BASELINE_LT to "REFRESHED", SignatureLevel.PADES_BASELINE_LTA to "SEALED")
+                .forEach { (target, output) ->
+                    coEvery { archivingRepository.extendDocument(match { it.targetLevel == target }) } returns
+                        extensionTo(SignatureLevel.PADES_BASELINE_T, output, dataMissing = true, unobtainable = true)
+                            .right()
+                }
+            val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), logFile = log.absolutePath)
+
+            useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull().renewed shouldBe 1
+
+            file.readText() shouldBe written
+            val level = if (written == "SEALED") "PADES_BASELINE_LTA" else "PADES_BASELINE_LT"
+            log.readText() shouldContain "now $level, except for 1 signature(s) still below B-LT"
+        }
+    }
+
+    test("a lost signature is told of once, whatever becomes of its document, also across a run of another job") {
+        val dirA = subDir("lost-a")
+        val dirB = subDir("lost-b")
+        val log = File(tmpDir, "lost.log")
+        dueForRenewal(File(dirA, "other.pdf").apply { writeText("ORIGINAL") })
+        val file = File(dirB, "contract.pdf").apply { writeText("ORIGINAL") }
+        val store = FileRenewalRunRecordStore(File(tmpDir, "lost-once.json").toPath())
+        coEvery { configRepository.getCurrentConfig() } returns baseConfig.copy(
+            renewalJobs = mapOf(
+                "a" to RenewalJob(name = "a", globs = listOf(globDir(dirA)), backupRetention = 0),
+                "b" to RenewalJob(name = "b", globs = listOf(globDir(dirB)), logFile = log.absolutePath),
+            )
+        )
+        val run = RenewBatchUseCase(checkRenewal, extend, configRepository, grantingLock, store)
+
+        /** The row of the contract, assessed as [assessment], and how many lost signatures its job told of. */
+        suspend fun told(assessment: RenewalAssessment): Pair<RenewFileStatus, Int> {
+            coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
+                assessment.right()
+            val job = run().shouldNotBeNull().jobs.single { it.name == "b" }
+            return job.files.single() to job.newlyLostSignatures
+        }
+
+        val first = lostSignatureOf("Jane")
+        val warning = "contract.pdf: the signature of Jane can no longer be preserved, as its signing certificate " +
+            "expired on 2026-05-01T00:00:00Z before revocation data that counts for it was embedded; the document " +
+            "is still renewed for its other signatures"
+
+        told(RenewalAssessment.notNeeded().copy(lostSignatures = listOf(first))) shouldBe
+            (RenewFileStatus(file.absolutePath, RenewFileStatus.Status.SKIPPED, warnings = listOf(warning)) to 1)
+        store.load().shouldNotBeNull().warnings shouldContainExactly listOf(warning)
+        run(jobName = "a").shouldNotBeNull()
+        store.load().shouldNotBeNull().lostSignatures shouldBe mapOf(file.absolutePath to listOf("jane"))
+        told(RenewalAssessment.notNeeded().copy(lostSignatures = listOf(first))) shouldBe
+            (RenewFileStatus(file.absolutePath, RenewFileStatus.Status.SKIPPED) to 0)
+
+        coEvery { archivingRepository.extendDocument(any()) } returns ArchivingError.malformedPdf().left()
+        val both = listOf(first, LostSignature("x", null, first.expiredAt))
+        val (row, count) = told(
+            RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING).copy(lostSignatures = both),
+        )
+        count shouldBe 1
+        row.status shouldBe RenewFileStatus.Status.ERROR
+        row.warnings.single() shouldStartWith "contract.pdf: a signature can no longer be preserved"
+        log.readLines().count { "[WARN]" in it } shouldBe 2
+
+        told(RenewalAssessment.notNeeded()).second shouldBe 0
+        store.load().shouldNotBeNull().lostSignatures shouldBe emptyMap()
     }
 
     test("resolveGlobs reports an unparseable pattern instead of throwing it at the whole batch") {

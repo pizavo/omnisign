@@ -31,7 +31,7 @@ import org.koin.core.component.inject
  * - a B-LT document is sealed with an archival timestamp, which brings it to B-LTA, after its
  *   revocation data was refreshed at B-LT where that data does not cover the signature;
  * - a document below B-LT is brought up to B-LTA, unless its job declines to promote such documents
- *   (`schedule job add --no-promote`).
+ *   (`schedule job add --no-promote`) and no archival timestamp in it is due.
  *
  * With `--dry-run` it only reports those steps, in the text output beside each file and in the JSON
  * output as its `reason`. Every JSON answer says whether it is one to a dry run.
@@ -42,8 +42,8 @@ import org.koin.core.component.inject
  * The core batch logic is delegated to [RenewBatchUseCase]; this command handles
  * CLI-specific concerns: console output, JSON formatting, and OS notifications.
  * With `--quiet` the text output keeps only the files that failed or can no longer be
- * renewed and the warnings of renewed files, each under its job's name; JSON output
- * and the notification stay complete.
+ * renewed and every file's warnings, each under its job's name; JSON output and the
+ * notification stay complete.
  */
 class Renew : CliktCommand(name = "renew"), KoinComponent {
 
@@ -191,11 +191,11 @@ class Renew : CliktCommand(name = "renew"), KoinComponent {
 	}
 
 	/**
-	 * Print [job]'s files under a line naming the job, each tagged with its outcome, with the warnings of a
-	 * renewed file after it.
+	 * Print [job]'s files under a line naming the job, each tagged with its outcome, with its warnings after it. A
+	 * file nothing was due for has one too when a signature in it was found that can no longer be preserved.
 	 *
 	 * With `--quiet`, only the files that failed or can no longer be renewed ([QUIET_STATUSES]) and the warnings of
-	 * renewed files are printed, and a job with none of them prints nothing, its name included.
+	 * all files are printed, and a job with none of them prints nothing, its name included.
 	 */
 	private fun printJob(job: RenewJobResult) {
 		val files = if (output.quiet) job.files.filter(::keptWhenQuiet) else job.files
@@ -207,15 +207,13 @@ class Renew : CliktCommand(name = "renew"), KoinComponent {
 		}
 		for (f in files) {
 			if (!output.quiet || f.status in QUIET_STATUSES) printOutcome(f)
-			if (f.status == RenewFileStatus.Status.RENEWED) {
-				f.warnings.forEach { w -> echo("  ⚠️ ${f.path} — $w", err = true) }
-			}
+			f.warnings.forEach { w -> echo("  ⚠️ ${f.path} — $w", err = true) }
 		}
 	}
 
-	/** Whether `--quiet` still prints [f]: its outcome is one of [QUIET_STATUSES], or it was renewed with warnings. */
+	/** Whether `--quiet` still prints [f]: its outcome is one of [QUIET_STATUSES], or it has warnings. */
 	private fun keptWhenQuiet(f: RenewFileStatus): Boolean =
-		f.status in QUIET_STATUSES || f.status == RenewFileStatus.Status.RENEWED && f.warnings.isNotEmpty()
+		f.status in QUIET_STATUSES || f.warnings.isNotEmpty()
 
 	/** Print [f]'s outcome on one line, on stderr when it failed and on stdout otherwise. */
 	private fun printOutcome(f: RenewFileStatus) {

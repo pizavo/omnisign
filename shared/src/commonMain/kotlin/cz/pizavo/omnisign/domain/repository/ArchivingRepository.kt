@@ -73,7 +73,16 @@ interface ArchivingRepository {
 	 *
 	 * A document is at the level of its lowest signature, and below B-LTA only the signatures that lack
 	 * what the step brings decide on it and on its deadline: the signing certificate of one that is
-	 * archived already may have expired long ago.
+	 * archived already may have expired long ago. An archive timestamp that is due comes before a
+	 * signature below B-LT, though, as the protection it gives the others would run out.
+	 *
+	 * A signature below B-LTA is lost ([RenewalAssessment.lostSignatures]) when its signing certificate has
+	 * expired and the document holds no revocation data that counts for that certificate. The document is
+	 * then assessed as if it were not there, and only one whose signatures are all lost is
+	 * [RenewalNeed.UNRECOVERABLE], or due for one more attempt when some are at B-LT. The exception is a
+	 * document DSS extends no more, for any of its signatures: one with a signature whose certificate expired
+	 * before any timestamp covered it, while a signature still lacks a timestamp, unless the configuration
+	 * allows expired certificates.
 	 *
 	 * When a renewal-relevant timestamp's signing certificate cannot be resolved — so its expiry is
 	 * unknown — the status cannot be determined and a

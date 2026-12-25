@@ -68,8 +68,9 @@ class ScheduleJobAdd : CliktCommand(name = "add"), KoinComponent {
 		"--no-promote",
 		help = "Do not bring matched documents that carry no long-term validation material (B-B, B-T) " +
 				"up to B-LTA; only maintain those already at B-LT or above. Such files are then reported " +
-				"as skipped by policy. Note that the chance to add that material expires with the " +
-				"signing certificate and cannot be recovered afterwards."
+				"as skipped by policy, unless an archival timestamp in them is due, which is renewed all " +
+				"the same. Note that the chance to add that material expires with the signing certificate " +
+				"and cannot be recovered afterwards."
 	).flag(default = false)
 	
 	override fun help(context: Context): String = "Add or replace a renewal job"
