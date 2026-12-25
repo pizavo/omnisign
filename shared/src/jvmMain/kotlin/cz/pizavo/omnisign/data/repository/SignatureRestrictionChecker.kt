@@ -1,12 +1,15 @@
 package cz.pizavo.omnisign.data.repository
 
+import cz.pizavo.omnisign.data.pdf.UnpackingBudget
 import eu.europa.esig.dss.enumerations.CertificationPermission
+import eu.europa.esig.dss.model.DSSDocument
 import eu.europa.esig.dss.pades.SignatureFieldParameters
 import eu.europa.esig.dss.pades.exception.ProtectedDocumentException
 import eu.europa.esig.dss.pades.validation.PdfSignatureField
 import eu.europa.esig.dss.pdf.PAdESConstants
 import eu.europa.esig.dss.pdf.PdfDocumentReader
 import eu.europa.esig.dss.pdf.PdfPermissionsChecker
+import eu.europa.esig.dss.pdf.pdfbox.PdfBoxDocumentReader
 
 /**
  * DSS's [PdfPermissionsChecker], which reports a refusal by the document's signature restrictions as
@@ -27,6 +30,23 @@ import eu.europa.esig.dss.pdf.PdfPermissionsChecker
  * lock does not have to.
  */
 class SignatureRestrictionChecker : PdfPermissionsChecker() {
+
+	/**
+	 * Refuse [document] if it does not allow a new signature, with the exception with which DSS refuses it once it
+	 * prepares one, so that nobody unlocks a key for it first. What a document allows depends on nothing about the
+	 * signature, as each gets a field of its own.
+	 *
+	 * This reads the document once more. Ask it only of one that may forbid a signature
+	 * ([DocumentInputErrorDetector.outline]).
+	 */
+	fun checkNewSignature(document: DSSDocument) {
+		UnpackingBudget.current?.countObjects(document)
+		val newField = SignatureFieldParameters()
+		PdfBoxDocumentReader(document).use {
+			checkDocumentPermissions(it, newField)
+			checkSignatureRestrictionDictionaries(it, newField)
+		}
+	}
 
 	/**
 	 * Run DSS's check of the signature restrictions and look for a lock that allows no changes, and raise the

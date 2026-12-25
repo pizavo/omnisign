@@ -140,21 +140,31 @@ class DocumentInputErrorDetector {
 	 * It is `false` for a document that cannot be opened at all. The operation then fails, and [isEncrypted] and
 	 * [isDamaged] tell why.
 	 */
-	fun losesObjectsInUpdate(bytes: ByteArray): Boolean = outline(bytes).losesObjectsInUpdate
+	fun losesObjectsInUpdate(bytes: ByteArray): Boolean = try {
+		outline(bytes).losesObjectsInUpdate
+	} catch (_: InvalidPasswordException) {
+		false
+	}
 
 	/**
 	 * What one reading of the PDF [bytes] tells of it before anything is spent on an operation: what
-	 * [losesObjectsInUpdate] does, and whether it is signed. A document that cannot be opened at all is not.
+	 * [losesObjectsInUpdate] does, whether it is signed, and whether it may forbid a signature. For a document that is
+	 * too damaged to be opened, or encrypted for the holders of certificates, none of it is so.
 	 *
 	 * This counts towards the limits of the operation on computing time and memory, and throws what the operation
 	 * would throw once it goes over one of them.
+	 *
+	 * @throws InvalidPasswordException when the document needs a password to be opened, with the message with which DSS
+	 *   refuses such a document.
 	 */
 	internal fun outline(bytes: ByteArray): DocumentOutline {
 		val unlisted = unlistedObjectsIn(bytes)
 		return try {
 			RepairedDocumentParser(bytes, unlisted).outline()
+		} catch (e: PdfBoxInvalidPasswordException) {
+			throw InvalidPasswordException("Encrypted document : ${e.message}")
 		} catch (_: IOException) {
-			DocumentOutline(losesObjectsInUpdate = false, isSigned = false)
+			DocumentOutline(losesObjectsInUpdate = false, isSigned = false, mayForbidSignature = false)
 		}
 	}
 

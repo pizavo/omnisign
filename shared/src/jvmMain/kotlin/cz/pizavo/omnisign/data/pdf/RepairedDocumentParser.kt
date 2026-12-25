@@ -8,8 +8,9 @@ import org.apache.pdfbox.pdfparser.XrefTrailerResolver
 import org.apache.pdfbox.pdmodel.PDDocument
 
 /**
- * Reads [pdf] as PDFBox reads it, to tell whether the document is signed and whether it would lose something to an
- * incremental update, which is how signing and extending add to a document.
+ * Reads [pdf] as PDFBox reads it, to tell whether the document is signed, whether it has anything that can forbid a
+ * new signature, and whether it would lose something to an incremental update, which is how signing and extending add
+ * to a document.
  *
  * PDFBox opens many a damaged document as if nothing were wrong with it, and an update builds on what PDFBox shows of
  * it. Such a document loses something in either of two ways:
@@ -43,9 +44,12 @@ internal class RepairedDocumentParser(private val pdf: ByteArray, private val un
 	 *   repair.
 	 */
 	fun outline(): DocumentOutline = parse().use {
+		val isSigned = it.signatureFields.any { field -> field.cosObject.getCOSDictionary(COSName.V) != null }
 		DocumentOutline(
 			losesObjectsInUpdate = showsLessThanThereIs(it) || hidesObjectsInUpdate(it),
-			isSigned = it.signatureFields.any { field -> field.cosObject.getCOSDictionary(COSName.V) != null },
+			isSigned = isSigned,
+			mayForbidSignature =
+				isSigned || it.isEncrypted || it.documentCatalog.cosObject.containsKey(COSName.PERMS),
 		)
 	}
 

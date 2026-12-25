@@ -221,7 +221,25 @@ class RepairedDocumentParserTest : FunSpec({
 
 			listOf(document.plain(), document.packed(), document.plain().cutShort()).forEach { bytes ->
 				outlineOf(bytes).isSigned shouldBe isSigned
+				outlineOf(bytes).mayForbidSignature shouldBe isSigned
 			}
+		}
+	}
+
+	test("a document with permissions, in its catalog or of its encryption, may forbid a signature without one") {
+		val certified = HandwrittenPdf(1 to "<</Type/Catalog/Pages 2 0 R/Perms<<>>>>").plain()
+		val encrypted = ByteArrayOutputStream().also { out ->
+			Loader.loadPDF(plain).use { document ->
+				document.protect(
+					StandardProtectionPolicy("owner", "", AccessPermission()).apply { encryptionKeyLength = 128 },
+				)
+				document.save(out)
+			}
+		}.toByteArray()
+
+		listOf(certified, encrypted).forEach { bytes ->
+			outlineOf(bytes).isSigned shouldBe false
+			outlineOf(bytes).mayForbidSignature shouldBe true
 		}
 	}
 

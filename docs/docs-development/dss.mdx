@@ -132,6 +132,14 @@ warning. An extension of a document whose signatures are all broken ends with
 expired without a timestamp ends with `SigningError.EarlierCertificateExpired`, both before the token
 or the timestamp server is asked.
 
+A document can also forbid new signatures, by a certification, by the lock of an earlier signature or by
+the permissions of its encryption. DSS checks this as it prepares a signature, when the PIN has been
+given already. `DssSigningRepository` therefore has `SignatureRestrictionChecker`, which DSS asks as
+well, look at the document before any key is looked up, and refuses one that needs a password there too.
+It reads the document once more for this only when its `DocumentOutline` says that it may forbid a
+signature. An extension needs no such check: DSS goes by the permissions alone there, and before it asks
+for a timestamp.
+
 All of this goes by the identifier of a signature, which DSS makes of the names of its fields, the
 signing time and the certificate it claims, and its value. Anyone can add a second field of the same
 name that holds a copy of the signature, and the copy has the same identifier even if it covers other

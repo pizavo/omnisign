@@ -204,6 +204,11 @@ class DssSigningRepository(
 	 * document that lacks something of the original all the same is never returned
 	 * ([DocumentInputErrorDetector.keepsAll]): signing fails with that error then too.
 	 *
+	 * Fails with [SigningError.LockedDocument] when a certification or the lock of an earlier signature forbids a new
+	 * one, and with [SigningError.EncryptedDocument] when the document needs a password or its permissions forbid a
+	 * signature, both before any key is looked up too ([SignatureRestrictionChecker.checkNewSignature]). DSS checks
+	 * the same once more when it prepares the signature.
+	 *
 	 * At B-LT and above, DSS covers the signatures the document already holds along with the new one, so these are
 	 * looked at before any key is looked up. Signing fails with [SigningError.EarlierCertificateExpired] then when DSS
 	 * would add no timestamp to the document because of one of them ([barringTimestamp]), unless the resolved
@@ -285,6 +290,7 @@ class DssSigningRepository(
 			if (outline.losesObjectsInUpdate) {
 				return SigningError.breaksWhenChanged().left()
 			}
+			if (outline.mayForbidSignature) SignatureRestrictionChecker().checkNewSignature(document)
 			val earlier = if (outline.isSigned && effectiveLevel >= SignatureLevel.PADES_BASELINE_LT) {
 				earlierSignatures(parameters.inputBytes)
 			} else {

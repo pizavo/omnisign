@@ -47,7 +47,8 @@ class BreakingDocumentTest : FunSpec({
 
 	/** A detector that says of no document that an update breaks it, for one that nobody foresaw. */
 	val unaware = spyk<DocumentInputErrorDetector>().also {
-		every { it.outline(any()) } returns DocumentOutline(losesObjectsInUpdate = false, isSigned = true)
+		every { it.outline(any()) } returns
+			DocumentOutline(losesObjectsInUpdate = false, isSigned = true, mayForbidSignature = false)
 	}
 
 	/** A PDF of three pages, with its objects packed into streams as [how] says. */

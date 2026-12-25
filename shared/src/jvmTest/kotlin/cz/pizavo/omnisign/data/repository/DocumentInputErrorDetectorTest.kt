@@ -1,17 +1,21 @@
 package cz.pizavo.omnisign.data.repository
 
+import cz.pizavo.omnisign.data.pdf.DocumentOutline
 import cz.pizavo.omnisign.data.pdf.HandwrittenPdf
 import cz.pizavo.omnisign.data.pdf.UnpackingBudget
 import cz.pizavo.omnisign.data.pdf.UnpackingLimits
 import eu.europa.esig.dss.model.DSSException
+import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.pades.exception.InvalidPasswordException
 import eu.europa.esig.dss.pades.exception.ProtectedDocumentException
+import eu.europa.esig.dss.pdf.pdfbox.PdfBoxDocumentReader
 import eu.europa.esig.dss.spi.exception.IllegalInputException
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.shouldBe
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
@@ -174,6 +178,16 @@ class DocumentInputErrorDetectorTest : FunSpec({
 	test("a document that cannot be opened loses nothing to an update, as opening it fails first") {
 		listOf(damagedPdf, text, ByteArray(0), forPassword, forCertificate).forEach { bytes ->
 			detector.losesObjectsInUpdate(bytes).shouldBeFalse()
+		}
+	}
+
+	test("a document that needs a password has no outline, and what is thrown says so as DSS does") {
+		val reason = shouldThrow<InvalidPasswordException> { PdfBoxDocumentReader(InMemoryDocument(forPassword)) }
+
+		shouldThrow<InvalidPasswordException> { detector.outline(forPassword) }.message shouldBe reason.message
+		listOf(damagedPdf, text, forCertificate).forEach { bytes ->
+			detector.outline(bytes) shouldBe
+				DocumentOutline(losesObjectsInUpdate = false, isSigned = false, mayForbidSignature = false)
 		}
 	}
 

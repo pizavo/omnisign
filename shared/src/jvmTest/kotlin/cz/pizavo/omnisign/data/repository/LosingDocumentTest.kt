@@ -200,7 +200,8 @@ class LosingDocumentTest : FunSpec({
 
 	/** A detector that says of no document that it would lose something, for one that nobody foresaw. */
 	val unaware = spyk<DocumentInputErrorDetector>().also {
-		every { it.outline(any()) } returns DocumentOutline(losesObjectsInUpdate = false, isSigned = true)
+		every { it.outline(any()) } returns
+			DocumentOutline(losesObjectsInUpdate = false, isSigned = true, mayForbidSignature = false)
 	}
 
 	/** What renewing the file of [document] gives when [detector] is asked about it, and what is in the file then. */
