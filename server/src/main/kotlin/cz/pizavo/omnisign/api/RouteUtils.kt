@@ -222,6 +222,29 @@ fun <E : Enum<E>> parseEnumField(
 }
 
 /**
+ * Read a multipart field that is `true` or `false`, as [parseEnumField] reads the name of an enum: the
+ * value is trimmed and matched case-insensitively.
+ *
+ * A missing or blank field says nothing, so the caller's default applies. Any other value, such as `yes`
+ * or `1`, is an error to answer with `400 BadRequest`, and never counts as `false`: the caller meant to
+ * ask for something.
+ *
+ * @param parts Collected multipart parts from [receiveParts].
+ * @param fieldName Form field name to read.
+ * @param errorCode [ApiError.error] code to use for any other value.
+ * @return The value, `null` when the field says nothing, or the error to answer with.
+ */
+fun parseBooleanField(parts: List<Any>, fieldName: String, errorCode: String): Either<ApiError, Boolean?> {
+	val value = extractTextField(parts, fieldName)?.trim().orEmpty()
+	if (value.isEmpty()) return null.right()
+	return value.lowercase().toBooleanStrictOrNull()?.right()
+		?: ApiError(
+			error = errorCode,
+			message = "Unknown value for field '$fieldName': $value. Valid values: true, false.",
+		).left()
+}
+
+/**
  * The most unknown values that [parseEnumSetField] names in its error.
  */
 private const val MAX_REPORTED_UNKNOWN_VALUES = 10

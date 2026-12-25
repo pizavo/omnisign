@@ -216,7 +216,9 @@ paths:
                     Set `true` to sign without an RFC 3161 timestamp, which only `PADES_BASELINE_B`
                     does. A request whose effective level, requested or configured, carries a
                     timestamp is refused with `400 LEVEL_REQUIRES_TIMESTAMP`; send `signatureLevel`
-                    `PADES_BASELINE_B` to sign below the configured level.
+                    `PADES_BASELINE_B` to sign below the configured level. Matched
+                    case-insensitively; left out or blank, it is `false`. A value other than `true` and
+                    `false`, such as `yes` or `1`, is refused with `400 INVALID_BOOLEAN`.
                 profile:
                   type: string
                   description: >
@@ -256,7 +258,8 @@ paths:
             keystore holds several keys (`INVALID_PARAMETERS`), an alias that names more than one
             certificate (`INVALID_PARAMETERS`), malformed
             (non-PDF) document, an unknown algorithm name (`INVALID_ALGORITHM`) or signature level
-            (`INVALID_SIGNATURE_LEVEL`), more than one file part
+            (`INVALID_SIGNATURE_LEVEL`), a `noTimestamp` that is neither `true` nor `false`
+            (`INVALID_BOOLEAN`), more than one file part
             (`TOO_MANY_FILES`), more than 32 parts (`TOO_MANY_PARTS`), a body that is not
             well-formed multipart or has a part header line longer than 8 KiB
             (`MALFORMED_MULTIPART`), a profile named in the query string (`PROFILE_IN_QUERY`),
@@ -271,6 +274,8 @@ paths:
                   value: { error: MISSING_FILE, message: "Multipart field 'file' is required" }
                 unknownSignatureLevel:
                   value: { error: INVALID_SIGNATURE_LEVEL, message: "Unknown value for field 'signatureLevel': PADES_B_LTA. Valid values: PADES_BASELINE_B, PADES_BASELINE_T, PADES_BASELINE_LT, PADES_BASELINE_LTA." }
+                invalidBoolean:
+                  value: { error: INVALID_BOOLEAN, message: "Unknown value for field 'noTimestamp': yes. Valid values: true, false." }
                 levelRequiresTimestamp:
                   value: { error: LEVEL_REQUIRES_TIMESTAMP, message: "Signing at PADES_BASELINE_LTA embeds an RFC 3161 timestamp, which noTimestamp asks to leave out. Request PADES_BASELINE_B to sign without a timestamp, or drop noTimestamp." }
                 missingCertificateAlias:

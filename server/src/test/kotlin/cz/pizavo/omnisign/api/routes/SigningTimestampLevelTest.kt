@@ -48,7 +48,8 @@ import kotlin.time.Duration.Companion.seconds
  * `PADES_BASELINE_B` signature is made without the TIMESTAMP operation, whether or not the request
  * sends `noTimestamp`, at the level the request names, and `noTimestamp` at a level that carries a
  * timestamp, requested or configured, is refused with `400 LEVEL_REQUIRES_TIMESTAMP` before anything
- * is signed, its upload deleted.
+ * is signed, its upload deleted. So is a `noTimestamp` that is neither `true` nor `false`, with
+ * `400 INVALID_BOOLEAN`.
  */
 class SigningTimestampLevelTest : FunSpec({
 	val json = Json { ignoreUnknownKeys = true }
@@ -107,6 +108,15 @@ class SigningTimestampLevelTest : FunSpec({
 		check(response)
 	}
 
+	/** Check that no upload holding [content] is left in the temporary directory once the request is done. */
+	suspend fun shouldLeaveNoUpload(content: ByteArray) {
+		eventually(5.seconds) {
+			Path(System.getProperty("java.io.tmpdir")).listDirectoryEntries("omnisign-upload-*")
+				.filter { runCatching { it.readBytes() contentEquals content }.getOrDefault(false) }
+				.shouldBeEmpty()
+		}
+	}
+
 	/** Make signing succeed, and return the slot that captures what it was asked to sign with. */
 	fun signsSuccessfully(): CapturingSlot<SigningParameters> = slot<SigningParameters>().also { captured ->
 		coEvery { signingRepository.signDocument(capture(captured)) } returns SigningResult(
@@ -135,7 +145,6 @@ class SigningTimestampLevelTest : FunSpec({
 	}
 
 	test("noTimestamp at a level that carries a timestamp is refused, its upload deleted, and nothing is signed") {
-		val temporaryDirectory = Path(System.getProperty("java.io.tmpdir"))
 		listOf(
 			SignatureLevel.PADES_BASELINE_B to mapOf("noTimestamp" to "true", "signatureLevel" to "PADES_BASELINE_LTA"),
 			SignatureLevel.PADES_BASELINE_LT to mapOf("noTimestamp" to "true"),
@@ -151,14 +160,44 @@ class SigningTimestampLevelTest : FunSpec({
 					body.message shouldContain (fields["signatureLevel"] ?: configuredLevel.name)
 				}
 			}
-			eventually(5.seconds) {
-				withClue("$configuredLevel $fields") {
-					temporaryDirectory.listDirectoryEntries("omnisign-upload-*")
-						.filter { runCatching { it.readBytes() contentEquals content }.getOrDefault(false) }
-						.shouldBeEmpty()
-				}
-			}
+			withClue("$configuredLevel $fields") { shouldLeaveNoUpload(content) }
 		}
 		coVerify(exactly = 0) { signingRepository.signDocument(any()) }
+	}
+
+	test("a noTimestamp that is neither true nor false is refused, its upload deleted, and nothing is signed") {
+		signsSuccessfully()
+		listOf("yes", "1", "on", "truee", "true,false").forEach { value ->
+			val content = "omnisign-spec-${Random.nextLong().toULong()}".encodeToByteArray()
+			sign(
+				setOf(AllowedOperation.SIGN), SignatureLevel.PADES_BASELINE_B, mapOf("noTimestamp" to " $value"),
+				content,
+			) { response ->
+				withClue(value) {
+					response.status shouldBe HttpStatusCode.BadRequest
+					json.decodeFromString<ApiError>(response.bodyAsText()) shouldBe ApiError(
+						error = "INVALID_BOOLEAN",
+						message = "Unknown value for field 'noTimestamp': $value. Valid values: true, false.",
+					)
+				}
+			}
+			withClue(value) { shouldLeaveNoUpload(content) }
+		}
+		coVerify(exactly = 0) { signingRepository.signDocument(any()) }
+	}
+
+	test("noTimestamp is read in any case, spaces around it aside, and a blank one counts as false") {
+		mapOf("TRUE" to false, " True " to false, "False" to true, " FALSE" to true, "" to true, "  " to true)
+			.forEach { (value, addsTimestamp) ->
+				val captured = signsSuccessfully()
+				sign(
+					setOf(AllowedOperation.SIGN), SignatureLevel.PADES_BASELINE_B, mapOf("noTimestamp" to value),
+				) {
+					withClue("'$value'") {
+						it.status shouldBe HttpStatusCode.OK
+						captured.captured.addTimestamp shouldBe addsTimestamp
+					}
+				}
+			}
 	}
 })

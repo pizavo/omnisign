@@ -10,6 +10,7 @@ import cz.pizavo.omnisign.api.extractTextField
 import cz.pizavo.omnisign.api.model.FilePartData
 import cz.pizavo.omnisign.api.model.responses.ApiError
 import cz.pizavo.omnisign.api.model.responses.SigningResultMeta
+import cz.pizavo.omnisign.api.parseBooleanField
 import cz.pizavo.omnisign.api.parseEnumField
 import cz.pizavo.omnisign.api.parseEnumSetField
 import cz.pizavo.omnisign.api.receiveParts
@@ -49,7 +50,8 @@ import org.koin.ktor.ext.inject
  *   not have is refused with `400 INVALID_SIGNATURE_LEVEL`.
  * - `reason`, `location`, `contactInfo` — optional signature metadata.
  * - `noTimestamp` — set to `true` to sign without an RFC 3161 timestamp, which only
- *   `PADES_BASELINE_B` does. Refused with `400 LEVEL_REQUIRES_TIMESTAMP` when the effective level,
+ *   `PADES_BASELINE_B` does. A value other than `true` and `false` is refused with
+ *   `400 INVALID_BOOLEAN`. Refused with `400 LEVEL_REQUIRES_TIMESTAMP` when the effective level,
  *   requested or configured, carries a timestamp: the server signs no lower than that level unless
  *   `signatureLevel` asks for `PADES_BASELINE_B`.
  * - `profile` — named configuration profile to use (optional). When omitted, global
@@ -145,6 +147,11 @@ fun Route.signingRoutes() {
 				return@post
 			}
 
+			val noTimestamp = parseBooleanField(parts, "noTimestamp", "INVALID_BOOLEAN").getOrElse { error ->
+				call.respond(HttpStatusCode.BadRequest, error)
+				return@post
+			} == true
+
 			val profileName = extractTextField(parts, "profile")
 			val appConfig = configRepository.getCurrentConfig()
 			if (!call.requireKnownProfile(profileName, appConfig)) return@post
@@ -169,8 +176,6 @@ fun Route.signingRoutes() {
 					},
 					ifRight = { it },
 				)
-
-			val noTimestamp = extractTextField(parts, "noTimestamp")?.toBoolean() == true
 
 			val effectiveLevel = signatureLevel ?: resolvedConfig.signatureLevel
 			if (noTimestamp && effectiveLevel != SignatureLevel.PADES_BASELINE_B) {
