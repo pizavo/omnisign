@@ -1039,6 +1039,7 @@ class RenewBatchUseCase(
                                 targetLevel = targetLevel,
                                 resolvedConfig = resolvedConfig,
                                 lostSignatures = assessment.lostIds(),
+                                stopsForMissingData = assessment.reason == RenewalReason.BELOW_LT,
                             )
                         ).fold(
                             ifLeft = { error ->

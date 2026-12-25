@@ -37,6 +37,9 @@ enum class MessageKey {
 	/** Revocation information for the signature could not be obtained. */
 	ARCHIVING_REVOCATION_INFO_FAILED,
 
+	/** A renewal would lack revocation data that may be had later, so it asked for no timestamp. */
+	ARCHIVING_REVOCATION_DATA_AWAITED,
+
 	/** A document extension failed for an unclassified reason. */
 	ARCHIVING_EXTENSION_FAILED,
 

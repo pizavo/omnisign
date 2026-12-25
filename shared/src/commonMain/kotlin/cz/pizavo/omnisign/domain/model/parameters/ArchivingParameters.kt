@@ -36,6 +36,10 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
  *   extension for the others nor count towards what it achieved. Empty unless a renewal extends the
  *   document: a user who asks for an extension is to learn why one of the signatures stands in its way.
  *   Ignored by the web client, which renews nothing.
+ * @property stopsForMissingData Whether to end the extension, before the timestamp server is asked for anything,
+ *   when the document would still lack revocation data that may be had later. A renewal does not keep such a
+ *   document, and would pay for its timestamps again in every run. `false` unless a renewal extends the document:
+ *   a user who asks for an extension decides about its result. Ignored by the web client, too.
  */
 data class ArchivingParameters(
     val inputBytes: ByteArray,
@@ -46,6 +50,7 @@ data class ArchivingParameters(
     val disabledHashAlgorithms: Set<HashAlgorithm> = emptySet(),
     val disabledEncryptionAlgorithms: Set<EncryptionAlgorithm> = emptySet(),
     val lostSignatures: Set<String> = emptySet(),
+    val stopsForMissingData: Boolean = false,
 ) {
     /**
      * Structural equality that compares [inputBytes] by content rather than by reference.
@@ -60,7 +65,8 @@ data class ArchivingParameters(
                 profileName == other.profileName &&
                 disabledHashAlgorithms == other.disabledHashAlgorithms &&
                 disabledEncryptionAlgorithms == other.disabledEncryptionAlgorithms &&
-                lostSignatures == other.lostSignatures
+                lostSignatures == other.lostSignatures &&
+                stopsForMissingData == other.stopsForMissingData
     }
 
     /**
@@ -75,6 +81,7 @@ data class ArchivingParameters(
         result = 31 * result + disabledHashAlgorithms.hashCode()
         result = 31 * result + disabledEncryptionAlgorithms.hashCode()
         result = 31 * result + lostSignatures.hashCode()
+        result = 31 * result + stopsForMissingData.hashCode()
         return result
     }
 }

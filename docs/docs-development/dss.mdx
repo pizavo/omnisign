@@ -237,7 +237,16 @@ targets ≥ B-LT, since B-T needs no revocation data); the desktop asks before s
 the CLI refuses to write it, and the renewal scheduler leaves the original file untouched when the step
 was meant to embed revocation data: bringing a document up to B-LT, or refreshing a B-LT document's
 data. It keeps a seal or a re-timestamp that could not collect fresh revocation data, since the new
-archive timestamp still carries the document's proof forward.
+archive timestamp still carries the document's proof forward. Data missing only for the certificates of
+a signature that was at B-LTA before is no reason to leave the original either, and counts as
+`missingDataUnobtainable`: its archive timestamp sealed what there is, and no run looks for more.
+
+To bring a document up to B-LT, `RenewBatchUseCase` sets `ArchivingParameters.stopsForMissingData`. The
+extension then tries itself in memory first, up to B-LT and without a timestamp, and ends with
+`ArchivingError.revocationDataAwaited` when the result would lack data that may be had later, so a run
+that would not keep the document asks for no timestamp. A document that has to be timestamped before
+anything else cannot be tried like that. It is validated with the same sources instead, which tells
+whether the signers' own chains lack data, but not whether the timestamp server's does.
 
 `ArchivingResult.newSignatureLevel` is the level the output **actually reached**, not the one that
 was requested: `DssArchivingRepository` reads it back out of the produced bytes with DSS's own

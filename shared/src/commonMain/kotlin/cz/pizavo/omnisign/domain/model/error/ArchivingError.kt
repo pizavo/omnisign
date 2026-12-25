@@ -192,6 +192,13 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 			RevocationInfoError(LocalizableText.of(MessageKey.ARCHIVING_REVOCATION_INFO_FAILED), details, cause)
 
 		/**
+		 * The document would still lack revocation data for the signatures of [signers] that may be had later, and a
+		 * renewal does not extend it then (`ArchivingParameters.stopsForMissingData`).
+		 */
+		fun revocationDataAwaited(signers: String): RevocationInfoError =
+			RevocationInfoError(LocalizableText.of(MessageKey.ARCHIVING_REVOCATION_DATA_AWAITED, signers))
+
+		/**
 		 * The document was extended, but not to the level asked for or to an unknown one, as [text] says, and
 		 * the caller does not take it for that reason. [details] holds the other warnings of the extension.
 		 */

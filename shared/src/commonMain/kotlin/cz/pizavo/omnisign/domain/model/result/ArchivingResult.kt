@@ -47,9 +47,10 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
  *   after which it will not. Only ever set for a target of B-LT or higher, the levels for which
  *   revocation data is the thing being asked for.
  * @property missingDataUnobtainable Whether [revocationDataMissing] is set only for certificates that no
- *   later extension gets data for either: signing certificates that have expired, and what a signature
- *   lost for that reason ([LostSignature]) uses alone. The other signatures lack nothing, so renewal
- *   keeps the document for their sake.
+ *   later renewal gets data for either: signing certificates that have expired, what a signature lost for
+ *   that reason ([LostSignature]) uses alone, and those that only signatures archived before this extension
+ *   use, which renewal looks for no data for. The other signatures lack nothing, so renewal keeps the
+ *   document for their sake.
  */
 data class ArchivingResult(
     val outputBytes: ByteArray,

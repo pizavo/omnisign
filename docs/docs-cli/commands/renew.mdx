@@ -207,6 +207,21 @@ The output must also still hold everything the original does: its pages, its att
 signatures and its encryption. A damaged file that would lose something is reported as an error and
 stays as it was. Put an undamaged copy in its place.
 
+A document below B-LT that would still lack revocation data a later run may obtain is found out before
+the timestamp server is called. A revocation list or an OCSP responder that gives no usable answer
+therefore costs no timestamps, however often the job runs, and the error names the signer:
+
+```
+[ERROR] /archive/a.pdf — The revocation data that the signature of Jane Doe needs cannot be obtained at
+        the moment, so no timestamp was requested and the document was left as it was. Check that this
+        computer can reach the addresses of the revocation list and the OCSP responder named in the
+        certificate, and that the certificate authority still answers there
+```
+
+An archived signature does not cause this. Its archival timestamp sealed the data it has, and `renew`
+looks for no other, also when validation has doubts about that data, so a signature added to the
+document later is archived all the same.
+
 Terminal files are counted separately from errors, and do not make a run unsuccessful. Nothing
 failed, and treating them as failures would leave the run permanently reporting itself as broken over
 something no run can fix — including the staleness warning, which would then never clear.

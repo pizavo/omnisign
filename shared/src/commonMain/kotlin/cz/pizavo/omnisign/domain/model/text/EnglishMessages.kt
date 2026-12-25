@@ -54,6 +54,11 @@ internal object EnglishMessages {
 			"The file is not a valid PDF or could not be parsed"
 		MessageKey.ARCHIVING_REVOCATION_INFO_FAILED ->
 			"Failed to obtain revocation information"
+		MessageKey.ARCHIVING_REVOCATION_DATA_AWAITED ->
+			"The revocation data that the signature of %1\$s needs cannot be obtained at the moment, so no " +
+				"timestamp was requested and the document was left as it was. Check that this computer can reach " +
+				"the addresses of the revocation list and the OCSP responder named in the certificate, and that " +
+				"the certificate authority still answers there"
 		MessageKey.ARCHIVING_EXTENSION_FAILED ->
 			"Document extension failed"
 		MessageKey.ARCHIVING_TIMESTAMP_TOO_LARGE ->
