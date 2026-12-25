@@ -88,6 +88,30 @@ class Asn1WorkEstimateTest : FunSpec({
 		time(DERTaggedObject(false, 0, DERSequence(identified(100)))) shouldBe 10.milliseconds
 	}
 
+	test("references that begin with a digest, or with the algorithm that made it, count like such things") {
+		val digest = DEROctetString(ByteArray(32))
+		val algorithm = DERSequence(ASN1ObjectIdentifier("1.2.3"))
+
+		/** A list of [count] references that hold [parts]. */
+		fun references(count: Int, vararg parts: ASN1Encodable) =
+			DERSequence(Array<ASN1Encodable>(count) { DERSequence(arrayOf(*parts)) })
+
+		time(references(32, digest)) shouldBe Duration.ZERO
+		time(references(100, digest)) shouldBe 10.milliseconds
+		time(references(100, algorithm, digest)) shouldBe 10.milliseconds
+		time(references(100, sequence(sequence(algorithm)))) shouldBe 10.milliseconds
+		Asn1WorkEstimate(
+			BERSequence(Array<ASN1Encodable>(100) { BERSequence(BEROctetString(ByteArray(32), 16)) }).encoded
+		).time shouldBe 10.milliseconds
+	}
+
+	test("certificates that lie side by side in a signature are no references") {
+		val certificates = DERSet(Array<ASN1Encodable>(100) { sequence(sequence(ASN1Integer(it.toLong()))) })
+		val untagged = DERTaggedObject(false, 0, certificates)
+
+		time(untagged) shouldBe Duration.ZERO
+	}
+
 	test("the members of a set count whatever they are") {
 		time(DERSet(Array<ASN1Encodable>(100) { ASN1Integer(it.toLong()) })) shouldBe 10.milliseconds
 

@@ -111,6 +111,10 @@ class CostlyDocumentsTest : FunSpec({
 		Triple("signatures", costly.signatures(2), "AbstractPDFSignatureService.getRevisions"),
 		Triple("large keys", costly.certificatesFor(listOf(CostlyKeys().rsa())), "CertificateToken.<init>"),
 		Triple("an issuer's name in another order", costly.reorderedIssuer(40), "X500Name.equals"),
+		Triple(
+			"references to other certificates", costly.certificateReferences(3, 2),
+			"SignerIdentifier.isRelatedToCertificate",
+		),
 	)
 	for ((name, document, step) in cases) {
 		test("$name end every operation in $step") {
@@ -126,6 +130,7 @@ class CostlyDocumentsTest : FunSpec({
 	val refusedBeforehand = listOf(
 		Triple("a name of accents", costly.holderNamed("a" + "\u0301".repeat(10_000)), operations.keys),
 		Triple("a certificate with many extensions", costly.extensions(500), operations.keys),
+		Triple("a signature with many references", costly.certificateReferences(500, 1), operations.keys),
 		Triple("a chain that allows any policy twice each time", costly.policies(17, 2), operations.keys - "extension"),
 		Triple("as many names as excluded names", costly.nameConstraints(500), operations.keys - "extension"),
 	)

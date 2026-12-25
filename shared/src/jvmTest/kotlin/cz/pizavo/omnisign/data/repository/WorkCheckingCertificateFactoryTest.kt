@@ -73,6 +73,12 @@ class WorkCheckingCertificateFactoryTest : FunSpec({
 		}
 	}
 
+	test("the certificates it returns go on checking the work") {
+		DSSUtils.loadCertificate(ordinary).certificate.shouldBeInstanceOf<WorkCheckingCertificate>()
+		DSSUtils.loadCertificateFromP7c(bundle(ordinary)).single().certificate
+			.shouldBeInstanceOf<WorkCheckingCertificate>()
+	}
+
 	test("outside the work on a document every certificate is read") {
 		ways.values.forEach { (prepare, read) -> read(prepare(accented)) shouldBe accented }
 	}

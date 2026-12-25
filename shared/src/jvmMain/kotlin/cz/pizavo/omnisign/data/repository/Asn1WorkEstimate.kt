@@ -9,14 +9,18 @@ import kotlin.time.Duration.Companion.nanoseconds
  * About how long the steps take that DSS makes with one ASN.1 object, such as a certificate, a revocation list or
  * a signature, and that need far more time than its size suggests while they call nothing back.
  *
- * There are two kinds of them:
+ * There are three kinds of them:
  * - Java brings the accents that follow one another in a name into a fixed order, for which it compares each with
  *   those before it.
  * - Things that an identifier tells apart, such as the extensions of a certificate or the attributes of a signature,
  *   stand in a list that DSS searches for each of them, and for each of them again.
+ * - A signature can hold a list of references to certificates or revocation data, most of them by a digest. DSS
+ *   compares each with everything it has of that kind, in several places, and here it counts as if a document had
+ *   as much of it as references.
  *
- * An honest object has two or three accents in a row and a dozen extensions. So few count for nothing here. An
- * object that is not well-formed is estimated up to the place where that shows, since nothing reads it further.
+ * An honest object has two or three accents in a row, a dozen extensions and a reference or two. So few count for
+ * nothing here. An object that is not well-formed is estimated up to the place where that shows, since nothing
+ * reads it further.
  *
  * @param encoded The object, in DER or BER.
  * @param maxJoins How many objects may lie in one another that are each cut into pieces, as BER allows it. The
@@ -45,7 +49,7 @@ class Asn1WorkEstimate(private val encoded: ByteArray, private val maxJoins: Int
 				position = element.from
 				break
 			}
-			if (parent == SET || element.tag == SEQUENCE && element.holdsFirst(IDENTIFIER)) members++
+			if (parent == SET || element.tag == SEQUENCE && isListed(element, parent)) members++
 			position = walkInto(element, position, depth, parent) ?: return until
 		}
 		if (members > ORDINARY) nanoseconds += NANOSECONDS_PER_MEMBER * members.toDouble().pow(3)
@@ -116,6 +120,10 @@ class Asn1WorkEstimate(private val encoded: ByteArray, private val maxJoins: Int
 		return Element(tag, content, content + size.toInt())
 	}
 
+	/** Whether a [parent] that holds [element], a sequence, is a list that DSS searches for each of its members. */
+	private fun isListed(element: Element, parent: Int): Boolean =
+		element.holdsFirst(IDENTIFIER) || parent == SEQUENCE && REFERENCES.any { element.holdsFirst(it) }
+
 	/** Whether this element holds one of the kind [tag] first. */
 	private fun Element.holdsFirst(tag: Int): Boolean =
 		from < (until ?: encoded.size) && encoded[from].toInt() and 0xFF == tag
@@ -137,6 +145,9 @@ class Asn1WorkEstimate(private val encoded: ByteArray, private val maxJoins: Int
 		private const val SEQUENCE = 0x30
 		private const val SET = 0x31
 		private const val UNKNOWN_LENGTH = 0x80
+
+		/** What a reference begins with: a digest, or first the algorithm that made it. */
+		private val REFERENCES = listOf(OCTETS, OCTETS_IN_PIECES, SEQUENCE)
 
 		/** The most accents in a row, and the most members of a list, that count for nothing. */
 		private const val ORDINARY = 32

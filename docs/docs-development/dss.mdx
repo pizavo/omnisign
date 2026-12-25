@@ -419,6 +419,7 @@ go on, in every place where a document can make DSS repeat a step very often:
 | `LimitedKeyConverter`                | The reading of many public keys                                  |
 | `WorkCheckingNameStyle`              | The comparison of two names of very many parts                   |
 | `WorkCheckingCertificateFactory`     | The use of a certificate made to be slow                         |
+| `WorkCheckingCertificate`            | The search for the certificates that a signature names           |
 | `WorkCheckingProcessExecutor`        | The judgement of certificate chains and the writing of reports   |
 
 None of them changes an answer DSS gets, which `HonestReportTest` shows by comparing whole reports. A
@@ -429,9 +430,11 @@ of DSS's own reader in a private field of `CRLUtils`, as DSS offers no way to se
 that removes the field makes every operation fail. Give every validator on which you call
 `validateDocument` a `WorkCheckingProcessExecutor`.
 
-Two properties of a single certificate, revocation list or signature make DSS slow in such steps. A name
-with thousands of accents in a row keeps Java busy putting them in order, and a list of thousands of
-extensions or attributes is searched from its start for each of them, again and again.
+Three properties of a single certificate, revocation list or signature make DSS slow in such steps. A
+name with thousands of accents in a row keeps Java busy putting them in order. A list of thousands of
+extensions or attributes is searched from its start for each of them, again and again. And DSS compares
+each reference to a certificate or to revocation data that a signature holds with everything it has of
+that kind.
 `DocumentWork.checkBeforeReading` therefore looks at each object as the document or a download brings
 it, before DSS does, and an `Asn1WorkEstimate` says how long those steps would take. In the last stage,
 which writes the reports, two checks can take as long: the tree of the policies that a chain of

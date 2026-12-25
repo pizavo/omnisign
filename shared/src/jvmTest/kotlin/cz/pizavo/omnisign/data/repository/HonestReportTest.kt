@@ -135,6 +135,7 @@ class HonestReportTest : FunSpec({
 				"entries" to costly.entries(20),
 				"annotations" to costly.annotations(20),
 				"an issuer's name in another order" to costly.reorderedIssuer(5),
+				"references to other certificates" to costly.certificateReferences(3, 5),
 				"a name with accents" to costly.holderNamed("Nguye\u0302\u0303n Thi\u0323 Minh Khai"),
 				"unknown extensions" to costly.extensions(40),
 				"policies" to costly.policies(3, 2),

@@ -16,7 +16,11 @@ import org.bouncycastle.asn1.ASN1Encodable
 import org.bouncycastle.asn1.ASN1Integer
 import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.DERSequence
+import org.bouncycastle.asn1.DERSet
 import org.bouncycastle.asn1.DERUTF8String
+import org.bouncycastle.asn1.cms.Attribute
+import org.bouncycastle.asn1.cms.AttributeTable
+import org.bouncycastle.asn1.ess.OtherCertID
 import org.bouncycastle.asn1.nist.NISTObjectIdentifiers
 import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers
 import org.bouncycastle.asn1.pkcs.RSASSAPSSparams
@@ -31,6 +35,7 @@ import org.bouncycastle.asn1.x509.Extension
 import org.bouncycastle.asn1.x509.GeneralName
 import org.bouncycastle.asn1.x509.GeneralNames
 import org.bouncycastle.asn1.x509.GeneralSubtree
+import org.bouncycastle.asn1.x509.IssuerSerial
 import org.bouncycastle.asn1.x509.KeyPurposeId
 import org.bouncycastle.asn1.x509.KeyUsage
 import org.bouncycastle.asn1.x509.NameConstraints
@@ -47,6 +52,7 @@ import org.bouncycastle.cert.ocsp.RespID
 import org.bouncycastle.cms.CMSProcessableByteArray
 import org.bouncycastle.cms.CMSSignedDataGenerator
 import org.bouncycastle.cms.SignerInfoGeneratorBuilder
+import org.bouncycastle.cms.SimpleAttributeTableGenerator
 import org.bouncycastle.operator.ContentSigner
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import org.bouncycastle.operator.jcajce.JcaDigestCalculatorProviderBuilder
@@ -190,6 +196,27 @@ class CostlyDocuments {
 			)
 		}
 		return timestamp(signed, held, named, bytes = SIGNATURE_BYTES + 60 * parts)
+	}
+
+	/**
+	 * A document whose signature refers to [count] certificates that nobody has, by their digests and the issuer
+	 * CN=nobody, and which holds a certificate whose issuer's name has [parts] parts.
+	 */
+	fun certificateReferences(count: Int, parts: Int): ByteArray {
+		val sha256 = AlgorithmIdentifier(NISTObjectIdentifiers.id_sha256)
+		val nobody = GeneralNames(GeneralName(X500Name("CN=nobody")))
+		val references = List(count) {
+			val digest = MessageDigest.getInstance("SHA-256").digest(byteArrayOf(it.toByte(), (it shr 8).toByte()))
+			OtherCertID(sha256, digest, IssuerSerial(nobody, ASN1Integer(it.toLong())))
+		}
+		val named = certificate(
+			X500Name("CN=named"), signerKey.info(),
+			X500Name(Array(parts) { RDN(BCStyle.CN, DERUTF8String("part $it")) }), strangerKey,
+		)
+		val attribute = Attribute(
+			PKCSObjectIdentifiers.id_aa_ets_certificateRefs, DERSet(DERSequence(references.toTypedArray())),
+		)
+		return withRevocationMaterial(listOf(named), document = sign(blank(), unsigned = listOf(attribute)))
 	}
 
 	/** A certificate of the authority whose subject has [name] as its common name. */
@@ -337,18 +364,28 @@ class CostlyDocuments {
 		ByteArrayOutputStream().also { document.save(it, CompressParameters.NO_COMPRESSION) }.toByteArray()
 	}
 
-	/** [document] signed with [key], or by [signedBy], in a signature with [certificates], the signer's first. */
+	/**
+	 * [document] signed with [key], or by [signedBy], in a signature with [certificates], the signer's first, and
+	 * the attributes [unsigned], which it does not cover.
+	 */
 	private fun sign(
 		document: ByteArray,
 		certificates: List<X509CertificateHolder> = listOf(signer, authority),
 		key: KeyPair = signerKey,
 		signedBy: ContentSigner = contentSigner(key),
+		unsigned: List<Attribute> = emptyList(),
 	): ByteArray {
-		val bytes = SIGNATURE_BYTES + certificates.sumOf { it.encoded.size }
+		val bytes = SIGNATURE_BYTES + certificates.sumOf { it.encoded.size } + unsigned.sumOf { it.encoded.size }
 		return withSignature(document, "ETSI.CAdES.detached", null, bytes) { content ->
 			CMSSignedDataGenerator().apply {
 				addSignerInfoGenerator(
-					SignerInfoGeneratorBuilder(digests).build(signedBy, certificates.first())
+					SignerInfoGeneratorBuilder(digests)
+						.apply {
+							if (unsigned.isNotEmpty()) setUnsignedAttributeGenerator(
+								SimpleAttributeTableGenerator(AttributeTable(DERSet(unsigned.toTypedArray())))
+							)
+						}
+						.build(signedBy, certificates.first())
 				)
 				addCertificates(CollectionStore(certificates))
 			}.generate(CMSProcessableByteArray(content), false).encoded
