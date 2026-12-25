@@ -144,9 +144,12 @@ class WorkCheckingPdfSignatureService(
 		comparison?.uncompared?.add(id)
 	}
 
-	/** The revisions of [document], unless what DSS does with them next takes too long (see [RevisionWorkCheck]). */
+	/**
+	 * The revisions of [document], with each signature told apart from any copy of it ([withCopiesRenamed]), unless what
+	 * DSS does with them next takes too long (see [RevisionWorkCheck]).
+	 */
 	override fun getRevisions(document: DSSDocument, pwd: CharArray?): List<PdfRevision> =
-		super.getRevisions(document, pwd).also { revisions ->
+		super.getRevisions(document, pwd).withCopiesRenamed().also { revisions ->
 			DocumentWork.current()?.let { RevisionWorkCheck(it).check(revisions) }
 		}
 }

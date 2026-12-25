@@ -24,7 +24,8 @@ private val logger = KotlinLogging.logger {}
 /**
  * A signature that a document holds when an operation is about to add something to the document.
  *
- * @property id The identifier DSS gives the signature, which nothing that is added to the document changes.
+ * @property id The identifier DSS gives the signature, which nothing that is added to the document changes. No copy
+ *   of the signature shares it ([withCopiesRenamed]).
  * @property signer The name in the signing certificate, or [id] when that certificate is not in the document.
  * @property isBroken Whether the signature does not verify ([AdvancedSignature.isBroken]). Nothing added to the
  *   document mends it, and an operation goes on without it ([passOver]).

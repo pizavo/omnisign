@@ -132,6 +132,16 @@ warning. An extension of a document whose signatures are all broken ends with
 expired without a timestamp ends with `SigningError.EarlierCertificateExpired`, both before the token
 or the timestamp server is asked.
 
+All of this goes by the identifier of a signature, which DSS makes of the names of its fields, the
+signing time and the certificate it claims, and its value. Anyone can add a second field of the same
+name that holds a copy of the signature, and the copy has the same identifier even if it covers other
+bytes and so does not verify. DSS would then name the two as one in its alerts, and describe only the
+first of them in its diagnostic data. As soon as DSS has read the revisions of a document,
+`WorkCheckingPdfSignatureService` therefore gives the field of each copy a name of its own
+(`withCopiesRenamed`), and does the same for document timestamps. Validation shows a signature and
+its copy as two for that reason, and the default policy fails both as duplicates, as it does for a
+copy in a field of another name.
+
 Signing suppresses the two revocation alerts because they fire in the verifier's pre-extension check,
 before the PAdES extension embeds CRL/OCSP data — on a signing operation that reaches B-LT or B-LTA
 they describe a gap the very next step closes.
