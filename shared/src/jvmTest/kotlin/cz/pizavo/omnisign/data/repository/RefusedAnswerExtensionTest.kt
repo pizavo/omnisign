@@ -96,6 +96,7 @@ class RefusedAnswerExtensionTest : FunSpec({
 			every { inputBytes } returnsMany List(7) { document } + judgedAs
 			every { inputName } returns "document.pdf"
 			every { targetLevel } returns level
+			every { lostSignatures } returns emptySet()
 			every { resolvedConfig } returns ResolvedConfig.resolve(config, null, null).shouldBeRight()
 		}
 	}

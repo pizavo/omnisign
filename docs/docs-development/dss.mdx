@@ -150,6 +150,15 @@ first of them in its diagnostic data. As soon as DSS has read the revisions of a
 its copy as two for that reason, and the default policy fails both as duplicates, as it does for a
 copy in a field of another name.
 
+A signature whose certificate has expired stops DSS too, unless a timestamp it accepts shows that the
+signature existed before. Whether it accepts one takes the revocation data of the timestamp server, so
+the document alone does not tell. The renewal assessment therefore tries the extension without a
+timestamp, with an `UnprovenSignatureCollector` in the place of the alert on expired certificates, and
+gives the signatures it collects up when the document has another one to save. `RenewBatchUseCase` hands
+the identifiers of all lost signatures on in `ArchivingParameters.lostSignatures`, and `passOver` treats
+them like broken ones. An extension that a user asks for has none, so it is refused as before and says
+why.
+
 Signing suppresses the two revocation alerts because they fire in the verifier's pre-extension check,
 before the PAdES extension embeds CRL/OCSP data — on a signing operation that reaches B-LT or B-LTA
 they describe a gap the very next step closes.

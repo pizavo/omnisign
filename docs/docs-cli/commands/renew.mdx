@@ -53,6 +53,15 @@ A signature that **does not verify** is set aside in the same way, whatever its 
 or the signature was changed after it was made, so there is nothing to preserve. Validation calls the
 document invalid because of it, but the other signatures keep their protection.
 
+So is a signature whose certificate has expired while **no timestamp that counts** proves that it was
+made before. Its own timestamp may be later than that, or the certificate of the server that made the
+timestamp is not trusted or cannot be checked for revocation, as when the authority behind it has gone.
+Such a signature would stop every extension of the document, and with it the renewal of an archival
+timestamp that protects the others. The run says so once too, and each later run that finds something to
+add looks again whether the timestamp can be checked. When the document has no other signature to save,
+it is not given up: each run that has something to add reports it as an error. None of this applies when
+the configuration [allows expired certificates](sign#expired-certificates).
+
 Two kinds of document are terminal all the same. One holds nothing but lost signatures and ones that
 do not verify. The other holds a signature that verifies, never had a timestamp (B-B) and whose
 certificate has expired: no timestamp can be added to such a document any more, not even for an

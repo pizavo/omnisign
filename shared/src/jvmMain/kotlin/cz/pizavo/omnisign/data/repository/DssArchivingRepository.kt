@@ -47,6 +47,7 @@ import eu.europa.esig.dss.policy.EtsiValidationPolicyFactory
 import eu.europa.esig.dss.spi.DSSUtils
 import eu.europa.esig.dss.spi.validation.CertificateVerifier
 import eu.europa.esig.dss.spi.validation.CertificateVerifierBuilder
+import eu.europa.esig.dss.spi.validation.ValidationContext
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -151,7 +152,9 @@ class DssArchivingRepository(
 	 *
 	 * One that does not verify gains nothing by the extension, and does not stop it either ([passOver]). It is named in
 	 * a warning, and neither its level nor what the document lacks for it alone counts. A document without any
-	 * signature that verifies is refused before the timestamp server is asked for anything, too.
+	 * signature that verifies is refused before the timestamp server is asked for anything, too. The signatures a
+	 * renewal has given up ([ArchivingParameters.lostSignatures]) are passed over in the same way, but get no warning
+	 * here, as the renewal tells of them itself.
 	 *
 	 * So is one with something else before its PDF header ([DocumentInputErrorDetector.hasBytesBeforeHeader]), and one
 	 * that is damaged and would lose something to the extension ([DocumentInputErrorDetector.losesObjectsInUpdate]).
@@ -205,7 +208,7 @@ class DssArchivingRepository(
 				buildExtendService(resolvedConfig, anchors, tsConfig, statusAlert)
 			val signatures =
 				readHeldSignatures(parameters.inputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
-			val broken = signatures.brokenIds()
+			val broken = signatures.brokenIds() + parameters.lostSignatures
 			val held = signatures.filterNot { it.isBroken }.associate { it.id to it.level }
 			if (signatures.isNotEmpty() && held.isEmpty()) {
 				return ArchivingError.signaturesBroken(details = signatures.joinToString { shownInReport(it.signer) }).left()
@@ -314,8 +317,8 @@ class DssArchivingRepository(
 	 * @param verifier The verifier of the extension.
 	 * @param anchors The directly-trusted certificates [verifier] was built with.
 	 * @param ownWarnings What this app has to say of the extension itself.
-	 * @param broken The DSS identifiers of the signatures that do not verify. What the document lacks for them alone
-	 *   counts for nothing.
+	 * @param broken The DSS identifiers of the signatures that do not verify, or that are lost. What the document lacks
+	 *   for them alone counts for nothing.
 	 */
 	private inner class Extension(
 		private val input: ByteArray,
@@ -512,9 +515,26 @@ class DssArchivingRepository(
 					withNewRevocationData(file, it, anchors.orEmpty(), now, needsTimestamp, broken.idsOf { true })
 				}
 			}
-			val lost = doubted.filter {
+			val givenUp = doubted.filter {
 				levels.getValue(it) == SignatureLevel.PADES_BASELINE_B || refreshed?.lost?.contains(it.id) ?: true
 			}
+
+			/** Whether DSS would refuse an extension for the sake of this signature, whose data in itself counts. */
+			fun isUnproven(signature: SignatureWrapper): Boolean =
+				levels.getValue(signature) > SignatureLevel.PADES_BASELINE_B && hasExpired(signature, now) &&
+					refreshed?.let { signature.id in it.unproven - it.lost } == true
+
+			/** Whether a renewal would extend the document for the sake of [others]. */
+			fun isExtensionDue(others: List<SignatureWrapper>): Boolean =
+				others.any { levels.getValue(it) < SignatureLevel.PADES_BASELINE_LTA } || dueRenewal(
+					timestampsOf(others, besides = signatures - others.toSet(), diagnosticData.timestampList),
+					now, renewalThreshold, algorithmDates,
+				) != null
+
+			val standing = sound - givenUp.toSet()
+			val unproven = standing.takeIf { it.size > 1 && isExtensionDue(it) }?.filter(::isUnproven).orEmpty()
+				.takeIf { it.size < standing.size }.orEmpty()
+			val lost = givenUp + unproven
 			val settled = cacheable && lost.all {
 				levels.getValue(it) == SignatureLevel.PADES_BASELINE_B || refreshed?.answered?.contains(it.id) ?: false
 			}
@@ -524,8 +544,10 @@ class DssArchivingRepository(
 			val archived = kept.filter { levels.getValue(it) == SignatureLevel.PADES_BASELINE_LTA }
 			val unusable =
 				unsealed.filterNot { hasUsableSigningCertificateRevocation(it, refused, levels.getValue(it)) }
-			val barredSince = extensionBarredSince(levels, broken.toSet(), now, resolved)
-			val lostSignatures = lost.map(::lostSignature) + broken.map(::brokenSignature)
+			val passedOver = broken + lost.filter { levels.getValue(it) > SignatureLevel.PADES_BASELINE_B }
+			val barredSince = extensionBarredSince(levels, passedOver.toSet(), now, resolved)
+			val lostSignatures =
+				lost.map { lostSignature(it, isUnproven = isUnproven(it)) } + broken.map(::brokenSignature)
 			val archiveTimestamps =
 				timestampsOf(archived, besides = signatures - archived.toSet(), diagnosticData.timestampList)
 			val dueSeal = if (archived.size == kept.size) {
@@ -668,6 +690,10 @@ class DssArchivingRepository(
 	 * before a signature is given up, and before an archive timestamp that is due seals data that newer data should
 	 * replace. It takes from the computing time and the memory that the check of the document may take.
 	 *
+	 * An unproven signature ([UnprovenSignatureCollector]) does not end the extension here, as it would end that of
+	 * the document. It is reported, so that a renewal can go on without it, and what the document lacks for it alone
+	 * does not count.
+	 *
 	 * @param resolved The configuration whose revocation sources and trusted lists the extension uses.
 	 * @param anchors The certificates the [TrustStore] holds for the profile of [resolved].
 	 * @param needsTimestamp Whether a signature has no timestamp yet, which an extension would add first.
@@ -685,10 +711,11 @@ class DssArchivingRepository(
 		val statusAlert = CollectingStatusAlert()
 		val verifier = dssServiceFactory.buildExtendCertificateVerifier(resolved, anchors) { statusAlert }.verifier
 			.apply { passOver(broken) }
+		val unproven = verifier.collectUnproven()
 		val inquiry = RevocationInquiry(verifier)
 		val input = file.readBytes()
 		if (needsTimestamp) {
-			judgedAsItIs(input, verifier, anchors, inquiry, now)
+			judgedAsItIs(input, verifier, anchors, inquiry, now, unproven)
 		} else {
 			val service = PAdESService(verifier).apply {
 				setPdfObjFactory(dssServiceFactory.buildPdfObjectFactory())
@@ -703,8 +730,10 @@ class DssArchivingRepository(
 			} finally {
 				logSession.stop()
 			}
-			val extension =
-				Extension(input, extended, target, verifier, anchors, warnings, ownWarnings = emptyList(), broken)
+			val extension = Extension(
+				input, extended, target, verifier, anchors, warnings, ownWarnings = emptyList(),
+				broken + unproven.signatures,
+			)
 			val levels = extension.levels
 			extension.finished?.signatures?.let { signatures ->
 				val lost = signatures.filter { isLost(it, levels.getValue(it), now, extension.refused) }
@@ -716,6 +745,7 @@ class DssArchivingRepository(
 							isStale(it, extension.refused)
 					},
 					isIncomplete = extension.isDataMissing && !extension.isDataUnobtainable,
+					unproven = unproven.signatures,
 				)
 			}
 		}
@@ -738,6 +768,7 @@ class DssArchivingRepository(
 	 *
 	 * @param anchors The directly-trusted certificates [verifier] was built with.
 	 * @param inquiry Keeps what the sources of [verifier] answer.
+	 * @param unproven Collects what [verifier] finds unproven.
 	 */
 	private fun judgedAsItIs(
 		input: ByteArray,
@@ -745,8 +776,9 @@ class DssArchivingRepository(
 		anchors: List<ResolvedTrustAnchor>,
 		inquiry: RevocationInquiry,
 		now: Instant,
+		unproven: UnprovenSignatureCollector,
 	): RefreshedSignatures {
-		val data = diagnosticDataOf(input, verifier)
+		val data = diagnosticDataOf(input, verifier, ::validateAndLookForProof)
 		val refused = refusedAnswers(data, verifier, anchors)
 		val withoutData = data.signatures.filterNot {
 			hasUsableSigningCertificateRevocation(it, refused, level = null) || needsNoRevocationData(it, verifier)
@@ -757,6 +789,7 @@ class DssArchivingRepository(
 			answered = lost.idsOf { inquiry.isAnswered(it.signingCertificate) },
 			outdated = withoutData.idsOf { true },
 			isIncomplete = true,
+			unproven = unproven.signatures,
 		)
 	}
 
@@ -781,12 +814,14 @@ class DssArchivingRepository(
 	 * @property outdated Those whose data for it would still not count, or be older than the signature ([isStale]).
 	 * @property isIncomplete Whether the document would lack revocation data that may still be had later, for any
 	 *   certificate in it. A renewal run does not keep it then.
+	 * @property unproven Those for which DSS would refuse to extend the document ([UnprovenSignatureCollector]).
 	 */
 	private class RefreshedSignatures(
 		val lost: Set<String>,
 		val answered: Set<String>,
 		val outdated: Set<String>,
 		val isIncomplete: Boolean,
+		val unproven: Set<String>,
 	)
 
 	/**
@@ -830,11 +865,12 @@ class DssArchivingRepository(
 		expiredAt = null,
 	)
 
-	/** What a renewal reports of [signature], which [isLost]. */
-	private fun lostSignature(signature: SignatureWrapper): LostSignature = LostSignature(
+	/** What a renewal reports of [signature], which [isLost], or which [isUnproven] ([UnprovenSignatureCollector]). */
+	private fun lostSignature(signature: SignatureWrapper, isUnproven: Boolean): LostSignature = LostSignature(
 		id = signature.id,
 		signer = signature.signingCertificate.readableCertificateName,
 		expiredAt = signature.signingCertificate.notAfter.toKotlinInstant(),
+		isUnproven = isUnproven,
 	)
 
 	/**
@@ -844,19 +880,18 @@ class DssArchivingRepository(
 	 * An extension first adds a document timestamp when a signature has no timestamp yet, and so is at B-B,
 	 * and DSS adds none to a document that has a signature whose certificate has expired, unless a timestamp
 	 * shows that this signature existed before. A signature at B-B whose certificate has expired therefore
-	 * ends the renewal of its document, also for the signatures beside it, unless it is among the [broken] ones,
-	 * which an extension passes over. The verdict is not cached, because it does not hold once [resolved] allows
-	 * expired certificates.
+	 * ends the renewal of its document, also for the signatures beside it, unless it is among those [passedOver] by
+	 * the extension. The verdict is not cached, because it does not hold once [resolved] allows expired certificates.
 	 */
 	private fun extensionBarredSince(
 		levels: Map<SignatureWrapper, SignatureLevel>,
-		broken: Set<SignatureWrapper>,
+		passedOver: Set<SignatureWrapper>,
 		now: Instant,
 		resolved: ResolvedConfig?,
 	): Instant? {
 		if (resolved?.validation?.allowExpiredCertificate == true) return null
 		if (levels.values.none { it == SignatureLevel.PADES_BASELINE_B }) return null
-		return (levels.keys - broken).filter { hasExpired(it, now) }
+		return (levels.keys - passedOver).filter { hasExpired(it, now) }
 			.map { it.signingCertificate.notAfter.toKotlinInstant() to bestSignatureTime(it) }
 			.filter { (expiredAt, proof) -> proof == null || proof > expiredAt }
 			.minOfOrNull { (expiredAt) -> expiredAt }
@@ -1728,14 +1763,21 @@ class DssArchivingRepository(
 	 * Validate [pdfBytes] under [verifier] and return DSS's diagnostic data with the certificates in full, which
 	 * is where embedded revocation data is related to the certificate it covers. [verifier] must be offline
 	 * where the document is to be judged as it stands, rather than by what can be fetched now.
+	 *
+	 * @param check Validates what DSS found in the document, and may have it raise the alerts of [verifier].
 	 */
-	private fun diagnosticDataOf(pdfBytes: ByteArray, verifier: CertificateVerifier): DiagnosticData =
+	private fun diagnosticDataOf(
+		pdfBytes: ByteArray,
+		verifier: CertificateVerifier,
+		check: (ValidationContext) -> Unit = ValidationContext::validate,
+	): DiagnosticData =
 		PDFDocumentValidator(InMemoryDocument(pdfBytes))
 			.apply {
 				setCertificateVerifier(verifier)
 				setPdfObjFactory(dssServiceFactory.buildPdfObjectFactory())
 				setTokenExtractionStrategy(TokenExtractionStrategy.EXTRACT_CERTIFICATES_ONLY)
 				setProcessExecutor(WorkCheckingProcessExecutor())
+				setValidationContextExecutor(check)
 			}
 			.validateDocument().diagnosticData
 

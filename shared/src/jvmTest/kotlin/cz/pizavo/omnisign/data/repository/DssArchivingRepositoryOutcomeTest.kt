@@ -378,6 +378,7 @@ class DssArchivingRepositoryOutcomeTest : FunSpec({
 			every { inputBytes } returnsMany List(7) { document } + "no PDF".encodeToByteArray()
 			every { inputName } returns "contract.pdf"
 			every { targetLevel } returns PADES_BASELINE_LT
+			every { lostSignatures } returns emptySet()
 			every { resolvedConfig } returns config()
 		}
 

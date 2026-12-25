@@ -532,7 +532,8 @@ A document with several signatures is renewed as a whole. A signature whose cert
 before the revocation data for it was added can no longer be preserved, but the document is still
 renewed for the others: OmniSign announces such a signature once, with a notification and in the
 job's log file, which names the signer. So is a signature that does not verify, because the document
-was changed after it was made for example. When no signature is left to preserve, or when a signature
+was changed after it was made for example, and one whose certificate has expired and whose timestamp
+came too late or cannot be checked any more. When no signature is left to preserve, or when a signature
 that never had a timestamp has expired, so that no timestamp can be added to the document any more,
 the whole document is reported once as one that can no longer be preserved.
 

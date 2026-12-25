@@ -1038,6 +1038,7 @@ class RenewBatchUseCase(
                                 inputName = file.name,
                                 targetLevel = targetLevel,
                                 resolvedConfig = resolvedConfig,
+                                lostSignatures = assessment.lostIds(),
                             )
                         ).fold(
                             ifLeft = { error ->
@@ -1427,14 +1428,25 @@ class RenewBatchUseCase(
      */
     private fun lostWarning(path: String, signature: LostSignature): String {
         val signer = signature.signer?.let { "the signature of $it" } ?: "a signature"
-        val cause = if (signature.isBroken) {
-            "cannot be preserved, as it does not verify: the document or the signature was changed after it was made"
-        } else {
-            "can no longer be preserved, as its signing certificate expired on ${signature.expiredAt} before " +
-                "revocation data that counts for it was embedded"
+        val cause = when {
+            signature.isBroken ->
+                "cannot be preserved, as it does not verify: the document or the signature was changed after it was " +
+                    "made"
+
+            signature.isUnproven ->
+                "cannot be preserved, as its signing certificate expired on ${signature.expiredAt} and no timestamp " +
+                    "that counts proves that it was made before: its timestamp is later than that, or the " +
+                    "certificate of the timestamp server is not trusted or could not be checked for revocation"
+
+            else ->
+                "can no longer be preserved, as its signing certificate expired on ${signature.expiredAt} before " +
+                    "revocation data that counts for it was embedded"
         }
         return "${File(path).name}: $signer $cause; the document is still renewed for its other signatures"
     }
+
+    /** The DSS identifiers of the signatures this assessment gives up, which an extension passes over. */
+    private fun RenewalAssessment.lostIds(): Set<String> = lostSignatures.mapTo(mutableSetOf()) { it.id }
 
     /**
      * The warnings of [result] for the document's row and the job's log, without those about signatures that do
@@ -2272,6 +2284,7 @@ class RenewBatchUseCase(
                 inputName = file.name,
                 targetLevel = SignatureLevel.PADES_BASELINE_LTA,
                 resolvedConfig = resolvedConfig,
+                lostSignatures = refreshed.lostIds(),
             )
         ).getOrElse { return it.left() }
 

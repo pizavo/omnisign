@@ -31,6 +31,11 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
  *   union-merged server-side. Ignored by the JVM implementation.
  * @property disabledEncryptionAlgorithms Encryption algorithms to additionally disable for this
  *   request, union-merged server-side. Ignored by the JVM implementation.
+ * @property lostSignatures The DSS identifiers of the signatures that a renewal has given up
+ *   ([cz.pizavo.omnisign.domain.model.result.RenewalAssessment.lostSignatures]). They neither stop the
+ *   extension for the others nor count towards what it achieved. Empty unless a renewal extends the
+ *   document: a user who asks for an extension is to learn why one of the signatures stands in its way.
+ *   Ignored by the web client, which renews nothing.
  */
 data class ArchivingParameters(
     val inputBytes: ByteArray,
@@ -40,6 +45,7 @@ data class ArchivingParameters(
     val profileName: String? = null,
     val disabledHashAlgorithms: Set<HashAlgorithm> = emptySet(),
     val disabledEncryptionAlgorithms: Set<EncryptionAlgorithm> = emptySet(),
+    val lostSignatures: Set<String> = emptySet(),
 ) {
     /**
      * Structural equality that compares [inputBytes] by content rather than by reference.
@@ -53,7 +59,8 @@ data class ArchivingParameters(
                 resolvedConfig == other.resolvedConfig &&
                 profileName == other.profileName &&
                 disabledHashAlgorithms == other.disabledHashAlgorithms &&
-                disabledEncryptionAlgorithms == other.disabledEncryptionAlgorithms
+                disabledEncryptionAlgorithms == other.disabledEncryptionAlgorithms &&
+                lostSignatures == other.lostSignatures
     }
 
     /**
@@ -67,6 +74,7 @@ data class ArchivingParameters(
         result = 31 * result + (profileName?.hashCode() ?: 0)
         result = 31 * result + disabledHashAlgorithms.hashCode()
         result = 31 * result + disabledEncryptionAlgorithms.hashCode()
+        result = 31 * result + lostSignatures.hashCode()
         return result
     }
 }
