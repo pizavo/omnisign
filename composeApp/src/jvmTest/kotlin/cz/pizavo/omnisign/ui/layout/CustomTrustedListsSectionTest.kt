@@ -19,7 +19,9 @@ import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.action_add
 import omnisign.composeapp.generated.resources.customtl_cert_label
 import omnisign.composeapp.generated.resources.customtl_cert_unreadable
+import omnisign.composeapp.generated.resources.customtl_global_list
 import omnisign.composeapp.generated.resources.customtl_name_label
+import omnisign.composeapp.generated.resources.customtl_same_address
 import omnisign.composeapp.generated.resources.customtl_source_invalid
 import omnisign.composeapp.generated.resources.customtl_source_label
 import omnisign.composeapp.generated.resources.customtl_source_warning
@@ -32,6 +34,7 @@ import kotlin.io.path.div
  * UI tests for the add form of [CustomTrustedListsSection]: what it stores for a source typed as a
  * file path, how it refuses a source or a signing certificate that DSS could not use, which
  * sources it warns about, and that the example path of the certificate is in the app's language.
+ * Each entry names the others that are loaded from the same address.
  */
 @OptIn(ExperimentalTestApi::class)
 class CustomTrustedListsSectionTest : FunSpec({
@@ -142,6 +145,34 @@ class CustomTrustedListsSectionTest : FunSpec({
 		} finally {
 			Locale.setDefault(locale)
 		}
+	}
+
+	test("an entry names the others that are loaded from the same address, those of the global settings included") {
+		val source = "https://tl.example.org/tl.xml"
+		val lists = listOf(
+			CustomTrustedListConfig("national", source, "/certs/tl-signer.pem"),
+			CustomTrustedListConfig("partners", "https://tl.example.org/partners.xml"),
+			CustomTrustedListConfig("copy", "https://TL.example.org:443/tl.xml"),
+		)
+		val global = listOf("copy", "partners", "state").map { CustomTrustedListConfig(it, source) }
+		val state = getString(Res.string.customtl_global_list, "state")
+		val warnings = listOf("copy", "national", "copy, $state", "national, $state", "national, copy, $state")
+			.associateWith { getString(Res.string.customtl_same_address, it) }
+
+		/** The names the warnings show when the entries stand in a profile that takes over [globalLists]. */
+		fun named(globalLists: List<CustomTrustedListConfig>): List<String> {
+			val shown = mutableListOf<String>()
+			runComposeUiTest {
+				setContent {
+					CustomTrustedListsSection(lists, onAdd = {}, onRemove = {}, globalLists = globalLists)
+				}
+				shown += warnings.filter { (_, text) -> onAllNodesWithText(text).fetchSemanticsNodes().size == 1 }.keys
+			}
+			return shown
+		}
+
+		named(emptyList()) shouldBe listOf("copy", "national")
+		named(global) shouldBe listOf("copy, $state", "national, $state")
 	}
 
 	test("the warning shows for a URL fetched without TLS, and not for HTTPS or a file path") {

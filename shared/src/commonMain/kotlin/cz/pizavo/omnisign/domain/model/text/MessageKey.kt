@@ -692,6 +692,12 @@ enum class MessageKey {
 	/** Sanitized warning: revocation checks skipped for an untrusted chain (arg: affected-count phrase). */
 	WARNING_REVOCATION_UNTRUSTED_CHAIN,
 
+	/**
+	 * Sanitized warning: the certificate of the issuer of a certificate was not found, so its chain is
+	 * incomplete (arg: the name of the certificate's holder).
+	 */
+	WARNING_ISSUER_NOT_FOUND,
+
 	/** Sanitized warning: a certificate's revocation status could not be confirmed (arg: affected-count phrase). */
 	WARNING_REVOCATION_STATUS_UNKNOWN,
 

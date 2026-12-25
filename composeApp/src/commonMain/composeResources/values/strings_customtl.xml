@@ -14,4 +14,6 @@
 	<string name="customtl_browse_cert_description">Browse for signing certificate</string>
 	<string name="customtl_cert_path">Cert: %1$s</string>
 	<string name="customtl_remove_description">Remove %1$s</string>
+	<string name="customtl_same_address">Also loaded from this address: %1$s. Its certificates stay trusted until you remove all of these lists.</string>
+	<string name="customtl_global_list">%1$s (global)</string>
 </resources>

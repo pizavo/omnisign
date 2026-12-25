@@ -6,6 +6,7 @@ import cz.pizavo.omnisign.domain.model.config.service.CrlConfig
 import cz.pizavo.omnisign.domain.model.config.service.OcspConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.ui.platform.isBlankOrAbsoluteFilePath
@@ -62,6 +63,9 @@ import kotlinx.datetime.LocalDate
  * @property pendingTrustedCertRemovals Fingerprints of baseline certificates staged for removal on save.
  * @property trustedCertsAvailable Whether a trust store is bound: the desktop's own, or on the web
  *   the server's, read through a read-only remote store. `false` only where neither is bound.
+ * @property trustedCertsReadError Why the trust store could not list [trustedCertificates] the last time,
+ *   which are empty then, or `null` when it could. The form shows it in place of the certificates, so
+ *   that it does not say that there are none.
  * @property trustedCertAddError Error from the last failed certificate add attempt, or `null`. Emitted
  *   as locale-agnostic data; the UI resolves it to a message via [TrustedCertAddError.resolve].
  * @property customPkcs11Libraries User-registered PKCS#11 middleware libraries.
@@ -143,6 +147,7 @@ data class GlobalConfigEditState(
 	val pendingTrustedCertAdds: List<PendingTrustedCert> = emptyList(),
 	val pendingTrustedCertRemovals: Set<String> = emptySet(),
 	val trustedCertsAvailable: Boolean = true,
+	val trustedCertsReadError: LocalizableText? = null,
 	val trustedCertAddError: TrustedCertAddError? = null,
 	val customPkcs11Libraries: List<CustomPkcs11Library> = emptyList(),
 	val pkcs11ProbeTimeout: String = DEFAULTS.pkcs11ProbeTimeoutSeconds.toString(),

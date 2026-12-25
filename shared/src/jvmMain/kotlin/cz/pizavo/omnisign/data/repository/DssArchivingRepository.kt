@@ -42,6 +42,7 @@ import eu.europa.esig.dss.model.policy.CryptographicSuite
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
 import eu.europa.esig.dss.pades.signature.PAdESService
 import eu.europa.esig.dss.pades.validation.PDFDocumentValidator
+import eu.europa.esig.dss.policy.EtsiValidationPolicyFactory
 import eu.europa.esig.dss.spi.DSSUtils
 import eu.europa.esig.dss.spi.validation.CertificateVerifier
 import eu.europa.esig.dss.spi.validation.CertificateVerifierBuilder
@@ -256,8 +257,12 @@ class DssArchivingRepository(
 				).left()
 			}
 			
-			if (documentInputErrorDetector.isEncrypted(e)) {
+			if (documentInputErrorDetector.isEncrypted(e, parameters.inputBytes)) {
 				return ArchivingError.pdfEncrypted(details = details, cause = e).left()
+			}
+
+			if (documentInputErrorDetector.isDamaged(e, parameters.inputBytes)) {
+				return ArchivingError.malformedPdf(details = details, cause = e).left()
 			}
 
 			if (signatureSpaceErrorDetector.isSignatureTooLarge(e)) {
@@ -303,6 +308,9 @@ class DssArchivingRepository(
 		/** The OCSP answers in the document that do not count ([refusedAnswers]). */
 		val refused: Map<String, Set<String>> = finished?.let { refusedAnswers(it, verifier, anchors) }.orEmpty()
 
+		/** The certificates in the document, which is read again for them only when one is asked for. */
+		private val held by lazy { certificatesIn(output, dssServiceFactory.buildPdfObjectFactory()) }
+
 		/** What the warnings say of the whole document. */
 		val sanitized: SanitizedWarnings = sanitize { true }
 
@@ -336,6 +344,7 @@ class DssArchivingRepository(
 				embeddedFor = finished?.let { certificatesWithUsableRevocation(it, refused) }.orEmpty(),
 				staleFor = finished?.let { certificatesWithStaleRevocation(it, targetLevel, refused) }.orEmpty(),
 				obtainedFor = { certificatesWithNewRevocation(it, finished, input, verifier, refused) },
+				withoutIssuer = { certificates -> holdersWithoutIssuer(certificates, verifier) { held } },
 				concerns = concerns,
 			)
 		}
@@ -988,8 +997,8 @@ class DssArchivingRepository(
 	}
 
 	/**
-	 * The OCSP answers in [data] that do not count because their signer may not answer for the certificate,
-	 * by the identifier of the certificate.
+	 * The OCSP answers in [data] that do not count because their signer may not answer for the certificate, or
+	 * because its own was revoked or that of the key it answers by, by the identifier of the certificate.
 	 *
 	 * @param verifier The verifier that [data] was gathered with, for the trusted lists it trusts.
 	 * @param anchors The directly-trusted certificates [verifier] was built with.
@@ -999,8 +1008,17 @@ class DssArchivingRepository(
 		verifier: CertificateVerifier,
 		anchors: List<ResolvedTrustAnchor>,
 	): Map<String, Set<String>> {
-		val rule = verifier.ocspResponderRule(anchors.map { DSSUtils.loadCertificate(it.der) to it.type })
-		return data.refusedOcspAnswers(rule, verifier.trustedCertSources)
+		val stored = anchors.map { DSSUtils.loadCertificate(it.der) to it.type }
+		val authorities = verifier.timestampAuthorityRule(stored)
+		val newest by lazy {
+			data.newestAcceptableData(EtsiValidationPolicyFactory().loadDefaultValidationPolicy())
+		}
+		val rule = verifier.ocspResponderRule(stored)
+		return data.withAnswersOfRevokedResponders(
+			data.refusedOcspAnswers(rule, verifier.trustedCertSources),
+			data.renewedKeysBehindAnswers(rule, verifier.trustedCertSources),
+			{ newest(it) },
+		) { it.isIntactAndTrusted(authorities) }.refused
 	}
 
 	/** The revocation data embedded for [certificate], without what is [refused]. */
@@ -1366,9 +1384,10 @@ class DssArchivingRepository(
 	 * inspection with the store's error, which the extension the dialog offers would fail with too.
 	 *
 	 * An input without a PDF header, or a PDF too damaged to open, fails with
-	 * [ArchivingError.MalformedDocument], and a PDF that does not open without its password with
-	 * [ArchivingError.EncryptedDocument], so that neither reads as a fault of OmniSign. An encrypted PDF
-	 * that opens without a password, as one with an owner password alone does, is inspected as any other.
+	 * [ArchivingError.MalformedDocument], and a PDF that does not open without its password, or without the
+	 * certificate it is encrypted for, with [ArchivingError.EncryptedDocument], so that neither reads as a
+	 * fault of OmniSign. An encrypted PDF that opens without a password, as one with an owner password alone
+	 * does, is inspected as any other.
 	 *
 	 * The presence of a `/DSS` dictionary is deliberately **not** consulted, not even as a fallback.
 	 * That dictionary can be present and hold nothing usable — certificates but no revocation data,
@@ -1405,7 +1424,8 @@ class DssArchivingRepository(
 			throw e
 		} catch (e: Exception) {
 			when {
-				documentInputErrorDetector.isEncrypted(e) -> ArchivingError.pdfEncrypted(details = e.message, cause = e)
+				documentInputErrorDetector.isEncrypted(e, inputBytes) ->
+					ArchivingError.pdfEncrypted(details = e.message, cause = e)
 
 				documentInputErrorDetector.isDamaged(e, inputBytes) ->
 					ArchivingError.malformedPdf(details = e.message, cause = e)

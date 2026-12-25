@@ -39,6 +39,12 @@ confirmations, but `add` still gives these warnings. A list with an `https://` s
 unencrypted: when its server redirects the download to an `http://` address, OmniSign does not
 follow, and the download fails.
 
+Several lists may have the same address, for example while the signing certificate of a list changes.
+The certificates on it then stay trusted until all of these lists are removed, so `add` names the
+others on stderr: those registered in the same place and, with `--profile`, the global lists the
+profile takes over. A host in capitals, the usual port of a scheme and a fragment make no difference
+to it.
+
 A relative `--signing-cert` path, like a relative `--source` file, is stored as the absolute path
 it names in the directory `add` runs in, so the list is verified wherever OmniSign later runs: in
 another directory, in the desktop app or in a scheduled renewal.
@@ -138,6 +144,15 @@ such a list, if there is one, and name it among their
 ⚠️ 2 trusted lists could not be downloaded. Validations use their last downloaded copies, if any:
   • eidas.gov.ie
   • www.gns.gov.pt
+✅ Trusted lists refreshed at 16/12/2026 18:04.
+```
+
+It does the same for a list the EU LOTL points to that it downloaded but cannot use, because the
+list's signature could not be verified or its content could not be read as a trusted list. Such a
+list supplies no trust until a refresh can use it, so no certificate listed there is trusted:
+
+```text
+⚠️ Could not use 1 trusted list (tl.example.org): the signature could not be verified, so none of the certificates listed there is trusted.
 ✅ Trusted lists refreshed at 16/12/2026 18:04.
 ```
 

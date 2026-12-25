@@ -98,12 +98,10 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 	) : ArchivingError
 
 	/**
-	 * The input is not a PDF: it carries no `%PDF-` header, so it is rejected before DSS is invoked.
-	 *
-	 * This is a structural pre-check (`DocumentInputErrorDetector.looksLikePdf`),
-	 * not a guarantee the body is well-formed; a header-bearing but otherwise unextendable document
-	 * surfaces as the generic [ExtensionFailed] instead. The inspection for the timestamp dialog
-	 * reports a PDF that is too damaged to open as this error too.
+	 * The input is not a PDF: it carries no `%PDF-` header, so it is rejected before DSS is invoked
+	 * (`DocumentInputErrorDetector.looksLikePdf`), or it carries one and is too damaged to open
+	 * (`DocumentInputErrorDetector.isDamaged`). A document that opens and is unextendable for another reason
+	 * surfaces as the generic [ExtensionFailed] instead.
 	 */
 	data class MalformedDocument(
 		override val text: LocalizableText,

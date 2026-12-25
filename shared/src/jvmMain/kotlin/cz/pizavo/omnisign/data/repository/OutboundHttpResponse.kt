@@ -6,7 +6,8 @@ package cz.pizavo.omnisign.data.repository
  * @property status The HTTP status.
  * @property reason The reason phrase next to the status, or an empty text without one.
  * @property headers The headers in the order they came, by name and value.
- * @property body The whole body, empty when the answer has none.
+ * @property body The whole body, empty when the answer has none. A call gives up an answer whose body is too
+ *   large (see [OutboundHttpCall]).
  */
 class OutboundHttpResponse(
 	val status: Int,

@@ -516,6 +516,8 @@ internal object EnglishMessages {
 		MessageKey.WARNING_REVOCATION_UNTRUSTED_CHAIN ->
 			"Revocation checks were skipped for %1\$s in untrusted chain(s). " +
 				"This is expected when no trusted list is configured."
+		MessageKey.WARNING_ISSUER_NOT_FOUND ->
+			"The certificate chain of \"%1\$s\" is incomplete: the certificate of its issuer was not found."
 		MessageKey.WARNING_REVOCATION_STATUS_UNKNOWN ->
 			"Revocation status could not be confirmed for %1\$s. " +
 				"The certificate chain may not be fully trusted by all validators."

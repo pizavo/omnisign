@@ -119,10 +119,15 @@ internal fun euLotlUnavailableWarranted(
  * also stops a chain at the first trusted certificate without asking whether that one is an authority, so
  * it takes what any trusted certificate has issued for trusted. A document that has such a timestamp, or
  * a signature, timestamp or revocation data that only a trusted certificate which is no authority vouches
- * for (see [vouchedForByNonAuthority]), is therefore validated a second time, in which nobody trusts the
+ * for (see [vouchedForByNonAuthority]), is therefore judged a second time, in which nobody trusts the
  * authorities of these and none of these timestamps proves anything, and the signatures and the other
  * timestamps take their results from there (see [TrustPolicyExecutor] and [underTrustPolicy]). The raw
- * reports stay those of the first time: what DSS makes of the document without OmniSign's trust policy.
+ * reports stay those of the first judgement: what DSS makes of the document without OmniSign's trust policy.
+ *
+ * DSS gathers the revocation data before there is any verdict, and downloads none for a certificate while the
+ * document holds some that is newer than a timestamp proves the signature to be. When a timestamp it relied on
+ * does not count in the verdict, whatever the reason, that data may be too old. So the document is validated again
+ * without the timestamp, three times at most (see [OcspResponderVerifier.agreesOnProofs]).
  *
  * A trust store that cannot be read never stops the validation: it goes on without any of the store's
  * certificates, and so without the roles the store limits them to, and the report says so in
@@ -171,11 +176,16 @@ class DssValidationRepository(
 	 * signing certificate found" when there are none, so an unsigned document would fail to
 	 * validate instead of being reported as [ValidationResult.NO_SIGNATURES]. Without a
 	 * certificate there is no revocation data for the alerts to judge.
+	 *
+	 * Before the alerts, the check of [verifier] looks at the signers of all OCSP answers
+	 * ([OcspResponderVerifier.checkAllResponders]).
 	 */
-	private val validationContextExecutor = ValidationContextExecutor { context ->
+	private fun validationContextExecutor(verifier: CertificateVerifier) = ValidationContextExecutor { context ->
 		if (context.processedCertificates.isEmpty()) {
 			DefaultValidationContextExecutor.INSTANCE.validate(context)
 		} else {
+			context.validate()
+			(verifier.revocationDataVerifier as? OcspResponderVerifier)?.checkAllResponders(context)
 			CompleteValidationContextExecutor.INSTANCE.validate(context)
 		}
 	}
@@ -235,11 +245,12 @@ class DssValidationRepository(
 			) { statusAlert }
 			cv.rememberDownloads()
 			val comparison = PageComparison()
+			val executor = TrustPolicyExecutor()
 			val validator = validatorFor(document, policy)
 				.apply {
 					setCertificateVerifier(cv)
-					setValidationContextExecutor(validationContextExecutor)
-					setProcessExecutor(WorkCheckingProcessExecutor())
+					setValidationContextExecutor(validationContextExecutor(cv))
+					setProcessExecutor(executor)
 					setTokenExtractionStrategy(TokenExtractionStrategy.EXTRACT_CERTIFICATES_ONLY)
 					val requested = parameters.language?.let { Locale.forLanguageTag(it) } ?: Locale.getDefault()
 					setLocale(dssMessageLocale(requested))
@@ -260,19 +271,16 @@ class DssValidationRepository(
 				isTrustedByListAt(cv.trustedCertSources.sources, DSSUtils.loadCertificate(it), data.validationDate)
 			} == true
 
-			/** What DSS makes of the document as the validator is set up now, as DSS's reports and as ours. */
-			fun judge(): Pair<Reports, ValidationReport> {
-				val reports = validator.validateDocument(policy)
-				val verifierMessages = statusAlert.drain()
+			/** [reports] as our report, with what DSS's [messages] say of the data it gathered for them. */
+			fun reportOf(reports: Reports, messages: List<String>): ValidationReport {
 				val summariesConcerning: ((String?) -> Boolean) -> List<LocalizableText> = { concerns ->
-					warningSanitizer.sanitize(verifierMessages, concerns = concerns)
-						.annotatedSummaries.map { it.summary }
+					warningSanitizer.sanitize(messages, concerns = concerns).annotatedSummaries.map { it.summary }
 				}
 				val report = convertReports(reports, parameters.inputName, anchorTypes, trustSourcesOf) {
 					trustedByList(reports.diagnosticData, it)
 				}.withUncompared(comparison.uncompared, reports.detailedReport)
 					.withCarriedChanges(comparison.carriedChanges)
-				return reports to report.copy(
+				return report.copy(
 					signatures = report.signatures.map { sig ->
 						annotateRevocationCoverage(
 							annotateDisabledAlgorithms(sig, disabledHash, disabledEncryption),
@@ -286,40 +294,63 @@ class DssValidationRepository(
 			}
 
 			val nonAuthorities = nonAuthoritiesAmong(storedCertificates.map { (certificate, _) -> certificate })
-
-			/** What only a trusted certificate that is no authority vouches for in [data]. */
-			fun unvouchedIn(data: DiagnosticData): Set<String> =
-				data.vouchedForByNonAuthority(nonAuthorities) { trustedByList(data, it) }
-
 			val responderRule = cv.ocspResponderRule(storedCertificates)
+			val responderCheck = cv.revocationDataVerifier as? OcspResponderVerifier
+			responderCheck?.let { cv.timestampTokenVerifier = CountingTimestampVerifier(it) }
 
-			/** The OCSP answers in [data] that do not count, by the certificate they report on. */
-			fun refusedIn(data: DiagnosticData): Map<String, Set<String>> =
-				data.refusedOcspAnswers(responderRule, cv.trustedCertSources)
+			/**
+			 * The report on the document under the trust policy, or `null` when DSS relied on a timestamp that does not
+			 * count in it while it gathered its data. The next validation does without that one.
+			 *
+			 * A timestamp may pass in DSS's verdict only because one that the trust policy rejects vouches for it. It
+			 * proves nothing either, so what counts is asked again with the timestamps that pass without the rejected
+			 * ones, until each that proves something passes in the verdict that rests on it.
+			 */
+			fun judgeSoundly(): ValidationReport? {
+				val reports = validator.validateDocument(policy)
+				val messages = statusAlert.drain()
+				val data = reports.diagnosticData
+				val dssVerdicts = reportOf(reports, messages)
+				val unvouched = data.vouchedForByNonAuthority(nonAuthorities) { trustedByList(data, it) }
+				val rejected = dssVerdicts.rejectedTimestamps() - unvouched
+				val refused = data.refusedOcspAnswers(responderRule, cv.trustedCertSources)
+				val behind = data.renewedKeysBehindAnswers(responderRule, cv.trustedCertSources)
+				val newest = data.newestAcceptableData(policy)
 
-			val (reports, dssVerdicts) = judge()
-			val unvouched = unvouchedIn(reports.diagnosticData)
-			val rejected = dssVerdicts.rejectedTimestamps() - unvouched
-			val distrusted = rejected + unvouched
-			val refused = refusedIn(reports.diagnosticData)
-			val report = if (distrusted.isEmpty() && refused.isEmpty()) {
-				dssVerdicts
-			} else {
-				cv.timestampTokenVerifier = RejectedTimestampVerifier(distrusted)
-				validator.setProcessExecutor(
-					TrustPolicyExecutor(
-						rejected = distrusted,
-						rejectedIn = { data ->
-							unvouchedIn(data) +
-								data.timestampsDowngradedByPolicy(anchorTypes) { trustedByList(data, it) }
-						},
-						refusedIn = ::refusedIn,
-					),
-				)
-				validator.setEnableEtsiValidationReport(false)
-				val withoutAnswer = reports.diagnosticData.restingOn(refused.keys)
-				dssVerdicts.underTrustPolicy(rejected, unvouched, withoutAnswer, judge().second)
+				/** What counts while no timestamp but the [valid] ones may prove anything. */
+				fun countingWith(valid: Set<String>): CountingEvidence =
+					data.withAnswersOfRevokedResponders(refused, behind, newest) { it.id in valid }
+
+				var valid = dssVerdicts.passedTimestamps() - unvouched
+				var counting = countingWith(valid)
+				if (responderCheck?.agreesOnProofs(counting.timestamps) == false) return null
+
+				val rawReports = extractRawReports(reports, parameters.rawReportFormats)
+				val distrusted = rejected + unvouched
+				if (distrusted.isEmpty() && counting.refused.isEmpty()) return dssVerdicts.copy(rawReports = rawReports)
+				val downgraded = data.timestampsDowngradedByPolicy(anchorTypes) { trustedByList(data, it) }
+
+				/** The report when only what is [counting] counts. */
+				fun strictly(counting: CountingEvidence): ValidationReport {
+					val withoutAnswer = data.restingOn(counting.refused.keys)
+					val strictReports = executor.judgeWithout(distrusted + downgraded, counting.refused)
+					return dssVerdicts
+						.underTrustPolicy(rejected, unvouched, withoutAnswer, reportOf(strictReports, messages))
+				}
+
+				var report = strictly(counting)
+				while (true) {
+					valid = valid intersect report.passedTimestamps()
+					val left = countingWith(valid)
+					if (left == counting) break
+					counting = left
+					report = strictly(left)
+				}
+				return report.copy(rawReports = rawReports)
+					.takeIf { responderCheck?.agreesOnProofs(counting.timestamps) != false }
 			}
+
+			val report = generateSequence { Unit }.firstNotNullOf { judgeSoundly() }
 			val euLotlWarning = if (
 				euLotlUnavailableWarranted(
 					results = report.signatures.map { it.indication to it.subIndication } +
@@ -337,7 +368,6 @@ class DssValidationRepository(
 			}
 			report.copy(
 				tlWarnings = euLotlWarning + tlWarnings,
-				rawReports = extractRawReports(reports, parameters.rawReportFormats),
 				notices = trustStoreNotice + revocationDownloads.warnings() + report.notices,
 			)
 		}.mapLeft { exception ->

@@ -79,8 +79,9 @@ A signature's first timestamp is the earliest proof that it existed: its signatu
 was signed at B-T or higher, or the document timestamp added when it was extended from B-B.
 Revocation data issued before that moment says nothing about the certificate's status when the
 signature was made, so it is refreshed before the document is sealed.
-An OCSP response whose signer may not answer for the certificate, as described under
-[`validate`](../commands/validate#certificate-chain), says nothing either and is replaced as well.
+An OCSP response whose signer may not answer for the certificate, or whose signer's own certificate was
+revoked, as described under [`validate`](../commands/validate#certificate-chain), says nothing either
+and is replaced as well.
 
 :::warning[The signing certificate is the deadline you cannot count on extending]
 Once a signing certificate expires, its issuer may stop vouching for that certificate's revocation

@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.auth
 import cz.pizavo.omnisign.config.OidcProviderConfig
 import cz.pizavo.omnisign.config.SsoProviderPreset
 import cz.pizavo.omnisign.data.repository.OutboundProxyException
+import cz.pizavo.omnisign.domain.model.text.shownUrl
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.client.*
 import io.ktor.client.call.*
@@ -48,7 +49,7 @@ class OidcUserInfoService(private val httpClient: HttpClient) {
      *   message names the status and leaves the body out.
      */
     suspend fun fetchRawClaims(userInfoUrl: String, accessToken: String): JsonObject {
-        logger.debug { "Fetching user info from $userInfoUrl" }
+        logger.debug { "Fetching user info from ${shownUrl(userInfoUrl)}" }
         val response = httpClient.get(userInfoUrl) {
             bearerAuth(accessToken)
             accept(ContentType.Application.Json)

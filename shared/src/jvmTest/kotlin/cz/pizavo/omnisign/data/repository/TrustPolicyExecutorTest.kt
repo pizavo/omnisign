@@ -17,9 +17,13 @@ import eu.europa.esig.dss.diagnostic.jaxb.XmlTimestampedObject
 import eu.europa.esig.dss.diagnostic.jaxb.XmlTrusted
 import eu.europa.esig.dss.enumerations.Level
 import eu.europa.esig.dss.policy.EtsiValidationPolicy
+import eu.europa.esig.dss.validation.reports.Reports
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.spyk
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
@@ -49,24 +53,22 @@ class TrustPolicyExecutorTest : FunSpec({
 	}
 
 	/**
-	 * Have the executor change [data] for the [rejected] tokens and for those [rejectedIn] finds in it, and
-	 * for the [refused] answers, by the certificate they report on, under
-	 * DSS's own policy with [level] set.
+	 * Have the executor change [data] for the [rejected] tokens and for the [refused] answers, by the certificate they
+	 * report on, under DSS's own policy with [level] set.
 	 */
 	fun change(
 		data: XmlDiagnosticData,
 		rejected: Set<String>,
 		level: Level = Level.FAIL,
 		refused: Map<String, Set<String>> = emptyMap(),
-		rejectedIn: (DiagnosticData) -> Set<String> = { emptySet() },
 	) {
 		val policy = AdESPolicy().load(null) as EtsiValidationPolicy
 		policy.timestampConstraints.basicSignatureConstraints.prospectiveCertificateChain.level = level
 		runCatching {
-			TrustPolicyExecutor(rejected, rejectedIn, { refused }).apply {
+			TrustPolicyExecutor().apply {
 				setValidationPolicy(policy)
 				setDiagnosticData(data)
-			}.execute()
+			}.judgeWithout(rejected, refused)
 		}
 	}
 
@@ -206,18 +208,6 @@ class TrustPolicyExecutorTest : FunSpec({
 			.revocation.signingCertificate.certificate.trusted.isValue shouldBe false
 	}
 
-	test("what the policy rejects in the data at hand is rejected with what it was given, before anything changes") {
-		val timestamps = listOf("given", "found", "accepted").map { timestamp(it, certificate("tsa-$it")) }
-		val data = XmlDiagnosticData().apply { usedTimestamps = timestamps }
-
-		change(data, setOf("given"), Level.WARN) { found ->
-			found.timestampList.filter { it.id == "found" && it.signingCertificate.isTrusted }.map { it.id }.toSet()
-		}
-
-		timestamps.map { it.trust().values.single() } shouldBe listOf(false, false, true)
-		timestamps.map { it.timestampedObjects.size } shouldBe listOf(0, 0, 1)
-	}
-
 	test("a refused answer is left out for the certificate it is refused for, also in a rejected signature's copy") {
 		val answers = listOf("shared", "other").map { id -> XmlRevocation().apply { setId(id) } }
 		val certificates = listOf("first", "second").map { id ->
@@ -240,6 +230,44 @@ class TrustPolicyExecutorTest : FunSpec({
 		certificates.map { certificate -> certificate.revocations.map { it.revocation.id } } shouldBe
 			listOf(listOf("other"), listOf("shared", "other"))
 		signature.signingCertificate.certificate.revocations.map { it.revocation.id } shouldBe listOf("other")
+	}
+
+	test("a second judgement leaves out the answers refused for it, and gives back each answer once") {
+		val signer = certificate("signer").apply {
+			revocations = listOf("first", "second")
+				.map { id -> XmlCertificateRevocation().apply { revocation = XmlRevocation().apply { setId(id) } } }
+				.toMutableList()
+		}
+		val signatures = listOf("rejected", "other").map { id ->
+			XmlSignature().apply {
+				setId(id)
+				signingCertificate = XmlSigningCertificate().apply { certificate = signer }
+			}
+		}
+		val data = XmlDiagnosticData().apply {
+			usedCertificates = listOf(signer)
+			this.signatures = signatures
+		}
+
+		/** The answers about the certificate, and those in the copy of it that the rejected signature has. */
+		fun held() = signatures.map { signature ->
+			signature.signingCertificate.certificate.revocations.map { it.revocation.id }.sorted()
+		}
+
+		val judged = mutableListOf<List<List<String>>>()
+		val executor = spyk(TrustPolicyExecutor()) {
+			every { execute() } answers { judged += held(); mockk<Reports>() }
+		}
+		executor.setValidationPolicy(AdESPolicy().load(null))
+		executor.setDiagnosticData(data)
+
+		listOf(setOf("first"), setOf("first", "second"), emptySet()).forEach { refused ->
+			executor.judgeWithout(setOf("rejected"), mapOf("signer" to refused))
+			held() shouldBe List(2) { listOf("first", "second") }
+		}
+
+		judged shouldBe
+			listOf(listOf("second"), emptyList(), listOf("first", "second")).map { left -> List(2) { left } }
 	}
 
 	test("a timestamp that is not rejected changes nothing") {

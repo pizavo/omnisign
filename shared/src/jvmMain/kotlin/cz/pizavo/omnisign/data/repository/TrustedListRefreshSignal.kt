@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.data.repository
 
 import cz.pizavo.omnisign.domain.model.config.TrustedSourceId
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.trust.TrustedListLoadProgress
 import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -108,6 +109,20 @@ class TrustedListRefreshSignal {
 	/** Publish [hosts] as the [undownloadedLists], replacing those published before. */
 	fun reportUndownloadedLists(hosts: List<String>) {
 		_undownloadedLists.value = hosts
+	}
+
+	private val _unusableLists = MutableStateFlow<List<LocalizableText>>(emptyList())
+
+	/**
+	 * The warnings about the lists that the last refresh which refreshed their source downloaded but could
+	 * not use, such as member-state lists of the EU LOTL whose signature could not be verified, or empty
+	 * when there are none. Independent of [lastFailure], as [undownloadedLists] are.
+	 */
+	val unusableLists: StateFlow<List<LocalizableText>> = _unusableLists.asStateFlow()
+
+	/** Publish [warnings] as the [unusableLists], replacing those published before. */
+	fun reportUnusableLists(warnings: List<LocalizableText>) {
+		_unusableLists.value = warnings
 	}
 
 	private val _trustedListProgress = MutableStateFlow(TrustedListLoadProgress())

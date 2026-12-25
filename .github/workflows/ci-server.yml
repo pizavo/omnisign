@@ -56,6 +56,14 @@ jobs:
         if: steps.detect.outputs.relevant == 'true'
         run: ./gradlew :shared:jvmTest :server:test :server:buildFatJar
 
+      - name: Upload the test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-server
+          path: '*/build/test-results/*/TEST-*.xml'
+          if-no-files-found: ignore
+
       # GET /api/v1/health reports the version in the fat JAR's manifest, so a JAR built without one
       # would report every release as `dev`.
       - name: Check that the fat JAR carries its version

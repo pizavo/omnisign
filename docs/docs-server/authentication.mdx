@@ -209,8 +209,12 @@ completes the login as for any other provider. A user who hides their address si
    the login with `401 ID_TOKEN_SUB_MISMATCH` if its `sub` differs from
    the UserInfo `sub`; it then enforces `allowedEmailDomains` (on the id_token's address when it
    names one, and with the [verified-address](#verified-addresses) requirement) and `requiredClaims`.
-   (Verification is skipped for OAuth2-only providers such as `GITHUB`.) A provider without a
-   UserInfo endpoint, such as `APPLE`, is judged on the claims of its verified id_token alone.
+   (Verification is skipped for OAuth2-only providers such as `GITHUB`.) The server fetches the keys
+   from the IdP when it does not have the one it needs. Like every request to the IdP, that has to be
+   over within 10 seconds, however slowly the answer comes in, and the answer may hold at most 4 MB;
+   otherwise the login is refused.
+   A provider without a UserInfo endpoint, such as `APPLE`, is judged on the claims of its verified
+   id_token alone.
    The user is identified by `sub`, which every provider has to send; only for `GITHUB`, which has
    none, the account's `id` stands in for it. When the UserInfo endpoint answers with an error status,
    or names no user, the login is refused with `401 USERINFO_FAILED`, and the log says why. So it is

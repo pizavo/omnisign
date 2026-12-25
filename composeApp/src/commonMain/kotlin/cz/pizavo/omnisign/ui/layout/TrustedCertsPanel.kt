@@ -32,7 +32,8 @@ import org.jetbrains.compose.resources.stringResource
  * server's certificates, by the server's operator.
  *
  * When the configuration could not be read ([TrustedCertsPanelState.configError]), the panel shows why
- * and, where the active profile's section would be, that the active profile is not known.
+ * and, where the active profile's section would be, that the active profile is not known. When the
+ * certificates of a scope could not be read, the panel shows why and leaves out that scope's section.
  *
  * Where no trust store is bound, the panel shows an explanatory message instead.
  *
@@ -70,12 +71,14 @@ fun TrustedCertsPanel(state: TrustedCertsPanelState) {
     val profileName = state.profileName
 
     if (profileName != null) {
-        SectionHeader(label = stringResource(Res.string.trustedcertspanel_section_profile, profileName))
-        Spacer(modifier = Modifier.height(6.dp))
+        state.profileCertificates?.let { certificates ->
+            SectionHeader(label = stringResource(Res.string.trustedcertspanel_section_profile, profileName))
+            Spacer(modifier = Modifier.height(6.dp))
 
-        TrustedCertificateList(certificates = state.profileCertificates)
+            TrustedCertificateList(certificates = certificates)
 
-        SectionDivider()
+            SectionDivider()
+        }
     } else if (state.configError != null) {
         Text(
             text = stringResource(Res.string.trustedcertspanel_profile_unknown),
@@ -86,10 +89,12 @@ fun TrustedCertsPanel(state: TrustedCertsPanelState) {
         SectionDivider()
     }
 
-    SectionHeader(label = stringResource(Res.string.trustedcertspanel_section_global))
-    Spacer(modifier = Modifier.height(6.dp))
+    state.globalCertificates?.let { certificates ->
+        SectionHeader(label = stringResource(Res.string.trustedcertspanel_section_global))
+        Spacer(modifier = Modifier.height(6.dp))
 
-    TrustedCertificateList(certificates = state.globalCertificates)
+        TrustedCertificateList(certificates = certificates)
+    }
 }
 
 /**
@@ -98,7 +103,7 @@ fun TrustedCertsPanel(state: TrustedCertsPanelState) {
  * @param error The error of the read.
  */
 @Composable
-private fun ReadError(error: LocalizableText) {
+internal fun ReadError(error: LocalizableText) {
     SelectableContent {
         Text(
             text = error.localized(),

@@ -1,10 +1,12 @@
 package cz.pizavo.omnisign.data.repository
 
 import cz.pizavo.omnisign.data.repository.DssWarningSanitizer.WarningCategory
+import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
@@ -1078,6 +1080,66 @@ class DssWarningSanitizerTest : FunSpec({
 			MessageKey.WARNING_REVOCATION_NOT_FOUND,
 			MessageKey.WARNING_REVOCATION_POE_MISSING,
 		)
+	}
+
+	test("a certificate whose issuer DSS did not find is named by its holder, once however often DSS says so") {
+		val own = LocalizableText.of(MessageKey.SIGNING_ALGORITHM_EXPIRED, "RIPEMD160", "2014-08-01")
+		val raw = listOf(
+			"Issuer not found for certificate C-BBBB2222",
+			"No revocation found for the certificate C-AAAA1111",
+			"Issuer not found for certificate C-CCCC3333",
+			"Issuer not found for certificate C-BBBB2222",
+		)
+
+		val result = sanitizer.sanitize(raw, mapOf("C-BBBB2222" to "Example Issuing CA"), ownWarnings = listOf(own))
+
+		result.annotatedSummaries.drop(1) shouldContainExactly listOf(
+			AnnotatedWarning(
+				LocalizableText.of(MessageKey.WARNING_ISSUER_NOT_FOUND, "Example Issuing CA"),
+				listOf("C-BBBB2222"),
+				mapOf("C-BBBB2222" to "Example Issuing CA"),
+			),
+			AnnotatedWarning(
+				LocalizableText.of(MessageKey.WARNING_ISSUER_NOT_FOUND, "C-CCCC3333"),
+				listOf("C-CCCC3333"),
+				mapOf("C-CCCC3333" to "C-CCCC3333"),
+			),
+			AnnotatedWarning(own),
+		)
+		result.summaries shouldContain "The certificate chain of \"Example Issuing CA\" is incomplete: " +
+			"the certificate of its issuer was not found."
+		result.raw.shouldContainExactly(listOf(own.english()) + raw)
+	}
+
+	test("a missing issuer is not reported beside an untrusted chain that names the same certificate") {
+		val asked = mutableListOf<Set<String>>()
+		val raw = listOf(
+			"Issuer not found for certificate C-BBBB2222",
+			"Revocation data is missing for one or more certificate(s). [C-BBBB2222: $untrustedChainDetail]",
+		)
+
+		val result = sanitizer.sanitize(raw, withoutIssuer = { ids -> ids.associateWith { it }.also { asked += ids } })
+
+		keyedIds(result) shouldContainExactly
+			listOf(MessageKey.WARNING_REVOCATION_UNTRUSTED_CHAIN to listOf("C-BBBB2222"))
+		asked.shouldBeEmpty()
+	}
+
+	test("of the certificates without an issuer, only those the caller names are reported") {
+		val raw = listOf("C-AAAA1111", "C-BBBB2222").map { "Issuer not found for certificate $it" }
+
+		val result = sanitizer.sanitize(raw, withoutIssuer = { mapOf("C-BBBB2222" to "Bob") })
+
+		result.annotatedSummaries.map { it.summary } shouldContainExactly
+			listOf(LocalizableText.of(MessageKey.WARNING_ISSUER_NOT_FOUND, "Bob"))
+	}
+
+	test("a missing issuer is reported only for the certificates the summary is asked for") {
+		val raw = listOf("C-AAAA1111", "C-BBBB2222").map { "Issuer not found for certificate $it" }
+
+		val result = sanitizer.sanitize(raw, concerns = { it == "C-AAAA1111" })
+
+		keyedIds(result) shouldContainExactly listOf(MessageKey.WARNING_ISSUER_NOT_FOUND to listOf("C-AAAA1111"))
 	}
 
 	test("a broken timestamp is reported after every revocation category and before the other timestamp ones") {

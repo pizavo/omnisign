@@ -2,7 +2,7 @@
     <statusListener class="ch.qos.logback.core.status.NopStatusListener"/>
     <appender name="STDERR" class="ch.qos.logback.core.ConsoleAppender">
         <target>System.err</target>
-        <encoder>
+        <encoder class="cz.pizavo.omnisign.data.logging.ShownUrlEncoder">
             <pattern>%d{HH:mm:ss} %-5level %logger{36} - %msg%n</pattern>
         </encoder>
     </appender>

@@ -14,6 +14,7 @@ import omnisign.composeapp.generated.resources.settings_error_proxy_port_invalid
 import omnisign.composeapp.generated.resources.settings_error_reason_unknown
 import omnisign.composeapp.generated.resources.settings_error_scheduler_log_file_not_absolute
 import omnisign.composeapp.generated.resources.settings_error_scheduler_removal_failed
+import omnisign.composeapp.generated.resources.settings_error_title_bar_not_saved
 import org.jetbrains.compose.resources.getString
 
 /**
@@ -26,6 +27,15 @@ class SettingsErrorTest : FunSpec({
 		val message = getString(Res.string.settings_error_scheduler_log_file_not_absolute)
 		runComposeUiTest {
 			setContent { BasicText(SettingsError.SchedulerLogFileNotAbsolute.resolve()) }
+
+			onNodeWithText(message).assertExists()
+		}
+	}
+
+	test("a title bar choice that was not saved reads as the message that says so") {
+		val message = getString(Res.string.settings_error_title_bar_not_saved)
+		runComposeUiTest {
+			setContent { BasicText(SettingsError.TitleBarNotSaved.resolve()) }
 
 			onNodeWithText(message).assertExists()
 		}

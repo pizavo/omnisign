@@ -16,6 +16,7 @@ import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.toStoredPath
 import cz.pizavo.omnisign.data.file.isReadableDataFile
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
+import cz.pizavo.omnisign.domain.model.config.sharingAddressOf
 import cz.pizavo.omnisign.domain.usecase.ManageTrustedListsUseCase
 import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
@@ -45,7 +46,9 @@ private val DRIVE_LETTER_AUTHORITY = Regex("[A-Za-z]:?")
  * path is stored absolute ([toStoredPath]), as a local [source] is, so that the list is verified
  * whatever directory OmniSign later runs in.  Without one, the command warns on stderr that the
  * signature will not be verified, and also that a plain `http://` source arrives unencrypted, so that
- * anyone on the network path can change it; `--quiet` leaves out the confirmation, not the warnings.
+ * anyone on the network path can change it.  It warns too of every other list that is loaded from the
+ * same address ([othersAtAddressOf]), because removing one of them alone would change nothing.
+ * `--quiet` leaves out the confirmation, not the warnings.
  * When [profile] is specified the entry is stored inside that profile's validation config; otherwise
  * it is stored in the global config.
  */
@@ -100,8 +103,27 @@ class TrustedListAdder : CliktCommand(name = "add"), KoinComponent {
 						)
 					}
 				}
+				val others = othersAtAddressOf(tl)
+				if (others.isNotEmpty()) {
+					echo(
+						"⚠️  Also loaded from this address: ${others.joinToString()}. The certificates on the list " +
+								"stay trusted until all of these lists are removed.",
+						err = true,
+					)
+				}
 			}
 		)
+	}
+
+	/**
+	 * The names of the lists that are loaded from the same address as [tl] and used beside it: those registered
+	 * where it is, and for a list of a [profile] the global ones it takes over. None when they cannot be read.
+	 */
+	private suspend fun othersAtAddressOf(tl: CustomTrustedListConfig): List<String> {
+		val beside = manageTl.listTrustedLists(profile).getOrElse { emptyList() }
+		val global = if (profile == null) emptyList() else manageTl.listTrustedLists().getOrElse { emptyList() }
+		return beside.sharingAddressOf(tl).map { "'${it.name}'" } +
+				global.sharingAddressOf(tl, replacing = beside).map { "'${it.name}' (global config)" }
 	}
 }
 

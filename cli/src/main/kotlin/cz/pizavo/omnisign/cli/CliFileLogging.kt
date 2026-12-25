@@ -2,9 +2,9 @@ package cz.pizavo.omnisign.cli
 
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.LoggerContext
-import ch.qos.logback.classic.encoder.PatternLayoutEncoder
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.FileAppender
+import cz.pizavo.omnisign.data.logging.ShownUrlEncoder
 import org.slf4j.LoggerFactory
 
 /** Name of the Logback appender added by [attachLogFileAppender]. */
@@ -21,6 +21,7 @@ private const val CliLogFilePattern = "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5
  * parent directories are created by the appender. It inherits the root level, so it
  * captures INFO output when `--verbose` has lowered the root level to INFO, and
  * DEBUG output only when `--debug` or `--debug-extended` has lowered it to DEBUG.
+ * Like stderr, it gets each line without the credentials in its URLs ([ShownUrlEncoder]).
  *
  * @param path Destination log file path (relative paths resolve against the
  *   working directory).
@@ -32,7 +33,7 @@ private const val CliLogFilePattern = "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5
 internal fun attachLogFileAppender(path: String): Boolean {
     val context = LoggerFactory.getILoggerFactory() as? LoggerContext ?: return false
 
-    val patternEncoder = PatternLayoutEncoder().apply {
+    val patternEncoder = ShownUrlEncoder().apply {
         this.context = context
         pattern = CliLogFilePattern
         start()

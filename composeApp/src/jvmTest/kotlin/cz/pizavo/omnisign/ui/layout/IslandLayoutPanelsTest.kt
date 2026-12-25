@@ -136,12 +136,12 @@ class IslandLayoutPanelsTest : FunSpec({
 				LumoTheme(isDarkTheme = false) {
 					IslandLayout(
 						isDarkTheme = false,
-						onToggleTheme = {},
+						onToggleTheme = { true },
 						languageTag = null,
 						dateFormat = DateFormat.SYSTEM,
 						onLanguageChange = {},
 						onFormatChange = {},
-						onPersistLocale = { _, _ -> },
+						onPersistLocale = { _, _ -> true },
 						modifier = Modifier.size(900.dp, 360.dp),
 					)
 				}

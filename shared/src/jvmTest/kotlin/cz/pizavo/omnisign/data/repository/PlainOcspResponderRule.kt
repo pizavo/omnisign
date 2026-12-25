@@ -28,11 +28,23 @@ internal class PlainOcspResponderRule(
 	private val nonAuthorities = nonAuthoritiesAmong(trustedByUser)
 
 	/** Whether [signer] may answer for [certificate]. */
-	fun mayAnswer(signer: CertificateToken, certificate: CertificateToken): Boolean {
-		if (signer.isSameAs(certificate)) return false
-		if (signer.isIn(listed + trustedByUserForSigners.filter { it.isMarkedForOcsp() })) return true
-		if (signer.issued(certificate)) return true
+	fun mayAnswer(signer: CertificateToken, certificate: CertificateToken): Boolean =
+		!signer.isSameAs(certificate) &&
+			(answersByItself(signer, certificate) || authoritiesBehind(signer, certificate).isNotEmpty())
 
+	/** The certificates of a renewed key by which alone [signer] may answer for [certificate]. */
+	fun renewedKeysBehind(signer: CertificateToken, certificate: CertificateToken): Set<CertificateToken> {
+		val authorities = authoritiesBehind(signer, certificate).toSet()
+		val isShared = authorities.any { it.isIn(listed + trustedByUser) || it.issued(certificate) }
+		return if (isShared || answersByItself(signer, certificate)) emptySet() else authorities
+	}
+
+	/** Whether [signer] may answer for [certificate] because it is trusted for that, or is the issuer. */
+	private fun answersByItself(signer: CertificateToken, certificate: CertificateToken): Boolean =
+		signer.isIn(listed + trustedByUserForSigners.filter { it.isMarkedForOcsp() }) || signer.issued(certificate)
+
+	/** The authorities that [signer] is, or is a responder of, whose responders may answer for [certificate]. */
+	private fun authoritiesBehind(signer: CertificateToken, certificate: CertificateToken): List<CertificateToken> {
 		val issuers = authoritiesNamed(certificate.issuerX500Principal, certificate).filter { it.issued(certificate) }
 		val trusted = trustedAbove(certificate)
 		val forSigners = trusted.filter { it.isIn(trustedForSigners) }
@@ -42,7 +54,7 @@ internal class PlainOcspResponderRule(
 				appointing.any { it.issued(other) }
 		}
 		val hasIssuersName = signer.subject.principal == certificate.issuerX500Principal
-		return (appointing + renewed).any {
+		return (appointing + renewed).filter {
 			signer.isMarkedForOcsp() && it.issued(signer) || hasIssuersName && it.isSameAs(signer)
 		}
 	}

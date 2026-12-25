@@ -227,6 +227,7 @@ internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.WARNING_REVOCATION_AFTER_CERTIFICATE_EXPIRY to Res.string.warning_revocation_after_certificate_expiry,
 	MessageKey.WARNING_REVOCATION_ACCESS_POINT_MISSING to Res.string.warning_revocation_access_point_missing,
 	MessageKey.WARNING_REVOCATION_UNTRUSTED_CHAIN to Res.string.warning_revocation_untrusted_chain,
+	MessageKey.WARNING_ISSUER_NOT_FOUND to Res.string.warning_issuer_not_found,
 	MessageKey.WARNING_REVOCATION_STATUS_UNKNOWN to Res.string.warning_revocation_status_unknown,
 	MessageKey.WARNING_REVOCATION_POE_MISSING to Res.string.warning_revocation_poe_missing,
 	MessageKey.WARNING_REVOCATION_POE_STALE_BY_TIME to Res.string.warning_revocation_poe_stale_by_time,

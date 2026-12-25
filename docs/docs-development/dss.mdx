@@ -375,28 +375,115 @@ on through the trusted certificate alone, never through another with the same na
 trusted for timestamps only counts when no other trusted one is reached. A renewed key of the issuer or
 of one of these counts when its certificate is trusted, or when one of them issued it.
 
-The rule does not ask when an answer was made, because only its signer says so. It would otherwise look
-at a trusted list as it was on a day the signer chose. DSS still checks whether the signer's own chain
-was trusted then. The rule also checks about one signature for each certificate, however many a
-document holds: it goes up by the names alone, and then down from the trusted authorities it met, so
-that a certificate is checked only against an authority that a trusted one vouches for. It remembers
-every result for the next answer. `OcspResponderRuleCostTest` counts the checks, and compares the rule
-with one that checks every certificate against every authority of its issuer's name.
+The rule does not ask what was trusted when an answer was made, because only its signer says when that
+was. It would otherwise look at a trusted list as it was on a day the signer chose. DSS still checks
+whether the signer's own chain was trusted then. The rule also checks about one signature for each
+certificate, however many a document holds: it goes up by the names alone, and then down from the
+trusted authorities it met, so that a certificate is checked only against an authority that a trusted
+one vouches for. It remembers every result for the next answer. `OcspResponderRuleCostTest` counts the
+checks, and compares the rule with one that checks every certificate against every authority of its
+issuer's name.
 
-`DssValidationRepository` validates a document that holds any other answer a second
-time without it: `refusedOcspAnswers` finds those answers and `TrustPolicyExecutor` takes them out
-before DSS judges. A CRL needs no such rule, as DSS takes one only from the certificate's issuer.
+DSS wants revocation data about the signer of an answer, but its verdict does not ask what that data
+says. An answer signed with the stolen key of a responder would count for as long as the document lives,
+although its issuer revoked the responder. So `withAnswersOfRevokedResponders` refuses every answer of
+a revoked signer, whatever time the answer names, unless a valid timestamp from before the revocation
+covers it. A timestamp proves nothing by such an answer itself: the timestamps that count are gathered
+from none upwards, or a stolen responder key and a stolen key of a timestamp authority could vouch for
+each other. A refused answer does not end the suspension of another signer either, so the search repeats
+with what it refused until it finds nothing more. A signer that is trusted itself, or whose certificate
+carries `id-pkix-ocsp-nocheck`, is not asked about.
 
-The second run would come too late for newer revocation data, though. DSS downloads none for a
+The same goes for a renewed key of the issuer. Of the authorities by which a signer may answer, the
+issuer is judged with the certificate itself and a trusted one needs no data, but nobody would notice
+that the certificate of a renewed key was revoked: DSS gathers data on it and does not ask what that
+says. So `renewedKeysBehind` names the certificates of the key by which alone a signer may answer, and
+the answer counts for nothing once the last of them was revoked or has expired, unless a timestamp
+from before that covers it. The time in the answer does not help here either: a key may have an older
+certificate beside the revoked one, and whoever has the key could name a day on which that one had not
+expired yet. `id-pkix-ocsp-nocheck` spares the signer, not the key behind it. The signer's own
+certificate may expire, as DSS asks only whether it was valid at the time the answer names: those of
+responders last for weeks, and a B-LT document would lose its data with them. When there is no data on
+a key whose certificate has not expired, the answer counts: DSS accepts no answer of a signer without
+data, but only warns when it is an authority above the signer that has none.
+`RevokedResponderAuthorityTest` checks all this on documents.
+
+A timestamp still counts when newer data says that its authority is good. DSS judges a certificate by
+the newest acceptable data on it, which `newestAcceptableData` asks DSS for, so a timestamp falls away
+when that data is a refused answer, or says that the authority was revoked. An archived document keeps
+its verdict this way when its responder is revoked years later: the revocation list of the timestamp
+authority that DSS downloads today takes the place of the responder's answer. An older list in the
+document does not, because whoever has both keys could put one there that is from before the timestamp
+authority was revoked. `TimestampsOfRevokedResponderTest` checks this on documents.
+
+`DssValidationRepository` has DSS judge a document that holds any answer refused by one of the two rules
+a second time without it: `refusedOcspAnswers` and `withAnswersOfRevokedResponders` find those
+answers and `TrustPolicyExecutor` takes them out before DSS judges. A CRL needs no such rule, as DSS
+takes one only from the certificate's issuer.
+
+That would come too late for newer revocation data, though. DSS downloads none for a
 certificate when the document holds an answer it calls acceptable and fresh, and asks for no CRL when a
 responder gave it an acceptable answer. So every verifier the factory builds gets an
 `OcspResponderVerifier`, a `RevocationDataVerifier` that calls an answer neither unless its signer
-passes the rule. DSS then goes on as if it did not have the answer, and its alerts say that newer data
-is missing when none can be had. It extends `WorkCheckingRevocationDataVerifier`, which checks the
-computing time described below and repeats the settings of `createDefaultRevocationDataVerifier()`, as
-that gives a class of its own that cannot be extended. `OcspResponderVerifierTest` compares them with
-DSS's. `NewerRevocationDataTest` counts the requests: honest documents cause the same ones as with DSS's
-own check.
+passes the rule and was not revoked. DSS's own check asks whether the signer's certificate was good when
+it is first known to exist, which an older answer of the same signer may prove. DSS then goes on as if
+it did not have the answer, and its alerts say that newer data is missing when none can be had. The
+class extends `WorkCheckingRevocationDataVerifier`, which checks the computing time described below and
+repeats the settings of `createDefaultRevocationDataVerifier()`, as that gives a class of its own that
+cannot be extended. `OcspResponderVerifierTest` compares them with DSS's. `NewerRevocationDataTest`
+counts the requests: honest documents cause the same ones as with DSS's own check.
+
+DSS is content with old data on the signer too: a revocation list in the document is new enough for it
+when the list is newer than the first proof that the signer's certificate exists, and could hide that
+the signer was revoked since. So `OcspResponderVerifier` asks for newer data on the signer itself, with
+`onlineRevocationData`, when the lists in the document are older than the answer, and in the same way on
+the renewed key behind the signer. The answer is as old as the earliest valid timestamp that covers it
+proves, or as the validation without one. An OCSP answer about the signer is never new enough, as its
+own signer writes its time. Nothing newer than the answer is demanded, since there is none for a fresh
+answer until the next list is out: when nothing newer can be had, or the signer's certificate carries
+`id-pkix-ocsp-nocheck`, the answer counts as before. The question is asked once for each certificate in
+a validation, and not at all when DSS downloaded the data itself. DSS asks the verifier only about the
+answers it needs, but its verdict chooses among all, so `DssValidationRepository` has
+`checkAllResponders` look at the others before DSS's alerts. An offline copy of a verifier never asks.
+DSS causes the same requests by itself for a document that does not prove the signer's certificate to be
+older than the answer.
+
+Only a timestamp that the verdict accepts proves how old an answer is, or anybody could date one back
+with a certificate of their own. There is no verdict yet while DSS gathers revocation data, and at
+that point it calls a timestamp valid that anyone signed whose certificate leads to a trusted one. So
+`TimestampAuthorityRule` decides from the certificates what the policy and the roles decide later: the
+signer's certificate is marked for timestamping, every one between it and the trusted one belongs to a
+certificate authority, and the trusted one is an authority trusted for timestamps, by a trusted list
+or with the role `TSA` or `ANY`. None of them may be known to be revoked. The rest only the verdict
+can tell, for instance that nobody knows whether the timestamp authority was revoked. So after its
+verdict `DssValidationRepository` tells the verifier which timestamps count in it (`agreesOnProofs`),
+without those that rest on a refused answer. If the verifier took another one for proof, that one proves
+nothing from then on and the document is validated again, which brings the data that the timestamp had
+spared. When the second verdict disagrees too, no timestamp proves anything any more, so the third one
+agrees in any case, however many timestamps depend on each other.
+
+A timestamp may pass in DSS's verdict only because another one, which the trust policy rejects, shows that
+its authority was not revoked yet at the time. DSS does not know that the rejected one proves nothing. So
+what counts is decided again with the timestamps that pass once the rejected ones are distrusted, and the
+data judged again, until each timestamp that proves something passes in the verdict that rests on it.
+
+The same rule covers the time since when DSS takes a signature to exist. DSS downloads no newer data
+for a signer while the document holds some from after the time that a timestamp proves. It decides that
+before any verdict, and is content with old data that calls the timestamp authority good. A revoked
+signer would pass by an old revocation list and a timestamp dated back with the stolen key of an
+authority, although the verdict refuses that timestamp. So `OcspResponderVerifier` calls the authority
+of a timestamp invalid once any data says that it was revoked before the timestamp is known to exist.
+Any other reason is for the verdict to tell: `CountingTimestampVerifier` notes which timestamps DSS
+relied on, and one that does not count, because its authority has expired, its algorithm is too weak or
+the trust policy rejects it, is left out when the document is validated again. An honest document keeps
+its verdict when nothing newer can be had, as DSS then judges by the same data. A document whose
+timestamps all pass is validated once and downloads nothing more. `DataBehindRefusedTimestampsTest`
+checks this on documents.
+
+An extension and a new signature have no verdict and go by the verifier alone. So it takes no timestamp
+for proof either when the newest data on its authority is an answer of a revoked responder, and looks at
+that again once it has downloaded newer data. The renewal assessment has no verdict either: it finds the
+timestamps by `isIntactAndTrusted` and judges their authorities under DSS's default policy.
 
 The check and `refusedOcspAnswers` have to agree. If the check let an answer count that the verdict
 then leaves out, nobody would have fetched the revocation list, and the report would say that no
@@ -608,14 +695,14 @@ logging to SLF4J. OmniSign captures both, then normalises them.
 
 1. **`CollectingStatusAlert`** is registered on the `CertificateVerifier`. Instead of throwing or
 printing, it accumulates DSS's status messages for the duration of an operation.
-2. **`DssLogCapture`** attaches a routing Logback appender — by reflection, so `shared` needs no
-compile-time `logback-classic` dependency — to the `eu.europa.esig` parent logger while an operation
-runs. It catches the diagnostics DSS only ever logs, minus the `eu.europa.esig.dss.tsl.` loggers,
-whose output the separate trusted-list warning mechanism handles. One instance, a Koin single,
-serves the whole process. Each operation opens a session on the thread that runs it and gets only
-the lines logged on that thread, so two signing requests the server handles at once do not see each
-other's warnings. A signature opens two in turn, one until its key has signed and one after it has given
-its PKCS#11 token back, as that may suspend it and move it to another thread. The first session to open
+2. **`DssLogCapture`** attaches a routing Logback appender — by reflection, so that `shared` works
+without Logback, which it only compiles against — to the `eu.europa.esig` parent logger while an
+operation runs. It catches the diagnostics DSS only ever logs, minus the `eu.europa.esig.dss.tsl.`
+loggers, whose output the separate trusted-list warning mechanism handles. One instance, a Koin single,
+serves the whole process. Each operation opens a session on the thread that runs it and gets only the
+lines logged on that thread, so two signing requests the server handles at once do not see each other's
+warnings. A signature opens two in turn, one until its key has signed and one after it has given its
+PKCS#11 token back, as that may suspend it and move it to another thread. The first session to open
 saves the logger's level and additivity, lowers the level to WARN only when it is set less verbose, and
 the last one to close restores them, unless a level was set on the logger in between. Lines the log
 shows outside a capture, such as DSS errors, still reach it, and so does the debug output
@@ -630,7 +717,9 @@ such whichever status names it, and only revocation data older than the time it 
 as stale. Validation asks for these sentences once per signature, once per timestamp and once for the
 document, through `sanitize`'s `concerns`, so each counts and dates only the certificates that
 belong to the signature or timestamp it is shown on, and what belongs to none is reported once, for
-the document.
+the document. DSS's line that it found no issuer for a certificate belongs to no category: each such
+certificate gets one sentence of its own, which names its holder. `holdersWithoutIssuer` finds the name
+and leaves out a certificate the user trusts, whose issuer nobody needs.
 
 The categories, and roughly what each means:
 

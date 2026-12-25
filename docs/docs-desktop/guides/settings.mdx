@@ -246,9 +246,11 @@ requests without one, which a proxy that asks for one refuses.
   or finds its cached copy younger than the interval. Below it, a warning names the member-state
   lists that refresh could not download, by the host each is downloaded from, such as
   *eidas.gov.ie*. Validation uses the last downloaded copy of each, if there is one, and the warning
-  goes once a refresh of the EU LOTL downloads them. While the refresh
-  runs, a **Loading trusted lists…** progress bar appears below the row — indeterminate until the
-  member-state and custom lists are known, then a determinate *"loaded of N"* count.
+  goes once a refresh of the EU LOTL downloads them. Further warnings name the lists it downloaded
+  but could not use, because their signature could not be verified or their content could not be read
+  as a trusted list: no certificate listed there is trusted until a refresh can use them. While the
+  refresh runs, a **Loading trusted lists…** progress bar appears below the row — indeterminate until
+  the member-state and custom lists are known, then a determinate *"loaded of N"* count.
 
 When the EU LOTL or a custom list could not be refreshed, the application's log says why in a warning
 that starts with *Could not refresh*: the answer of the list's server, for instance, or a signature
@@ -339,6 +341,10 @@ when the content cannot be read as a trusted list. If the source supplied a trus
 though, and now supplies something else, such as the sign-in page of a network, OmniSign keeps using
 its last good copy and reports the list as not refreshed. When the server of an HTTPS source
 redirects the download to an `http://` address, OmniSign does not follow, and the download fails.
+
+When another list is loaded from the same address, a warning under both names the other one. That is
+allowed, for example while the signing certificate of a list changes, but the certificates on it stay
+trusted until you remove all of these lists.
 
 Within 5 minutes of saving, a list added here or to a profile is loaded in the background, and a
 list that neither these settings nor any profile uses any longer, the EU LOTL included, is no
@@ -601,7 +607,8 @@ Choose how the window is framed. This category appears **only on Linux**.
   off (the default), the toolbar is merged into a custom header (client-side decoration) with
   custom window controls.
 
-Changing this setting requires an application restart to take effect.
+Changing this setting requires an application restart to take effect. When it cannot be saved, for
+instance because the disk is full, the dialog says so and stays open, so that you can save again.
 
 ### Language & Region
 
@@ -619,4 +626,7 @@ dialog without saving**; the saved choice is restored on the next launch. Clicki
 when saving another setting then fails, and a save that changes neither leaves them as stored, so a
 date format set with `config date-format` while OmniSign runs applies from its next launch. Switching
 the language also re-renders the signature validation report in that language.
+
+When the language, the date format or the theme cannot be saved, for instance because the disk is full,
+a message says so, and the choice lasts only until you close the application.
 

@@ -98,9 +98,10 @@ a different browser, device, or private window starts fresh:
 | `omnisign.activeProfile`      | The name of the selected [server profile](profiles.mdx) |
 
 If your browser blocks sites from storing data, OmniSign Web still opens and works, but it can't keep
-these: each time you open it, it starts with the default theme and date format, in your browser's
-language, and it remembers the selected profile only until you reload the tab. On a server that
-requires a sign-in, you cannot sign in then, and the sign-in screen
+these: a change of the theme, the language or the date format lasts until you close or reload the tab,
+as a message then tells you, and each time you open the app, it starts with the default theme and date
+format, in your browser's language. It remembers the selected profile only until you reload the tab,
+too. On a server that requires a sign-in, you cannot sign in then, and the sign-in screen
 [says so](../troubleshooting.mdx#the-sign-in-screen-says-that-my-browser-blocks-site-data).
 
 No IndexedDB is used, and there are no cookies or `sessionStorage` entries unless the server requires

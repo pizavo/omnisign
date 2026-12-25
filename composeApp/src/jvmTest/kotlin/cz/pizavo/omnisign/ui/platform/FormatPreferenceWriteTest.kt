@@ -15,6 +15,7 @@ import cz.pizavo.omnisign.domain.model.value.FormatPreferences
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
@@ -56,13 +57,13 @@ class FormatPreferenceWriteTest : FunSpec({
 	test("hands the date format to the shared store, logging nothing when it is saved") {
 		every { saveFormatPreferences(any()) } returns Unit.right()
 
-		val warnings = warningsDuring { writeFormatPreference(DateFormat.DMY_DOT) }
+		val warnings = warningsDuring { writeFormatPreference(DateFormat.DMY_DOT) shouldBe true }
 
 		verify(exactly = 1) { saveFormatPreferences(FormatPreferences(DateFormat.DMY_DOT)) }
 		warnings.shouldBeEmpty()
 	}
 
-	test("logs a warning with the cause when the store cannot save the date format") {
+	test("logs a warning with the cause when the store cannot save the date format, and says so") {
 		val cause = IOException("disk full")
 		every { saveFormatPreferences(any()) } returns ConfigurationError.SaveFailed(
 			text = LocalizableText.Literal("Could not save the format preferences to /config/preferences/format.json"),
@@ -70,7 +71,7 @@ class FormatPreferenceWriteTest : FunSpec({
 			cause = cause,
 		).left()
 
-		val warnings = warningsDuring { writeFormatPreference(DateFormat.DMY_DOT) }
+		val warnings = warningsDuring { writeFormatPreference(DateFormat.DMY_DOT) shouldBe false }
 
 		warnings shouldContainExactly listOf(
 			"Could not save the format preferences to /config/preferences/format.json" to cause,

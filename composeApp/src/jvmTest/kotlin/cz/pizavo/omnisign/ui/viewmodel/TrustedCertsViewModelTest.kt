@@ -76,8 +76,8 @@ class TrustedCertsViewModelTest : FunSpec({
             val state = vm.state.value
             state.profileName.shouldBeNull()
             state.profileCertificates.shouldBeEmpty()
-            state.globalCertificates shouldHaveSize 2
-            state.globalCertificates[0].subjectDN shouldBe "CN=global-ca"
+            state.globalCertificates.orEmpty() shouldHaveSize 2
+            state.globalCertificates.orEmpty()[0].subjectDN shouldBe "CN=global-ca"
             state.available shouldBe true
             state.loading shouldBe false
             state.error.shouldBeNull()
@@ -101,10 +101,10 @@ class TrustedCertsViewModelTest : FunSpec({
 
             val state = vm.state.value
             state.profileName shouldBe "dev"
-            state.profileCertificates shouldHaveSize 1
-            state.profileCertificates.first().subjectDN shouldBe "CN=profile-ca"
-            state.globalCertificates shouldHaveSize 1
-            state.globalCertificates.first().subjectDN shouldBe "CN=global-ca"
+            state.profileCertificates.orEmpty() shouldHaveSize 1
+            state.profileCertificates.orEmpty().first().subjectDN shouldBe "CN=profile-ca"
+            state.globalCertificates.orEmpty() shouldHaveSize 1
+            state.globalCertificates.orEmpty().first().subjectDN shouldBe "CN=global-ca"
         }
     }
 
@@ -124,7 +124,7 @@ class TrustedCertsViewModelTest : FunSpec({
         }
     }
 
-    test("a store that cannot be read leaves its error for the panel to show in the user's language") {
+    test("a store that cannot be read leaves its error for the panel to show in the user's language, and no list") {
         runTest(testDispatcher) {
             coEvery { configRepository.loadConfig() } returns AppConfig().right()
             coEvery { trustStore.list(TrustScope.Global) } returns
@@ -136,6 +136,7 @@ class TrustedCertsViewModelTest : FunSpec({
 
             val state = vm.state.value
             state.error shouldBe LocalizableText.of(MessageKey.TRUSTSTORE_OPERATION_FAILED)
+            state.globalCertificates.shouldBeNull()
             state.loading shouldBe false
         }
     }
@@ -153,8 +154,8 @@ class TrustedCertsViewModelTest : FunSpec({
 
             val state = vm.state.value
             state.error shouldBe LocalizableText.of(MessageKey.TRUSTSTORE_OPERATION_FAILED)
-            state.globalCertificates shouldHaveSize 1
-            state.profileCertificates.shouldBeEmpty()
+            state.globalCertificates.orEmpty() shouldHaveSize 1
+            state.profileCertificates.shouldBeNull()
         }
     }
 
@@ -171,7 +172,7 @@ class TrustedCertsViewModelTest : FunSpec({
             vm.state.value.configError shouldBe unreadable.text
             vm.state.value.error.shouldBeNull()
             vm.state.value.profileName.shouldBeNull()
-            vm.state.value.globalCertificates shouldHaveSize 1
+            vm.state.value.globalCertificates.orEmpty() shouldHaveSize 1
             vm.state.value.loading shouldBe false
 
             coEvery { configRepository.loadConfig() } returns
@@ -184,7 +185,7 @@ class TrustedCertsViewModelTest : FunSpec({
 
             vm.state.value.configError.shouldBeNull()
             vm.state.value.profileName shouldBe "dev"
-            vm.state.value.profileCertificates shouldHaveSize 1
+            vm.state.value.profileCertificates.orEmpty() shouldHaveSize 1
         }
     }
 
@@ -202,7 +203,7 @@ class TrustedCertsViewModelTest : FunSpec({
 
             vm.state.value.configError shouldBe noConfiguration.text
             vm.state.value.error shouldBe noCertificates.text
-            vm.state.value.globalCertificates.shouldBeEmpty()
+            vm.state.value.globalCertificates.shouldBeNull()
         }
     }
 
@@ -221,7 +222,7 @@ class TrustedCertsViewModelTest : FunSpec({
             vm.state.value.readOnly shouldBe true
 
             advanceUntilIdle()
-            vm.state.value.globalCertificates shouldHaveSize 1
+            vm.state.value.globalCertificates.orEmpty() shouldHaveSize 1
             vm.state.value.readOnly shouldBe true
         }
     }

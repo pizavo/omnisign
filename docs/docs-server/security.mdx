@@ -332,6 +332,38 @@ of more than 1024 bytes, which no key within these limits has room for, is not v
 No setting changes these limits. The one on time bounds how long one document holds a turn; how the
 server shares the turns among its clients is described under [Other hardening](#other-hardening).
 
+## URLs in the log {/* #log-urls */}
+
+A URL of the configuration can hold a password or an access key, and the libraries the server uses
+write whole URLs once their log level is lowered. So the server's log shows every URL without its user
+name and password and without its query, whoever wrote the line and also in a stack trace:
+`https://user:secret@tl.example.org/list.xml?key=abc` appears as
+`https://...@tl.example.org/list.xml?...`. The file name of a trusted list's cached copy spells out
+the list's URL, so the log shortens it to `https___...`.
+
+A Logback configuration of your own, which `-Dlogback.configurationFile=/etc/omnisign/logback.xml` in
+`JAVA_OPTS` or `JAVA_TOOL_OPTIONS` names, does this only where it asks for it. Give the `<encoder>` of
+each appender the class below; its `<pattern>` and `<charset>` stay as they are:
+
+```xml
+<appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder class="cz.pizavo.omnisign.data.logging.ShownUrlEncoder">
+        <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n</pattern>
+    </encoder>
+</appender>
+```
+
+An `<encoder>` without a class, or with another one such as Logback's `JsonEncoder`, keeps working and
+writes every URL whole. If you lower the root level or the level of `org.apache` in such a file, keep
+these loggers at `INFO` as well, because at `DEBUG` they write the headers and bodies of requests, and
+with them passwords and access tokens:
+
+```xml
+<logger name="org.apache.hc.client5.http.headers" level="INFO"/>
+<logger name="org.apache.hc.client5.http.wire" level="INFO"/>
+<logger name="org.apache.hc.client5.http.impl.auth.GGSSchemeBase" level="INFO"/>
+```
+
 ## Other hardening
 
 - **Strict config parsing** — unknown `server.yml` keys fail startup so a typo can't silently disable

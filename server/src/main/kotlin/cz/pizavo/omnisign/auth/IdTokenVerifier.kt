@@ -5,8 +5,6 @@ import com.auth0.jwk.JwkException
 import com.auth0.jwk.JwkProvider
 import com.auth0.jwk.JwkProviderBuilder
 import com.auth0.jwk.JwksHttpResponse
-import com.auth0.jwk.NetworkException
-import com.auth0.jwk.RateLimitReachedException
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
 import com.auth0.jwt.exceptions.JWTVerificationException
@@ -29,8 +27,9 @@ import java.security.interfaces.ECPublicKey
 import java.security.interfaces.RSAPublicKey
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.io.encoding.Base64
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -78,9 +77,10 @@ private val logger = KotlinLogging.logger {}
  *
  * JWKS fetches are cached and rate-limited per JWKS URL via [JwkProviderBuilder]:
  * up to 10 keys held in memory for 1 hour, and up to 10 fetches at once with one more a
- * minute after that, each bounded by a 5-second connect and a 10-second read timeout. The fetch goes
- * through the server's outbound proxy as its other online requests do, so the keys come
- * from the IdP and never from the proxy ([OutboundHttpClient]). Keys roll naturally
+ * minute after that, each bounded by a 5-second connect timeout and 10 seconds for the whole
+ * answer. The sign-ins that wait for a fetch share what it brings ([SharedFetchJwkProvider]).
+ * The fetch goes through the server's outbound proxy as its other online requests do, so the keys
+ * come from the IdP and never from the proxy ([OutboundHttpClient]). Keys roll naturally
  * as IdPs rotate signing keys without operator intervention, and a discovery document
  * that moves its `jwks_uri` is followed once [OidcDiscoveryService] refreshes it.
  *
@@ -377,70 +377,70 @@ class IdTokenVerifier(
         private const val JWKS_READ_TIMEOUT_MS = 10_000
 
         /**
+         * Default limit on a whole JWKS fetch, redirects included. Matches the request timeout of the HTTP client
+         * that serves the other IdP calls (see [cz.pizavo.omnisign.di.serverModule]).
+         */
+        private val JWKS_FETCH_TIMEOUT = 10.seconds
+
+        /**
          * Construct the default cached + rate-limited [JwkProvider] for a given JWKS URL.
          *
          * Up to [JWKS_CACHE_SIZE] keys are held in memory for [JWKS_CACHE_TTL_HOURS]
          * hour(s). Of the fetches that miss the cache, [JWKS_RATE_LIMIT_BUCKET] may follow
          * one another at once and [JWKS_RATE_LIMIT_PER_MINUTE] more each minute after that,
          * so a malformed token referencing an unknown `kid` cannot trigger a DoS against the
-         * IdP's JWKS endpoint. While that limit lets no fetch through, a key fails with what
-         * the last fetch failed with, if it did, since that is why the key is not known: a
-         * login still counts as stopped at the outbound proxy when the proxy was the cause.
+         * IdP's JWKS endpoint. Sign-ins that wait for a fetch share it (see [SharedFetchJwkProvider]).
          *
-         * A fetch that cannot connect within [connectTimeoutMillis], or whose response
-         * stalls for [readTimeoutMillis], fails with a [JwkException], which
-         * [IdTokenVerifier.verify] reports as [IdTokenVerificationException.KeyNotFound].
-         * Without these bounds an IdP that accepts the connection but never answers would
-         * hold the login request, and the thread verifying it, forever.
+         * A fetch that cannot connect within [connectTimeoutMillis], whose response stalls for
+         * [readTimeoutMillis], or that is not over within [fetchTimeout], fails with a [JwkException],
+         * which [IdTokenVerifier.verify] reports as [IdTokenVerificationException.KeyNotFound].
+         * Without these bounds an IdP that accepts the connection but never answers, or answers a
+         * byte at a time, would hold the login request, and the thread verifying it, forever.
          *
          * @param jwksUri The discovery document's `jwks_uri`.
          * @param client Sends the fetch, through the server's outbound proxy where it has one.
          * @param connectTimeoutMillis Connect timeout of a JWKS fetch, in milliseconds.
          * @param readTimeoutMillis Read timeout of a JWKS fetch, in milliseconds.
+         * @param fetchTimeout Limit on a whole JWKS fetch.
          */
         fun defaultJwkProvider(
             jwksUri: String,
             client: OutboundHttpClient,
             connectTimeoutMillis: Int = JWKS_CONNECT_TIMEOUT_MS,
             readTimeoutMillis: Int = JWKS_READ_TIMEOUT_MS,
-        ): JwkProvider {
-            val lastFailure = AtomicReference<IOException>()
-            val provider = JwkProviderBuilder(URI(jwksUri).toURL())
-                .cached(JWKS_CACHE_SIZE, JWKS_CACHE_TTL_HOURS, TimeUnit.HOURS)
-                .rateLimited(JWKS_RATE_LIMIT_BUCKET, JWKS_RATE_LIMIT_PER_MINUTE, TimeUnit.MINUTES)
-                .httpClient { url ->
-                    val request = OutboundHttpRequest(
-                        method = "GET",
-                        url = url.toString(),
-                        headers = listOf("Accept" to "application/json"),
-                        connectTimeoutMillis = connectTimeoutMillis,
-                        responseTimeoutMillis = readTimeoutMillis,
-                        followsRedirects = true,
-                    )
-                    try {
-                        fetchKeySet(client, request).also { lastFailure.set(null) }
-                    } catch (e: IOException) {
-                        lastFailure.set(e)
-                        throw e
-                    }
-                }
-                .build()
-            return JwkProvider { kid ->
-                try {
-                    provider.get(kid)
-                } catch (e: RateLimitReachedException) {
-                    throw lastFailure.get()?.let { NetworkException("${e.message} The last fetch failed", it) } ?: e
-                }
-            }
-        }
+            fetchTimeout: Duration = JWKS_FETCH_TIMEOUT,
+        ): JwkProvider = SharedFetchJwkProvider(
+            download = { url ->
+                val request = OutboundHttpRequest(
+                    method = "GET",
+                    url = url.toString(),
+                    headers = listOf("Accept" to "application/json"),
+                    connectTimeoutMillis = connectTimeoutMillis,
+                    responseTimeoutMillis = readTimeoutMillis,
+                    followsRedirects = true,
+                )
+                fetchKeySet(client, request, fetchTimeout)
+            },
+            lookUp = { fetches ->
+                JwkProviderBuilder(URI(jwksUri).toURL())
+                    .cached(JWKS_CACHE_SIZE, JWKS_CACHE_TTL_HOURS, TimeUnit.HOURS)
+                    .rateLimited(JWKS_RATE_LIMIT_BUCKET, JWKS_RATE_LIMIT_PER_MINUTE, TimeUnit.MINUTES)
+                    .httpClient(fetches)
+                    .build()
+            },
+        )
 
         /**
-         * Fetch a JWKS with [request], sent by [client].
+         * Fetch a JWKS with [request], sent by [client], within [limit].
          *
-         * @throws IOException when no answer comes, or one whose status is no success.
+         * @throws IOException when no answer comes in time, or one whose status is no success.
          */
-        private fun fetchKeySet(client: OutboundHttpClient, request: OutboundHttpRequest): JwksHttpResponse {
-            val answer = client.newCall(request).execute()
+        private fun fetchKeySet(
+            client: OutboundHttpClient,
+            request: OutboundHttpRequest,
+            limit: Duration,
+        ): JwksHttpResponse {
+            val answer = client.newCall(request).execute(limit)
             if (answer.status !in 200..299) throw IOException("The JWKS endpoint answered with HTTP ${answer.status}")
             return JwksHttpResponse(answer.body.decodeToString())
         }

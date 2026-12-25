@@ -19,6 +19,7 @@ import eu.europa.esig.dss.enumerations.Context
 import eu.europa.esig.dss.enumerations.DigestAlgorithm
 import eu.europa.esig.dss.enumerations.SignatureLevel
 import eu.europa.esig.dss.model.InMemoryDocument
+import eu.europa.esig.dss.model.TimestampBinary
 import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
 import eu.europa.esig.dss.pades.PAdESTimestampParameters
@@ -40,10 +41,24 @@ import io.mockk.mockk
 import io.mockk.spyk
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
+import org.bouncycastle.asn1.ASN1GeneralizedTime
+import org.bouncycastle.asn1.ASN1Integer
+import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.DERNull
+import org.bouncycastle.asn1.DERSet
+import org.bouncycastle.asn1.cms.Attribute
+import org.bouncycastle.asn1.cms.AttributeTable
+import org.bouncycastle.asn1.cms.CMSAttributes
+import org.bouncycastle.asn1.cms.Time
+import org.bouncycastle.asn1.ess.ESSCertIDv2
+import org.bouncycastle.asn1.ess.SigningCertificateV2
 import org.bouncycastle.asn1.ocsp.OCSPObjectIdentifiers
+import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers
+import org.bouncycastle.asn1.tsp.MessageImprint
+import org.bouncycastle.asn1.tsp.TSTInfo
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.AccessDescription
+import org.bouncycastle.asn1.x509.AlgorithmIdentifier
 import org.bouncycastle.asn1.x509.AuthorityInformationAccess
 import org.bouncycastle.asn1.x509.BasicConstraints
 import org.bouncycastle.asn1.x509.CRLDistPoint
@@ -55,6 +70,7 @@ import org.bouncycastle.asn1.x509.GeneralName
 import org.bouncycastle.asn1.x509.GeneralNames
 import org.bouncycastle.asn1.x509.KeyPurposeId
 import org.bouncycastle.asn1.x509.KeyUsage
+import org.bouncycastle.cert.jcajce.JcaCertStore
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509CertificateHolder
 import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils
@@ -65,6 +81,10 @@ import org.bouncycastle.cert.ocsp.CertificateID
 import org.bouncycastle.cert.ocsp.CertificateStatus
 import org.bouncycastle.cert.ocsp.OCSPRespBuilder
 import org.bouncycastle.cert.ocsp.RespID
+import org.bouncycastle.cms.CMSProcessableByteArray
+import org.bouncycastle.cms.CMSSignedDataGenerator
+import org.bouncycastle.cms.DefaultSignedAttributeTableGenerator
+import org.bouncycastle.cms.SignerInfoGeneratorBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import org.bouncycastle.operator.jcajce.JcaDigestCalculatorProviderBuilder
 import java.io.ByteArrayOutputStream
@@ -74,6 +94,7 @@ import java.net.InetSocketAddress
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.security.cert.X509Certificate
 import java.util.Date
 import java.util.concurrent.ConcurrentHashMap
@@ -108,6 +129,10 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 
 	/** How many OCSP answers the verdicts of [validate] judged as the check had while DSS validated. */
 	var comparedAnswers = 0
+		private set
+
+	/** How often DSS validated the document of the last [validate]. */
+	var rounds = 0
 		private set
 
 	/** Builds the certificate verifiers of every validation in the lab. */
@@ -292,7 +317,7 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 	/**
 	 * What [responder] answers when asked about [subject], which [issuer] issued: that its certificate is good,
 	 * or what [status] says. The answer comes with the certificates of the responder and of [alongside], or
-	 * with none when it is [bare], and says that it was made on the day [made].
+	 * with none when it is [bare], and says that it was made on the day [made], about what was known at [asOf].
 	 */
 	fun ocspResponse(
 		subject: TestPki.Leaf,
@@ -302,13 +327,14 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 		alongside: List<TestPki.Leaf> = emptyList(),
 		bare: Boolean = false,
 		made: Date = day(0),
+		asOf: Date = day(0),
 	): ByteArray {
 		val digest = JcaDigestCalculatorProviderBuilder().build().get(CertificateID.HASH_SHA1)
 		val id = CertificateID(digest, JcaX509CertificateHolder(issuer.certificate), subject.certificate.serialNumber)
 		val certificates = (listOf(responder) + alongside).map { JcaX509CertificateHolder(it.certificate) }
 		val contentSigner = JcaContentSignerBuilder("SHA256withRSA").build(responder.privateKey)
 		val response = BasicOCSPRespBuilder(RespID(certificates.first().subject))
-			.addResponse(id, status, day(0), day(30))
+			.addResponse(id, status, asOf, day(30))
 			.build(contentSigner, certificates.takeUnless { bare }?.toTypedArray(), made)
 		return OCSPRespBuilder().build(OCSPRespBuilder.SUCCESSFUL, response).encoded
 	}
@@ -406,13 +432,56 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 	/** [document] with a document timestamp by [tsa] that says it was made [age] days ago. */
 	fun stamped(document: ByteArray, tsa: TestPki.Leaf, age: Int = 10): ByteArray =
 		LocalTestTsa.start(tsa.p12, password, genTime = { day(-age) }).use { server ->
-			val service = PAdESService(lenientVerifier()).apply {
-				setPdfObjFactory(PdfBoxNativeObjectFactory())
-				setTspSource(OnlineTSPSource(server.url).apply { setDataLoader(TimestampDataLoader()) })
-			}
-			service.timestamp(InMemoryDocument(document), PAdESTimestampParameters())
-				.openStream().use { it.readBytes() }
+			timestamped(document, OnlineTSPSource(server.url).apply { setDataLoader(TimestampDataLoader()) })
 		}
+
+	/**
+	 * [document] with a document timestamp that says it was made at [made], signed with the key of [owner],
+	 * whatever its certificate is for. The maker of a document can write such a timestamp, while [stamped] asks a
+	 * timestamp authority, which works with no other certificate than one for timestamps.
+	 */
+	fun stampedByAnyone(document: ByteArray, owner: TestPki.Leaf, made: Date): ByteArray =
+		timestamped(document, object : TSPSource {
+			override fun getTimeStampResponse(algorithm: DigestAlgorithm, digest: ByteArray): TimestampBinary {
+				val imprint = MessageImprint(AlgorithmIdentifier(ASN1ObjectIdentifier(algorithm.oid)), digest)
+				return TimestampBinary(tokenOf(owner, imprint, made))
+			}
+		})
+
+	/**
+	 * The timestamp token over [imprint] that says it was made at [made], signed with the key of [owner] at that time,
+	 * since a token that was signed after the certificate of [owner] expired counts as broken.
+	 */
+	private fun tokenOf(owner: TestPki.Leaf, imprint: MessageImprint, made: Date): ByteArray {
+		val info = TSTInfo(
+			ASN1ObjectIdentifier("1.3.6.1.4.1.99999.1"), imprint, ASN1Integer(System.nanoTime()),
+			ASN1GeneralizedTime(made), null, null, null, null, null,
+		)
+		val hash = MessageDigest.getInstance("SHA-256").digest(owner.certificate.encoded)
+		val named = DERSet(SigningCertificateV2(ESSCertIDv2(hash)))
+		val attributes = AttributeTable(Attribute(PKCSObjectIdentifiers.id_aa_signingCertificateV2, named))
+			.add(CMSAttributes.signingTime, Time(made))
+		val chain = KeyStore.getInstance("PKCS12").apply { load(owner.p12.inputStream(), password.toCharArray()) }
+			.getCertificateChain("key").map { it as X509Certificate }
+		return CMSSignedDataGenerator().apply {
+			addSignerInfoGenerator(
+				SignerInfoGeneratorBuilder(JcaDigestCalculatorProviderBuilder().build())
+					.setSignedAttributeGenerator(DefaultSignedAttributeTableGenerator(attributes))
+					.build(
+						JcaContentSignerBuilder("SHA256withRSA").build(owner.privateKey),
+						JcaX509CertificateHolder(owner.certificate),
+					)
+			)
+			addCertificates(JcaCertStore(chain))
+		}.generate(CMSProcessableByteArray(PKCSObjectIdentifiers.id_ct_TSTInfo, info.encoded), true).encoded
+	}
+
+	/** [document] with a document timestamp that [source] gives. */
+	private fun timestamped(document: ByteArray, source: TSPSource): ByteArray =
+		PAdESService(lenientVerifier()).apply {
+			setPdfObjFactory(PdfBoxNativeObjectFactory())
+			setTspSource(source)
+		}.timestamp(InMemoryDocument(document), PAdESTimestampParameters()).openStream().use { it.readBytes() }
 
 	/** A trust store that holds [trusted], each as the given type. */
 	private suspend fun storeOf(trusted: Array<out Pair<TestPki.Leaf, TrustedCertificateType>>): FileTrustStore {
@@ -444,7 +513,8 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 	}
 
 	/**
-	 * The report on [pdf] when the trust store holds [trusted], each as the given type.
+	 * The report on [pdf] when the trust store holds [trusted], each as the given type. It downloads revocation data
+	 * only when it is [online].
 	 *
 	 * It fails where an OCSP answer counted while DSS looked for revocation data and not in the verdict, or
 	 * the other way round (see [ResponderDecisions]).
@@ -454,8 +524,10 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 		vararg trusted: Pair<TestPki.Leaf, TrustedCertificateType>,
 		services: DssServiceFactory = factory,
 		policy: String? = null,
+		online: Boolean = true,
 	): ValidationReport {
-		val config = ResolvedConfig.resolve(GlobalConfig(validation = ValidationConfig(useEuLotl = false)), null, null)
+		val wanted = ValidationConfig(useEuLotl = false, checkRevocation = online)
+		val config = ResolvedConfig.resolve(GlobalConfig(validation = wanted), null, null)
 		val decisions = ResponderDecisions(trusted.map { (leaf, type) -> CertificateToken(leaf.certificate) to type })
 		val listening = spyk(factory) {
 			every { buildValidationCertificateVerifier(any(), any(), any()) } answers {
@@ -472,6 +544,9 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 			resolvedConfig = config.shouldBeRight(),
 		)
 		return decisions.compareDuring { repository.validateDocument(parameters) }.shouldBeRight()
-			.also { comparedAnswers += decisions.compared }
+			.also {
+				comparedAnswers += decisions.compared
+				rounds = decisions.rounds
+			}
 	}
 }

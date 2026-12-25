@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.data.service
 
 import cz.pizavo.omnisign.data.repository.TrustedListRefreshSignal
 import cz.pizavo.omnisign.domain.model.config.TrustedSourceId
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.trust.TrustedListLoadProgress
 import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
 import cz.pizavo.omnisign.domain.port.TrustedListRefreshPort
@@ -30,6 +31,8 @@ class DssTrustedListRefreshAdapter(
 	override val lastFailure: StateFlow<TrustedListRefreshFailure?> get() = signal.lastFailure
 
 	override val undownloadedLists: StateFlow<List<String>> get() = signal.undownloadedLists
+
+	override val unusableLists: StateFlow<List<LocalizableText>> get() = signal.unusableLists
 
 	override suspend fun refreshNow() = scheduler.refreshNow()
 }

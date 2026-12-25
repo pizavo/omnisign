@@ -130,6 +130,7 @@ class ProfileViewModel(
                         globalDisabledHashAlgorithms = appConfig.global.disabledHashAlgorithms,
                         globalDisabledEncryptionAlgorithms = appConfig.global.disabledEncryptionAlgorithms,
                         globalSignatureLevel = appConfig.global.defaultSignatureLevel,
+                        globalTrustedLists = appConfig.global.validation.customTrustedLists,
                     )
                 }
             },
@@ -245,10 +246,13 @@ class ProfileViewModel(
                 },
                 ifRight = { profile ->
                     val hasStored = withContext(ioDispatcher) { hasStoredTsaPassword(profile) }
-                    val trustedCerts = trustStore?.list(TrustScope.Profile(name))
-                        ?.fold(ifLeft = { emptyList() }, ifRight = { it }).orEmpty()
+                    val listed = trustStore?.list(TrustScope.Profile(name))
+                    val trustedCerts = listed?.getOrNull().orEmpty()
                     val editState = ProfileEditState.from(profile, hasStored, trustedCertificates = trustedCerts)
-                        .copy(trustedCertsAvailable = trustStore != null)
+                        .copy(
+                            trustedCertsAvailable = trustStore != null,
+                            trustedCertsReadError = listed?.leftOrNull()?.localizableText(),
+                        )
                     _initialEditState.value = editState
                     _state.update {
                         it.copy(

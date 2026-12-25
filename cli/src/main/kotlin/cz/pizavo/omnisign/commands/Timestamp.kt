@@ -111,7 +111,9 @@ class Timestamp : CliktCommand(name = "timestamp"), KoinComponent {
 		}
 		
 		val parameters = ArchivingParameters(
-			inputBytes = inputFile.readDocument(),
+			inputBytes = readDocument(inputFile, output.json) { error ->
+				cliJson.encodeToString(JsonExtensionResult(success = false, error = error))
+			},
 			inputName = inputFile.fileName.toString(),
 			targetLevel = targetLevel,
 			resolvedConfig = resolvedConfig

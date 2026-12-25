@@ -41,7 +41,8 @@ internal actual fun readUiPreferences(): UiPreferences = try {
  * JVM implementation — writes the chrome preferences to `preferences/ui.json`. The
  * [UiPreferences.format] field is `@Transient`, so it is never serialized here.
  */
-internal actual fun writeUiPreferences(preferences: UiPreferences) = writeUiPreferences(preferences, uiPreferencesPath)
+internal actual fun writeUiPreferences(preferences: UiPreferences): Boolean =
+	writeUiPreferences(preferences, uiPreferencesPath)
 
 /**
  * [writeUiPreferences] into the file at [path] instead of `preferences/ui.json`, which lets the specs write
@@ -50,14 +51,17 @@ internal actual fun writeUiPreferences(preferences: UiPreferences) = writeUiPref
  * The file is replaced in one step ([replaceFileContents]), which creates the directory it needs, so a write
  * cut short, by a full disk for example, leaves the preferences it held before rather than a truncated file
  * that would load as the defaults. A write that fails is logged as a warning.
+ *
+ * @return Whether the preferences were written.
  */
-internal fun writeUiPreferences(preferences: UiPreferences, path: Path) {
+internal fun writeUiPreferences(preferences: UiPreferences, path: Path): Boolean =
 	try {
 		replaceFileContents(path, json.encodeToString(UiPreferences.serializer(), preferences).encodeToByteArray())
+		true
 	} catch (e: Exception) {
 		logger.warn(e) { "Failed to save UI preferences to $path" }
+		false
 	}
-}
 
 /** JVM implementation — delegates to the shared `preferences/format.json` store. */
 internal actual fun readFormatPreference(): DateFormat? = loadFormatPreferencesOrNull()?.dateFormat
@@ -66,8 +70,7 @@ internal actual fun readFormatPreference(): DateFormat? = loadFormatPreferencesO
  * JVM implementation — delegates to the shared `preferences/format.json` store, and logs a warning
  * when the store cannot save the format, as [writeUiPreferences] does for the other preferences.
  */
-internal actual fun writeFormatPreference(dateFormat: DateFormat) {
-	saveFormatPreferences(FormatPreferences(dateFormat)).onLeft { error ->
-		logger.warn(error.cause) { error.message }
-	}
-}
+internal actual fun writeFormatPreference(dateFormat: DateFormat): Boolean =
+	saveFormatPreferences(FormatPreferences(dateFormat))
+		.onLeft { error -> logger.warn(error.cause) { error.message } }
+		.isRight()

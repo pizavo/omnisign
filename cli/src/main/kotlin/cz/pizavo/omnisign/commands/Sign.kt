@@ -215,7 +215,9 @@ class Sign : CliktCommand(name = "sign"), KoinComponent {
 		}
 		val signatureLevel = if (noTimestamp) SignatureLevel.PADES_BASELINE_B else resolvedConfig.signatureLevel
 		val parameters = SigningParameters(
-			inputBytes = inputFile.readDocument(),
+			inputBytes = readDocument(inputFile, output.json) { error ->
+				cliJson.encodeToString(JsonSigningResult(success = false, error = error))
+			},
 			inputName = inputFile.fileName.toString(),
 			certificateAlias = certificate,
 			keystoreFile = keystore?.toAbsolutePath()?.toString(),

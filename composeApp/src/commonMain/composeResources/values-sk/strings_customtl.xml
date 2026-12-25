@@ -14,4 +14,6 @@
 	<string name="customtl_browse_cert_description">Vyhľadať podpisový certifikát</string>
 	<string name="customtl_cert_path">Certifikát: %1$s</string>
 	<string name="customtl_remove_description">Odstrániť %1$s</string>
+	<string name="customtl_same_address">Z rovnakej adresy sa načítava aj: %1$s. Certifikáty z nej zostanú dôveryhodné, kým neodstránite všetky tieto zoznamy.</string>
+	<string name="customtl_global_list">%1$s (globálny)</string>
 </resources>

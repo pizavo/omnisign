@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.domain.port
 
 import cz.pizavo.omnisign.domain.model.config.TrustedSourceId
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.trust.TrustedListLoadProgress
 import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
 import kotlinx.coroutines.flow.StateFlow
@@ -61,13 +62,23 @@ interface TrustedListRefreshPort {
 	val undownloadedLists: StateFlow<List<String>>
 
 	/**
+	 * The warnings about the trusted lists that the last refresh of their source downloaded but could not
+	 * use though it refreshed the source, such as member-state lists of the EU LOTL whose signature could
+	 * not be verified or whose content is no trusted list, or empty when there are none. Each warning gives
+	 * one reason and names the lists it holds for, which supply no trust until a refresh can use them.
+	 * Shown where [undownloadedLists] are, and as little a cue to notify the user. Always empty on targets
+	 * without a DSS backend (web).
+	 */
+	val unusableLists: StateFlow<List<LocalizableText>>
+
+	/**
 	 * Trigger an immediate online refresh of every retained trusted source and
 	 * suspend until it completes. Safe to call repeatedly; concurrent callers
 	 * coalesce on the registry's per-entry locks.
 	 *
-	 * The outcome is also published through [lastRefreshAt], [lastFailure] and [undownloadedLists],
-	 * which may combine it with another refresh running at the same time; the returned value covers
-	 * this refresh alone.
+	 * The outcome is also published through [lastRefreshAt], [lastFailure], [undownloadedLists] and
+	 * [unusableLists], which may combine it with another refresh running at the same time; the returned
+	 * value covers this refresh alone.
 	 *
 	 * @return The sources this refresh could not refresh, or `null` when it refreshed every one
 	 *   of them.

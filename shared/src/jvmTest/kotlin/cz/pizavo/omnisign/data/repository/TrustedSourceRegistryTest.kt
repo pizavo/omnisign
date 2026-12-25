@@ -124,7 +124,9 @@ import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
  * from its cached copy, and says the list could not be refreshed. A start, a scheduled refresh or a
  * hard refresh that refreshes the EU LOTL's source but cannot download one of its lists names that
  * list as not downloaded without reporting a failure, a refresh that fails keeps naming it, and the
- * next refresh of the source that downloads it stops. A warm-up lets go of the sources the
+ * next refresh of the source that downloads it stops. One it downloads but cannot use is reported in the
+ * same way, with the reason, and logged at WARN once, unless a manual refresh, which shows it, found it.
+ * A warm-up lets go of the sources the
  * configuration no longer uses, the EU LOTL among them with the lists it named, and keeps those it
  * still uses without loading them again, and shutdown stops the refresh threads even once every
  * source has been let go of. These lists are compiled by
@@ -1309,6 +1311,85 @@ class TrustedSourceRegistryTest : FunSpec({
 		used shouldContainExactlyInAnyOrder listOf(CertificateToken(first), CertificateToken(second))
 		signal.undownloadedLists.value shouldBe listOf(secondFile.toURI().toString())
 		signal.lastFailure.value shouldBe null
+	}
+
+	/** The lines among [events] that say a list was downloaded but could not be used. */
+	fun unusableLines(events: List<ILoggingEvent>): List<ILoggingEvent> =
+		events.filter { it.formattedMessage.startsWith("Could not use ") }
+
+	test("a refresh names the EU LOTL's lists it downloaded but could not use, until a refresh of the source can") {
+		val signer = generateKeyPair()
+		val signerCertificate = selfSignedCertificate(signer, "TL Signer")
+		val otherSigner = generateKeyPair()
+		val good = generateSelfSignedCert()
+		val usableXml = signed(compiledList(good), signer, signerCertificate)
+		val usable = File(listDir, "used-member.xml").apply { writeText(usableXml) }
+		val unverified = File(listDir, "unverified-member.xml").apply {
+			writeText(
+				signed(
+					compiledList(generateSelfSignedCert()),
+					otherSigner,
+					selfSignedCertificate(otherSigner, "Another Signer"),
+				)
+			)
+		}
+		val unreadable = File(listDir, "unreadable-member.xml").apply {
+			writeText(signed("<notice><text>Moved</text></notice>", signer, signerCertificate))
+		}
+		val unusable = listOf(
+			unverifiedSignatureWarning(unverified.toURI().toString()),
+			unreadableContentWarning(unreadable.toURI().toString()),
+		)
+		val cacheDir = cacheDirNamed("unusable-members")
+		val signal = TrustedListRefreshSignal()
+		val registry =
+			euLotlStandIn(cacheDir, signerCertificate, usable, unverified, unreadable, signal = signal)
+
+		val events = eventsLoggedDuring {
+			registry.warmUp(useEuLotl = true, customTls = emptyList())
+			signal.unusableLists.value shouldBe unusable
+			ageCachedCopies(cacheDir, 5.hours)
+			registry.refreshAll()
+		}
+
+		signal.unusableLists.value shouldBe unusable
+		signal.undownloadedLists.value.shouldBeEmpty()
+		signal.lastFailure.value shouldBe null
+		certificatesUsed(registry, euLotlConfig) shouldBe listOf(CertificateToken(good))
+		unusableLines(events).map { it.level } shouldBe listOf(Level.WARN, Level.WARN, Level.DEBUG, Level.DEBUG)
+
+		listOf(usable, unverified, unreadable).forEach { it.delete() }
+		ageCachedCopies(cacheDir, 5.hours)
+		registry.refreshAll()
+		signal.lastFailure.value.shouldBeInstanceOf<TrustedListRefreshFailure.EuLotl>()
+		signal.unusableLists.value shouldBe unusable
+
+		listOf(usable, unverified, unreadable).forEach { it.writeText(usableXml) }
+		registry.refreshAll()
+		signal.unusableLists.value.shouldBeEmpty()
+	}
+
+	test("a hard refresh reports the EU LOTL's lists it could not use, and leaves saying so to who asked for it") {
+		val signer = generateKeyPair()
+		val signerCertificate = selfSignedCertificate(signer, "TL Signer")
+		val usable = File(listDir, "hard-used-member.xml").apply {
+			writeText(signed(compiledList(generateSelfSignedCert()), signer, signerCertificate))
+		}
+		val unverified = File(listDir, "hard-unverified-member.xml").apply {
+			writeText(compiledList(generateSelfSignedCert()))
+		}
+		val signal = TrustedListRefreshSignal()
+		val registry =
+			euLotlStandIn(cacheDirNamed("hard-unusable"), signerCertificate, usable, unverified, signal = signal)
+
+		val events = eventsLoggedDuring {
+			registry.warmUp(useEuLotl = true, customTls = emptyList(), beforeHardRefresh = true)
+			registry.forceRefreshAll() shouldBe null
+		}
+
+		signal.unusableLists.value shouldBe listOf(unverifiedSignatureWarning(unverified.toURI().toString()))
+		unusableLines(events).map { it.level } shouldBe listOf(Level.DEBUG, Level.DEBUG)
+		events.filter { it.level.isGreaterOrEqual(Level.WARN) }.shouldBeEmpty()
 	}
 
 	test("a warm-up lets go of a list the configuration no longer uses, so it is neither refreshed nor reported") {

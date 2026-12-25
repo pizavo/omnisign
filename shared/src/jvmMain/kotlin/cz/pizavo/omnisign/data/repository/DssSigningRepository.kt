@@ -329,6 +329,11 @@ class DssSigningRepository(
 						certIdNames,
 						if (fallsShort) SHORTFALL_SUPPRESSED_CATEGORIES else SIGNING_SUPPRESSED_CATEGORIES,
 						ownWarnings = expiryWarnings + tlWarnings + revocationDownloads.warnings(),
+						withoutIssuer = { certificates ->
+							holdersWithoutIssuer(certificates, verifier, signatureParams.certificateChain) {
+								certificatesIn(outputBytes, dssServiceFactory.buildPdfObjectFactory())
+							}
+						},
 					).let { if (fallsShort) it.withLevelShortfall(reachedLevel, effectiveLevel) else it }
 
 					SigningResult(
@@ -360,10 +365,12 @@ class DssSigningRepository(
 					details = details,
 					cause = e,
 				).left()
-			} else if (documentInputErrorDetector.isEncrypted(e)) {
+			} else if (documentInputErrorDetector.isEncrypted(e, parameters.inputBytes)) {
 				SigningError.pdfEncrypted(details = details, cause = e).left()
 			} else if (documentInputErrorDetector.isLocked(e)) {
 				SigningError.pdfLocked(details = details, cause = e).left()
+			} else if (documentInputErrorDetector.isDamaged(e, parameters.inputBytes)) {
+				SigningError.malformedDocument(details = details, cause = e).left()
 			} else if (signatureSpaceErrorDetector.isSignatureTooLarge(e)) {
 				SigningError.signatureTooLarge(details = details, cause = e).left()
 			} else {

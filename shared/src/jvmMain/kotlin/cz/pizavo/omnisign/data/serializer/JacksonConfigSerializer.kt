@@ -314,8 +314,8 @@ abstract class JacksonConfigSerializer(
 		shownName(key, text).let { if (it == LEFT_OUT_OF_URL) "[$it]" else ".$it" }
 
 	/**
-	 * The property names of [node] that are not blank. No configuration has a blank one, and Jackson
-	 * gives the text an XML element holds beside its child elements an empty name.
+	 * The property names of [node] that are not blank. No configuration has a blank one, and
+	 * [XmlConfigSerializer] gives the text an XML element holds beside its child elements a blank name.
 	 */
 	private fun namesOf(node: ObjectNode): List<String> =
 		node.propertyNames().filter { it.isNotBlank() }

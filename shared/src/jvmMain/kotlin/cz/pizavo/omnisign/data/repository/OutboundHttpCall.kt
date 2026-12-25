@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.repository
 
+import cz.pizavo.omnisign.domain.model.value.byteSizeText
 import eu.europa.esig.dss.service.http.proxy.ProxyConfig
 import org.apache.hc.client5.http.HttpRoute
 import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase
@@ -13,14 +14,16 @@ import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManager
 import org.apache.hc.client5.http.io.HttpClientConnectionManager
 import org.apache.hc.client5.http.routing.RoutingSupport
 import org.apache.hc.core5.http.ClassicHttpResponse
+import org.apache.hc.core5.http.HttpEntity
 import org.apache.hc.core5.http.io.entity.ByteArrayEntity
-import org.apache.hc.core5.http.io.entity.EntityUtils
 import org.apache.hc.core5.util.TimeValue
 import org.apache.hc.core5.util.Timeout
 import java.io.IOException
 import java.net.ProxySelector
 import java.net.SocketTimeoutException
 import java.net.URI
+import java.util.concurrent.TimeoutException
+import kotlin.time.Duration
 
 /** What [URI] refuses in a URL although servers take it: some ASCII characters, and a `%` that starts no escape. */
 private val REFUSED_IN_URI = Regex("""[ "<>\\^`{|}]|%(?![0-9A-Fa-f]{2})""")
@@ -42,12 +45,14 @@ private fun String.toUri(): URI {
  * @param proxy The proxy the configuration sets, or `null` for the one [proxySelector] names.
  * @param loginGuard Withholds a login the proxy has refused.
  * @param proxySelector The selector that names the proxy when [proxy] is `null`.
+ * @param maxBodyBytes The most the body of the answer may hold.
  */
 class OutboundHttpCall internal constructor(
 	private val request: OutboundHttpRequest,
 	private val proxy: ProxyConfig?,
 	loginGuard: ProxyLoginGuard,
 	proxySelector: () -> ProxySelector?,
+	private val maxBodyBytes: Int = MAX_BODY_BYTES,
 ) {
 	private val uri = request.url.toUri()
 
@@ -64,7 +69,8 @@ class OutboundHttpCall internal constructor(
 
 	/**
 	 * Send the request and wait for the whole answer, for as long as the timeouts of the request allow. A server that
-	 * keeps sending a little at a time can hold the answer up for longer; [cancel] ends that too.
+	 * keeps sending a little at a time can hold the answer up for longer; a limit for the whole, or [cancel], ends that
+	 * too. The answer is held in memory, so one whose body is larger than [maxBodyBytes] is given up.
 	 *
 	 * @return The server's answer, whatever its status.
 	 * @throws OutboundProxyException When the request did not get through its proxy, or would have shown it a request
@@ -76,6 +82,23 @@ class OutboundHttpCall internal constructor(
 		loader.send()
 	} catch (e: IOException) {
 		throw e.proxyFailure()?.let { OutboundProxyException(it, e) } ?: e
+	}
+
+	/**
+	 * Send the request as the other [execute] does, on a thread of its own, and [cancel] it when the whole answer has
+	 * not come within [limit].
+	 *
+	 * @throws OutboundProxyException As the other does, and when the request still waited for its proxy at the end.
+	 * @throws SocketTimeoutException When the limit has passed, or a timeout of the request.
+	 */
+	@Throws(IOException::class)
+	fun execute(limit: Duration): OutboundHttpResponse {
+		var blamed: OutboundProxyException? = null
+		return try {
+			downloadWithin(limit, "omnisign-outbound-call", abort = { blamed = cancel() }) { execute() }
+		} catch (_: TimeoutException) {
+			throw blamed ?: SocketTimeoutException("The answer was not complete within $limit")
+		}
 	}
 
 	/**
@@ -146,8 +169,22 @@ class OutboundHttpCall internal constructor(
 			status = response.code,
 			reason = response.reasonPhrase.orEmpty(),
 			headers = response.headers.map { it.name to it.value.orEmpty() },
-			body = response.entity?.let(EntityUtils::toByteArray) ?: ByteArray(0),
+			body = response.entity?.let(::readWhole) ?: ByteArray(0),
 		)
+
+		/**
+		 * What [body] holds. For one that is too large the request is cancelled, because the client would read the
+		 * rest of it, however long that is, to close it.
+		 */
+		private fun readWhole(body: HttpEntity): ByteArray {
+			val content = body.content ?: return ByteArray(0)
+			val bytes = content.readNBytes(maxBodyBytes + 1)
+			if (bytes.size > maxBodyBytes) {
+				message.cancel()
+				throw IOException("The answer is larger than ${byteSizeText(maxBodyBytes.toLong())}")
+			}
+			return bytes
+		}
 
 		/**
 		 * The client every [ProxyAuthDataLoader] builds, which sends the request once, to the letter: without
@@ -178,5 +215,13 @@ class OutboundHttpCall internal constructor(
 					.build()
 			)
 		}
+	}
+
+	companion object {
+		/**
+		 * The most the body of an answer may hold unless told otherwise, 4 MiB: many times what an identity provider
+		 * sends, whose JSON documents these answers are.
+		 */
+		const val MAX_BODY_BYTES = 4 * 1024 * 1024
 	}
 }

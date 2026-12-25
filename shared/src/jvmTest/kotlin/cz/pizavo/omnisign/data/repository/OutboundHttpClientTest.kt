@@ -46,8 +46,9 @@ import kotlin.time.measureTime
 
 /**
  * Verifies that an [OutboundHttpClient] sends a request through the proxy by the rules of the DSS loaders, takes an
- * answer from the server alone, shows the proxy nothing of an `http` request, sends nothing twice, and says when it
- * was the proxy that failed.
+ * answer from the server alone, shows the proxy nothing of an `http` request, sends nothing twice, says when it was
+ * the proxy that failed, ends a request once the time for the whole of it has passed, and gives up an answer that
+ * is too large.
  *
  * The proxy is a [FakeTunnelProxy] on the loopback interface, which stands for every server behind it too. The names
  * end in `.test`, which no DNS server knows, so nothing leaves the machine.
@@ -89,6 +90,10 @@ class OutboundHttpClientTest : FunSpec({
 		responseTimeoutMillis = PATIENCE_MS,
 		followsRedirects = followsRedirects,
 	)
+
+	/** A call for [url] that takes no answer whose body holds more than [MAX_BODY] bytes. */
+	fun callWithSmallLimit(url: String) =
+		OutboundHttpCall(get(url), null, ProxyLoginGuard(), { null }, maxBodyBytes = MAX_BODY)
 
 	/** What [work] gives or fails with, within [LIMIT_SECONDS]. */
 	fun <T> limited(work: () -> T): T = try {
@@ -454,6 +459,88 @@ class OutboundHttpClientTest : FunSpec({
 			linesAt(proxy) shouldNotContain "in the tunnel: POST /token?tenant=a%2Fb HTTP/1.1"
 		}
 	}
+
+	test("takes an answer of the largest size there may be, and gives up a larger one") {
+		listOf(MAX_BODY to true, MAX_BODY + 1 to false).forEach { (size, isTaken) ->
+			withClue(size) {
+				ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
+					val sent = CompletableFuture.supplyAsync {
+						server.accept().use { connection ->
+							runCatching {
+								val answer = connection.getOutputStream()
+								answer.write("HTTP/1.1 200 OK\r\nContent-Length: $size\r\n\r\n".encodeToByteArray())
+								answer.write(ByteArray(size))
+								waitForTheClientToClose(connection)
+							}
+						}
+					}
+					val call = callWithSmallLimit("http://127.0.0.1:${server.localPort}/keys")
+
+					val outcome = runCatching { call.answer().body.size }
+
+					if (isTaken) outcome.getOrThrow() shouldBe size
+					else outcome.exceptionOrNull().shouldBeInstanceOf<IOException>()
+						.message shouldBe "The answer is larger than 1 KB"
+					sent.get(LIMIT_SECONDS, TimeUnit.SECONDS)
+				}
+			}
+		}
+	}
+
+	test("does not read the rest of an answer that is too large, for which it would have to wait") {
+		ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
+			val sent = CompletableFuture.supplyAsync { server.accept().use { sendUnfinishedAnswer(it) } }
+			val call = callWithSmallLimit("http://127.0.0.1:${server.localPort}/keys")
+
+			measureTime {
+				shouldThrow<IOException> { call.answer() }.message shouldBe "The answer is larger than 1 KB"
+			}.inWholeMilliseconds shouldBeLessThan PATIENCE_MS / 2L
+
+			sent.get(LIMIT_SECONDS, TimeUnit.SECONDS)
+		}
+	}
+
+	test("a limit for the whole ends a request whose answer comes a byte at a time, and closes its connection") {
+		val answers = mapOf(
+			"headers" to "HTTP/1.1 200 OK\r\nX-Slow: ",
+			"body" to "HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n",
+		)
+		answers.forEach { (slowPart, beginning) ->
+			withClue(slowPart) {
+				ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
+					val closed = CompletableFuture.supplyAsync { server.accept().use { dripAfter(beginning, it) } }
+					val call = client(proxy = null).newCall(get("http://127.0.0.1:${server.localPort}/keys"))
+
+					shouldThrow<SocketTimeoutException> { limited { call.execute(SHORT_MS.milliseconds) } }
+						.message shouldBe "The answer was not complete within ${SHORT_MS}ms"
+
+					closed.get(LIMIT_SECONDS, TimeUnit.SECONDS) shouldBe true
+				}
+			}
+		}
+	}
+
+	test("a limit for the whole blames a proxy that has not answered by then") {
+		FakeTunnelProxy(listOf(null), isSilent = true).use { proxy ->
+			val call = client(settings(proxy)).newCall(post())
+
+			shouldThrow<OutboundProxyException> { limited { call.execute(SHORT_MS.milliseconds) } }
+				.message shouldBe "The proxy ${proxy.host}:${proxy.port} did not answer in time when it was asked " +
+					"for a connection to idp.test:443"
+		}
+	}
+
+	test("a limit for the whole that is not reached changes neither the answer nor the failure") {
+		FakeTunnelProxy(listOf(null)).use { proxy ->
+			val limit = PATIENCE_MS.milliseconds
+
+			limited { client(settings(proxy)).newCall(post()).execute(limit) }.body.decodeToString() shouldBe
+					client(settings(proxy)).newCall(post()).answer().body.decodeToString()
+			shouldThrow<OutboundProxyException> {
+				limited { client(settings(proxy)).newCall(post("http://idp.test/token")).execute(limit) }
+			}
+		}
+	}
 }) {
 	companion object {
 		/** What a request asks for. */
@@ -467,9 +554,41 @@ class OutboundHttpClientTest : FunSpec({
 
 		/** A timeout for a request that is to run into it, in milliseconds. */
 		private const val SHORT_MS = 500
+		/** The pause between two bytes of an answer that comes a byte at a time, in milliseconds. */
+		private const val DRIP_MS = 20
+
+		/** The most an answer may hold where a test sets that, small because HttpClient logs every byte here. */
+		private const val MAX_BODY = 1024
 
 		/** How long a request may take at most. */
 		private const val LIMIT_SECONDS = 20L
+
+		/**
+		 * Answer on [connection] with [beginning] and then a byte at a time.
+		 *
+		 * @return Whether the client closed the connection before [PATIENCE_MS] had passed.
+		 */
+		private fun dripAfter(beginning: String, connection: Socket): Boolean = runCatching {
+			val answer = connection.getOutputStream()
+			answer.write(beginning.encodeToByteArray())
+			repeat(PATIENCE_MS / DRIP_MS) {
+				Thread.sleep(DRIP_MS.toLong())
+				answer.write('x'.code)
+			}
+		}.isFailure
+
+		/**
+		 * Answer on [connection] with a piece of a body that is larger than [MAX_BODY], and keep back the rest until
+		 * the client closes the connection.
+		 */
+		private fun sendUnfinishedAnswer(connection: Socket) {
+			val size = 2 * MAX_BODY
+			runCatching {
+				val beginning = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n${size.toString(16)}\r\n"
+				connection.getOutputStream().write(beginning.encodeToByteArray() + ByteArray(size))
+				waitForTheClientToClose(connection)
+			}
+		}
 
 		/** Take what the client sends on [connection] and never answer, until the client closes it. */
 		private fun waitForTheClientToClose(connection: Socket) {

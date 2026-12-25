@@ -93,6 +93,16 @@ class VerdictUnderTrustPolicyTest : FunSpec({
 		).rejectedTimestamps() shouldBe setOf("a", "d")
 	}
 
+	test("the passed timestamps are those of the signatures and of the document that nothing speaks against") {
+		val failed = timestamp("c", ValidationIndication.TOTAL_FAILED)
+		val doubted = timestamp("d", ValidationIndication.INDETERMINATE)
+
+		report(
+			signatures = listOf(signature("s", timestamps = listOf(timestamp("a", rejected = true), timestamp("b")))),
+			timestamps = listOf(failed, doubted, timestamp("e")),
+		).passedTimestamps() shouldBe setOf("b", "e")
+	}
+
 	test("a signature the rejected timestamp alone proved takes the stricter result and says why first") {
 		val first = report(listOf(signature("a"), signature("b")))
 		val rerun = report(listOf(signature("b"), signature("a", undetermined, "NO_POE", errors = arrayOf("Expired"))))

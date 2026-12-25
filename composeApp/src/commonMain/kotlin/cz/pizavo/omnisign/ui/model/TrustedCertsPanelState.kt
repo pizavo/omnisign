@@ -14,8 +14,10 @@ import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
  *
  * @property profileName Name of the active profile, or `null` when no profile is active or, as
  *   [configError] tells, it is not known which one is.
- * @property profileCertificates Certificates referenced by the active profile scope.
- * @property globalCertificates Certificates referenced by the global scope.
+ * @property profileCertificates Certificates referenced by the active profile scope, or `null` when they
+ *   could not be read, as [error] tells, so that the panel does not say that there are none.
+ * @property globalCertificates Certificates referenced by the global scope, or `null` when they could not
+ *   be read, as [error] tells.
  * @property available Whether a [cz.pizavo.omnisign.domain.repository.TrustStore] is bound: the
  *   desktop's own, or on the web the server's, read through a read-only remote store. `false` only
  *   where neither is bound, where the panel shows an explanatory message instead of the lists.
@@ -30,8 +32,8 @@ import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
  */
 data class TrustedCertsPanelState(
     val profileName: String? = null,
-    val profileCertificates: List<TrustedCertificate> = emptyList(),
-    val globalCertificates: List<TrustedCertificate> = emptyList(),
+    val profileCertificates: List<TrustedCertificate>? = emptyList(),
+    val globalCertificates: List<TrustedCertificate>? = emptyList(),
     val available: Boolean = true,
     val readOnly: Boolean = false,
     val loading: Boolean = false,

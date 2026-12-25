@@ -1,6 +1,8 @@
 package cz.pizavo.omnisign.data.repository
 
 import cz.pizavo.omnisign.domain.model.config.TrustedSourceId
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContainExactly
@@ -13,7 +15,7 @@ import kotlin.time.Clock
  * Verifies the per-identity refcounting of [TrustedListRefreshSignal]: an id is
  * "running" while at least one refresh holds it, ids are independent, and the
  * last-refreshed and last-failure stamps are published independently, as are the lists a
- * refreshed source could not download.
+ * refreshed source could not download and the warnings about those it could not use.
  */
 class TrustedListRefreshSignalTest : FunSpec({
 
@@ -93,6 +95,20 @@ class TrustedListRefreshSignalTest : FunSpec({
 
 		signal.reportUndownloadedLists(emptyList())
 		signal.undownloadedLists.value.shouldBeEmpty()
+		signal.lastFailure.value shouldBe null
+	}
+
+	test("reportUnusableLists replaces the warnings published before, without reporting a failure") {
+		val signal = TrustedListRefreshSignal()
+		val warning =
+			LocalizableText.of(MessageKey.WARNING_TRUSTED_LIST_SIGNATURE_UNVERIFIED, "1 trusted list", "eidas.gov.ie")
+		signal.unusableLists.value.shouldBeEmpty()
+
+		signal.reportUnusableLists(listOf(warning))
+		signal.unusableLists.value shouldBe listOf(warning)
+
+		signal.reportUnusableLists(emptyList())
+		signal.unusableLists.value.shouldBeEmpty()
 		signal.lastFailure.value shouldBe null
 	}
 })

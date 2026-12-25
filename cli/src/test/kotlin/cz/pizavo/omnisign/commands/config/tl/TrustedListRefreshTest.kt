@@ -3,6 +3,8 @@ package cz.pizavo.omnisign.commands.config.tl
 import com.github.ajalt.clikt.testing.CliktCommandTestResult
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
 import cz.pizavo.omnisign.domain.model.trust.UnrefreshedTrustedList
 import cz.pizavo.omnisign.domain.port.TrustedListRefreshPort
@@ -29,7 +31,8 @@ import kotlin.time.Clock
  * Otherwise it names the lists that could not be refreshed, each with the reason, or says why the
  * refresh could not run, on stderr and exits with status 1. A list a refreshed list points to that
  * could not be downloaded, such as a member-state list of the EU LOTL, goes on being used from its last
- * downloaded copy, so the command names it in a warning on stderr and still exits with status 0.
+ * downloaded copy, so the command names it in a warning on stderr and still exits with status 0. One that
+ * was downloaded but cannot be used is named in the same way, with the reason.
  */
 class TrustedListRefreshTest : FunSpec({
 
@@ -49,6 +52,7 @@ class TrustedListRefreshTest : FunSpec({
 		clearMocks(port)
 		every { port.lastRefreshAt } returns MutableStateFlow(at)
 		every { port.undownloadedLists } returns MutableStateFlow(emptyList())
+		every { port.unusableLists } returns MutableStateFlow(emptyList())
 	}
 
 	/** The non-empty lines the command printed on stderr. */
@@ -157,6 +161,38 @@ class TrustedListRefreshTest : FunSpec({
 				"Validations use its last downloaded copy, if any.",
 			"❌ The trusted list 'Company TL' could not be refreshed: it was refused",
 		)
+	}
+
+	test("warns about the lists that were downloaded but cannot be used, with the reason, and exits zero") {
+		coEvery { port.refreshNow() } returns null
+		every { port.undownloadedLists } returns MutableStateFlow(listOf("eidas.gov.ie"))
+		every { port.unusableLists } returns MutableStateFlow(
+			listOf(
+				LocalizableText.of(
+					MessageKey.WARNING_TRUSTED_LIST_SIGNATURE_UNVERIFIED,
+					"2 trusted lists",
+					"tl.bnetza.de, www.gns.gov.pt",
+				),
+				LocalizableText.of(
+					MessageKey.WARNING_TRUSTED_LIST_CONTENT_UNREADABLE,
+					"1 trusted list",
+					"sede.minetur.gob.es",
+				),
+			),
+		)
+
+		val result = refresh()
+
+		result.statusCode shouldBe 0
+		result.errorLines() shouldBe listOf(
+			"⚠️ The trusted list at eidas.gov.ie could not be downloaded. " +
+				"Validations use its last downloaded copy, if any.",
+			"⚠️ Could not use 2 trusted lists (tl.bnetza.de, www.gns.gov.pt): the signature could not be " +
+				"verified, so none of the certificates listed there is trusted.",
+			"⚠️ Could not use 1 trusted list (sede.minetur.gob.es): the content could not be read as a " +
+				"trusted list, so none of the certificates listed there is trusted.",
+		)
+		result.stdout shouldContain "✅ Trusted lists refreshed at "
 	}
 
 	test("says why the refresh could not run and exits non-zero") {

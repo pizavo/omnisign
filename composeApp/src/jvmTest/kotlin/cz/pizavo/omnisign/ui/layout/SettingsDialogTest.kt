@@ -28,6 +28,8 @@ import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.lumo.LumoTheme
@@ -48,6 +50,7 @@ import kotlinx.coroutines.CompletableDeferred
 import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.action_save
 import omnisign.composeapp.generated.resources.customtl_build_button
+import omnisign.composeapp.generated.resources.err_truststore_operation_failed
 import omnisign.composeapp.generated.resources.err_config_password_name_invalid
 import omnisign.composeapp.generated.resources.err_config_password_store_failed
 import omnisign.composeapp.generated.resources.hint_password_stored
@@ -77,8 +80,12 @@ import omnisign.composeapp.generated.resources.settingscat_custom_trusted_lists
 import omnisign.composeapp.generated.resources.settingscat_network
 import omnisign.composeapp.generated.resources.trustedcerts_cd_add
 import omnisign.composeapp.generated.resources.trustedcerts_cd_undo_removal
+import omnisign.composeapp.generated.resources.trustedcerts_empty
 import omnisign.composeapp.generated.resources.trustedcerts_label_certificate_file
+import omnisign.composeapp.generated.resources.warning_affected_trusted_lists
 import omnisign.composeapp.generated.resources.warning_timestamp_password_in_clear
+import omnisign.composeapp.generated.resources.warning_tl_content_unreadable
+import omnisign.composeapp.generated.resources.warning_tl_signature_unverified
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 import java.io.IOException
@@ -107,14 +114,16 @@ class SettingsDialogTest : FunSpec({
 
 	/**
 	 * Show [SettingsDialog] on [category], with the configuration the server's when [readOnly], as the web app
-	 * shows it, the trusted lists last refreshed at [lastRefreshAt] and the lists that refresh could not
-	 * download at [notDownloaded], and run [check] on it. The settings shown are [state].
+	 * shows it, the trusted lists last refreshed at [lastRefreshAt], the lists that refresh could not
+	 * download at [notDownloaded] and the warnings about those it could not use in [notUsable], and run
+	 * [check] on it. The settings shown are [state].
 	 */
 	fun showSettings(
 		category: SettingsCategory,
 		readOnly: Boolean,
 		lastRefreshAt: Instant? = null,
 		notDownloaded: List<String> = emptyList(),
+		notUsable: List<LocalizableText> = emptyList(),
 		state: GlobalConfigEditState = GlobalConfigEditState(),
 		check: ComposeUiTest.() -> Unit,
 	) {
@@ -131,6 +140,7 @@ class SettingsDialogTest : FunSpec({
 							initialCategory = category,
 							trustedListLastRefreshAt = lastRefreshAt,
 							trustedListsNotDownloaded = notDownloaded,
+							trustedListsNotUsable = notUsable,
 							backupEnabled = true,
 							readOnly = readOnly,
 						)
@@ -297,6 +307,34 @@ class SettingsDialogTest : FunSpec({
 		}
 	}
 
+	test("the trusted lists the last refresh could not use are named below it, each with the reason") {
+		val two = getPluralString(Res.plurals.warning_affected_trusted_lists, 2, 2)
+		val one = getPluralString(Res.plurals.warning_affected_trusted_lists, 1, 1)
+		val unverified = getString(Res.string.warning_tl_signature_unverified, two, "tl.bnetza.de, www.gns.gov.pt")
+		val unreadable = getString(Res.string.warning_tl_content_unreadable, one, "sede.minetur.gob.es")
+
+		showSettings(
+			SettingsCategory.ValidationPolicy,
+			readOnly = false,
+			lastRefreshAt = Instant.fromEpochSeconds(0),
+			notUsable = listOf(
+				LocalizableText.of(
+					MessageKey.WARNING_TRUSTED_LIST_SIGNATURE_UNVERIFIED,
+					"2 trusted lists",
+					"tl.bnetza.de, www.gns.gov.pt",
+				),
+				LocalizableText.of(
+					MessageKey.WARNING_TRUSTED_LIST_CONTENT_UNREADABLE,
+					"1 trusted list",
+					"sede.minetur.gob.es",
+				),
+			),
+		) {
+			onNodeWithText(unverified).assertExists()
+			onNodeWithText(unreadable).assertExists()
+		}
+	}
+
 	test("a configuration the server owns is described and offered in Backup for export alone") {
 		val described = getString(Res.string.settingscat_config_backup_desc_server)
 		val export = getString(Res.string.settings_backup_export_description)
@@ -344,6 +382,25 @@ class SettingsDialogTest : FunSpec({
 		showSettings(SettingsCategory.ConfigBackup, readOnly = false) {
 			onAllNodesWithText(importAndExport).fetchSemanticsNodes() shouldHaveSize 2
 			onAllNodesWithText(export).fetchSemanticsNodes().shouldBeEmpty()
+		}
+	}
+
+	test("trusted certificates that cannot be read are reported in place of the list, not as none") {
+		val none = getString(Res.string.trustedcerts_empty)
+		val failure = getString(Res.string.err_truststore_operation_failed)
+		val unread = GlobalConfigEditState(
+			trustedCertsReadError = LocalizableText.of(MessageKey.TRUSTSTORE_OPERATION_FAILED),
+		)
+
+		for (readOnly in listOf(false, true)) {
+			showSettings(SettingsCategory.TrustedCertificates, readOnly, state = unread) {
+				onNodeWithText(failure).assertExists()
+				onNodeWithText(none).assertDoesNotExist()
+			}
+			showSettings(SettingsCategory.TrustedCertificates, readOnly) {
+				onNodeWithText(failure).assertDoesNotExist()
+				onNodeWithText(none).assertExists()
+			}
 		}
 	}
 

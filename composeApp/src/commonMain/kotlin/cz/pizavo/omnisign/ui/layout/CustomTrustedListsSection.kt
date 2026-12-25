@@ -18,6 +18,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.dp
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
+import cz.pizavo.omnisign.domain.model.config.sharingAddressOf
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.lumo.components.Button
 import cz.pizavo.omnisign.lumo.components.ButtonVariant
@@ -51,6 +52,10 @@ import org.jetbrains.compose.resources.stringResource
  * The component is agnostic of storage scope — callers wire it into the global settings
  * dialog or a profile edit panel.
  *
+ * An entry that is loaded from the same address as another one names that one, because removing
+ * only one of them changes nothing. The web app leaves this out: the server shows its addresses
+ * without their queries, so two of them may only look the same, and nobody can remove one there.
+ *
  * @param trustedLists The current list of custom trusted list sources to display.
  * @param onAdd Called with a newly constructed [CustomTrustedListConfig] to append.
  * @param onRemove Called with the index of the entry to remove.
@@ -60,6 +65,8 @@ import org.jetbrains.compose.resources.stringResource
  * @param onBuild Called when the user clicks "Build Custom TL", with [onAdd], through which the Trusted
  *   List builder adds the list it compiles to these lists, as the add form does. When `null` the
  *   button is hidden (e.g., on Wasm where the compiler is unavailable).
+ * @param globalLists The global lists that a profile with [trustedLists] takes over, or none when
+ *   these are the global lists.
  */
 @Composable
 fun CustomTrustedListsSection(
@@ -70,6 +77,7 @@ fun CustomTrustedListsSection(
 	onClearError: () -> Unit = {},
 	onError: (String) -> Unit = {},
 	onBuild: ((register: (CustomTrustedListConfig) -> Unit) -> Unit)? = null,
+	globalLists: List<CustomTrustedListConfig> = emptyList(),
 ) {
 	if (trustedLists.isEmpty()) {
 		Text(
@@ -81,6 +89,7 @@ fun CustomTrustedListsSection(
 		trustedLists.forEachIndexed { index, tl ->
 			TrustedListRow(
 				trustedList = tl,
+				others = if (isWebPlatform()) emptyList() else namesAtAddressOf(tl, trustedLists, globalLists),
 				onRemove = { onRemove(index) },
 			)
 			if (index < trustedLists.lastIndex) {
@@ -110,15 +119,27 @@ fun CustomTrustedListsSection(
 	}
 }
 
+/** The names of those of [trustedLists] and [globalLists] that are loaded from the address of [list] beside it. */
+@Composable
+private fun namesAtAddressOf(
+	list: CustomTrustedListConfig,
+	trustedLists: List<CustomTrustedListConfig>,
+	globalLists: List<CustomTrustedListConfig>,
+): List<String> = trustedLists.sharingAddressOf(list).map { it.name } +
+	globalLists.sharingAddressOf(list, replacing = trustedLists)
+		.map { stringResource(Res.string.customtl_global_list, it.name) }
+
 /**
  * Single row displaying a registered custom trusted list with its source and a remove button.
  *
  * @param trustedList The trusted list entry to display.
+ * @param others The names of the other lists loaded from the same address, which a warning lists.
  * @param onRemove Callback invoked when the user clicks the remove button.
  */
 @Composable
 private fun TrustedListRow(
 	trustedList: CustomTrustedListConfig,
+	others: List<String>,
 	onRemove: () -> Unit,
 ) {
 	Row(
@@ -158,6 +179,9 @@ private fun TrustedListRow(
 					color = LumoTheme.colors.textSecondary,
 				)
 			}
+			if (others.isNotEmpty()) {
+				TrustedListWarning(stringResource(Res.string.customtl_same_address, others.joinToString()))
+			}
 		}
 		IconButton(
 			variant = IconButtonVariant.Ghost,
@@ -169,6 +193,27 @@ private fun TrustedListRow(
 				modifier = Modifier.size(16.dp),
 			)
 		}
+	}
+}
+
+/** A warning about a trusted list, or about the source of one, that says [text]. */
+@Composable
+private fun TrustedListWarning(text: String) {
+	Row(
+		verticalAlignment = Alignment.CenterVertically,
+		horizontalArrangement = Arrangement.spacedBy(4.dp),
+	) {
+		Icon(
+			painter = painterResource(Res.drawable.icon_alert_warning),
+			contentDescription = null,
+			tint = LumoTheme.colors.warning,
+			modifier = Modifier.size(14.dp),
+		)
+		Text(
+			text = text,
+			style = LumoTheme.typography.body2,
+			color = LumoTheme.colors.warning,
+		)
 	}
 }
 
@@ -254,22 +299,7 @@ private fun TrustedListAddForm(
 
 	if (sourceWarning) {
 		Spacer(modifier = Modifier.height(4.dp))
-		Row(
-			verticalAlignment = Alignment.CenterVertically,
-			horizontalArrangement = Arrangement.spacedBy(4.dp),
-		) {
-			Icon(
-				painter = painterResource(Res.drawable.icon_alert_warning),
-				contentDescription = null,
-				tint = LumoTheme.colors.warning,
-				modifier = Modifier.size(14.dp),
-			)
-			Text(
-				text = stringResource(Res.string.customtl_source_warning),
-				style = LumoTheme.typography.body2,
-				color = LumoTheme.colors.warning,
-			)
-		}
+		TrustedListWarning(stringResource(Res.string.customtl_source_warning))
 	}
 
 	Spacer(modifier = Modifier.height(8.dp))

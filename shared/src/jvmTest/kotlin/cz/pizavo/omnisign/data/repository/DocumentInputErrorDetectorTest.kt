@@ -15,6 +15,9 @@ import org.apache.pdfbox.Loader
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
 import org.apache.pdfbox.pdmodel.encryption.AccessPermission
+import org.apache.pdfbox.pdmodel.encryption.ProtectionPolicy
+import org.apache.pdfbox.pdmodel.encryption.PublicKeyProtectionPolicy
+import org.apache.pdfbox.pdmodel.encryption.PublicKeyRecipient
 import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -37,6 +40,25 @@ class DocumentInputErrorDetectorTest : FunSpec({
 	val damagedPdf = "%PDF-1.7\nno body".encodeToByteArray()
 	val text = "just some text, not a pdf".encodeToByteArray()
 
+	/** A one-page PDF encrypted under [policy]. */
+	fun encrypted(policy: ProtectionPolicy): ByteArray = PDDocument().use { document ->
+		document.addPage(PDPage())
+		document.protect(policy)
+		ByteArrayOutputStream().also { document.save(it) }.toByteArray()
+	}
+
+	val forPassword = encrypted(StandardProtectionPolicy("owner", "user", AccessPermission()))
+	val forCertificate = encrypted(
+		PublicKeyProtectionPolicy().apply {
+			addRecipient(
+				PublicKeyRecipient().apply {
+					x509 = LoopbackPki().use { it.root("Recipient").certificate }
+					permission = AccessPermission()
+				},
+			)
+		},
+	)
+
 	/** What PDFBox throws when it opens [bytes] without a password, or `null` when it can. */
 	fun openingFailure(bytes: ByteArray): Throwable? =
 		runCatching { Loader.loadPDF(bytes).close() }.exceptionOrNull()
@@ -50,16 +72,27 @@ class DocumentInputErrorDetectorTest : FunSpec({
 	}
 
 	test("flags the exception PDFBox itself throws for a PDF that needs a password as encrypted") {
-		val encrypted = PDDocument().use { document ->
-			document.addPage(PDPage())
-			document.protect(StandardProtectionPolicy("owner", "user", AccessPermission()))
-			ByteArrayOutputStream().also { document.save(it) }.toByteArray()
-		}
-		val failure = openingFailure(encrypted).shouldNotBeNull()
+		val failure = openingFailure(forPassword).shouldNotBeNull()
 
 		detector.isEncrypted(failure).shouldBeTrue()
 		detector.isEncrypted(IllegalStateException("inspection failed", failure)).shouldBeTrue()
 		detector.isEncrypted(openingFailure(damagedPdf).shouldNotBeNull()).shouldBeFalse()
+	}
+
+	test("flags a PDF encrypted for a certificate as encrypted, which only the document tells from a damaged one") {
+		val failure = openingFailure(forCertificate).shouldNotBeNull()
+
+		detector.isEncrypted(failure).shouldBeFalse()
+		detector.isEncrypted(failure, forCertificate).shouldBeTrue()
+		detector.isEncrypted(DSSException("cannot be read", failure), forCertificate).shouldBeTrue()
+		detector.isEncrypted(IllegalStateException("no trust store"), forCertificate).shouldBeFalse()
+	}
+
+	test("flags no other document as encrypted for an I/O error, be it sound, damaged, no PDF or under a password") {
+		listOf(soundPdf, damagedPdf, text, ByteArray(0), forPassword).forEach { bytes ->
+			detector.isEncrypted(IOException("disk full"), bytes).shouldBeFalse()
+		}
+		detector.isEncrypted(openingFailure(forPassword).shouldNotBeNull(), forPassword).shouldBeTrue()
 	}
 
 	test("flags an encrypted-document exception wrapped in a cause chain") {

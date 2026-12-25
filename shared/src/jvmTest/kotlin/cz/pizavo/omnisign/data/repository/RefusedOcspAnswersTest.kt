@@ -16,6 +16,9 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
+import io.mockk.verify
+import org.bouncycastle.asn1.x509.BasicConstraints
 
 /**
  * Verifies what [refusedOcspAnswers] and [restingOn] read from DSS's diagnostic data where no real document
@@ -100,6 +103,35 @@ class RefusedOcspAnswersTest : FunSpec({
 
 		data.refusedOcspAnswers(rule, ListCertificateSource(trusted)) shouldBe emptyMap()
 		data.refusedOcspAnswers(rule, ListCertificateSource()).values.toList() shouldBe listOf(setOf("R-answer"))
+	}
+
+	test("the certificates of a renewed key behind an answer are told as the diagnostic data holds them") {
+		val root = lab.authority("Root")
+		val issuer = lab.authority("Issuer", root)
+		val renewed = lab.authority("Issuer", root)
+		val expired =
+			lab.certificate("Issuer", root, BasicConstraints(true), lab.authorityUsage, until = lab.day(-2))
+		val keys = listOf(renewed, expired).map { wrapped(it) }
+		val responders = listOf(renewed, expired, issuer)
+			.map { wrapped(lab.certificate("Responder", it, ocspSigning = true)) }
+		val answers = (responders + certificate("C-unknown")).mapIndexed { number, responder ->
+			answerBy(responder).also { every { it.id } returns "R-$number" }
+		}
+		val subject = wrapped(lab.certificate("Signer", issuer), answers)
+		val unread = certificate("C-unread").also { every { it.binaries } returns null }
+		val data = mockk<DiagnosticData> {
+			every { usedCertificates } returns listOf(subject, unread, wrapped(issuer)) + keys + responders
+		}
+		val stored = listOf(CertificateToken(root.certificate) to TrustedCertificateType.CA)
+		val rule = spyk(OcspResponderRule(stored) { emptyList() })
+		val trusted = CommonTrustedCertificateSource().apply { addCertificate(CertificateToken(root.certificate)) }
+		val behind = data.renewedKeysBehindAnswers(rule, ListCertificateSource(trusted))
+
+		repeat(2) {
+			answers.map { behind(it, subject) } shouldBe
+				keys.map { listOf(it) } + List(2) { emptyList<CertificateWrapper>() }
+		}
+		verify(exactly = 3) { rule.renewedKeysBehind(any(), any(), any()) }
 	}
 
 	test("a signature rests on the certificates of its own chain and on those behind its timestamps") {

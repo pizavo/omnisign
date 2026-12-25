@@ -71,6 +71,25 @@ class CliFileLoggingTest : FunSpec({
         }
     }
 
+    test("writes a URL, and one in a stack trace, without the credentials it holds") {
+        val target = tempdir().toPath().resolve("urls.log")
+        val url = "https://user:secret@tl.example.org/list.xml?key=secret"
+        try {
+            attachLogFileAppender(target.toString()) shouldBe true
+
+            LoggerFactory.getLogger("cz.pizavo.omnisign.cli.CliFileLoggingTest")
+                .warn("Loading {} failed", url, IllegalStateException("No answer from $url"))
+            detachAppender()
+
+            val written = target.readText()
+            written shouldContain "Loading https://...@tl.example.org/list.xml?... failed"
+            written shouldContain "No answer from https://...@tl.example.org/list.xml?..."
+            written shouldNotContain "secret"
+        } finally {
+            detachAppender()
+        }
+    }
+
     test("returns false for a text that is no path, rather than failing") {
         try {
             attachLogFileAppender("bad${Char(0)}name.log") shouldBe false

@@ -30,13 +30,13 @@ class UiPreferencesStoreTest : FunSpec({
 		val file = directory.resolve("new/preferences/ui.json")
 
 		for (preferences in listOf(UiPreferences(isDark = true, languageTag = "cs"), UiPreferences(isDark = false))) {
-			writeUiPreferences(preferences, file)
+			writeUiPreferences(preferences, file) shouldBe true
 
 			savedIn(file) shouldBe preferences
 		}
 	}
 
-	test("a write that fails, as on a full disk, leaves the preferences the file holds") {
+	test("a write that fails, as on a full disk, says so and leaves the preferences the file holds") {
 		val file = directory.resolve("ui.json")
 		val held = UiPreferences(isDark = true, languageTag = "cs", useNativeTitleBar = true)
 		writeUiPreferences(held, file)
@@ -44,7 +44,7 @@ class UiPreferencesStoreTest : FunSpec({
 		mockkStatic("cz.pizavo.omnisign.data.file.FileReplacementKt")
 		try {
 			every { replaceFileContents(any(), any()) } throws IOException("There is not enough space on the disk")
-			writeUiPreferences(UiPreferences(isDark = false), file)
+			writeUiPreferences(UiPreferences(isDark = false), file) shouldBe false
 			verify(exactly = 1) { replaceFileContents(file, any()) }
 		} finally {
 			unmockkStatic("cz.pizavo.omnisign.data.file.FileReplacementKt")

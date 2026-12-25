@@ -28,7 +28,6 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.SigningRepository
 import cz.pizavo.omnisign.domain.usecase.SignDocumentUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
-import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.koin.KoinExtension
@@ -39,7 +38,6 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
-import io.kotest.matchers.string.shouldStartWith
 import io.mockk.CapturingSlot
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -54,7 +52,6 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.koin.dsl.module
 import java.io.File
-import java.io.IOException
 import kotlin.io.path.fileSize
 
 /**
@@ -236,23 +233,30 @@ class SignTest : FunSpec({
 		output.exists() shouldBe false
 	}
 
-	test("a document that is gone when it is read ends the command with its path and why") {
-		val input = tmpFile("gone.pdf")
+	test("a document that is gone when it is read ends the command with status 1, its path and why, as JSON too") {
+		val input = File(tmpDir, "gone.pdf")
+		val output = File(tmpDir, "gone-signed.pdf")
+		val message = "Cannot read file '${input.absolutePath}': No such file or directory"
 		coEvery { configRepository.getCurrentConfig() } answers {
 			input.delete()
 			defaultConfig
 		}
+		val arguments = listOf("sign", "-c", "my-cert", "-f", input.absolutePath, "-o", output.absolutePath)
 
-		val failure = shouldThrow<IOException> {
-			Omnisign().test(
-				listOf(
-					"sign", "-c", "my-cert", "-f", input.absolutePath, "-o", tmpFile("gone-signed.pdf").absolutePath,
-				),
-			)
+		input.createNewFile()
+		val text = Omnisign().test(arguments)
+		input.createNewFile()
+		val json = Omnisign().test(listOf("--json") + arguments)
+
+		text.statusCode shouldBe 1
+		text.stdout shouldBe ""
+		text.stderr shouldBe "❌ $message\n"
+		json.statusCode shouldBe 1
+		Json.parseToJsonElement(json.stdout).jsonObject.let { result ->
+			result["success"] shouldBe JsonPrimitive(false)
+			result.getValue("error").jsonObject["message"] shouldBe JsonPrimitive(message)
 		}
-
-		failure.message.orEmpty() shouldStartWith input.absolutePath
-		failure.message.orEmpty().removePrefix(input.absolutePath) shouldContain "file"
+		output.exists() shouldBe false
 	}
 
 	test("sign with --json outputs JSON on success") {

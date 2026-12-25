@@ -1377,6 +1377,31 @@ class ProfileViewModelTest : FunSpec({
         }
     }
 
+    test("startEdit keeps the store's error when the profile's trusted certificates cannot be read") {
+        runTest(testDispatcher) {
+            val config = AppConfig(profiles = mapOf("dev" to profile("dev")))
+            coEvery { configRepository.loadConfig() } returns config.right()
+            coEvery { configRepository.getCurrentConfig() } returns config
+            val failure = TrustStoreError.operationFailed(details = "disk error")
+            val trustStore: TrustStore = mockk()
+            coEvery { trustStore.list(TrustScope.Profile("dev")) } returns failure.left()
+
+            val vm = ProfileViewModel(manageProfile, getConfig, null, trustStore, ioDispatcher = testDispatcher)
+            advanceUntilIdle()
+            vm.startEdit("dev")
+            advanceUntilIdle()
+
+            vm.state.value.editState?.trustedCertsReadError shouldBe failure.text
+            vm.hasEditChanges.value shouldBe false
+
+            coEvery { trustStore.list(TrustScope.Profile("dev")) } returns emptyList<TrustedCertificate>().right()
+            vm.startEdit("dev")
+            advanceUntilIdle()
+
+            vm.state.value.editState.shouldNotBeNull().trustedCertsReadError.shouldBeNull()
+        }
+    }
+
     test("saveEdit applies staged certificate additions and removals to the profile scope") {
         runTest(testDispatcher) {
             var currentConfig = AppConfig(profiles = mapOf("dev" to profile("dev")))
@@ -1530,6 +1555,20 @@ class ProfileViewModelTest : FunSpec({
             advanceUntilIdle()
 
             saved.captured.profiles["legacy"] shouldBe legacy.copy(description = "Qualified")
+        }
+    }
+
+    test("the panel gets the global trusted lists") {
+        runTest(testDispatcher) {
+            val lists = listOf(CustomTrustedListConfig("national", "https://tl.omnisign.test/tl.xml"))
+            val config = AppConfig(global = GlobalConfig(validation = ValidationConfig(customTrustedLists = lists)))
+            coEvery { configRepository.loadConfig() } returns config.right()
+            coEvery { configRepository.getCurrentConfig() } returns config
+
+            val vm = ProfileViewModel(manageProfile, getConfig, ioDispatcher = testDispatcher)
+            advanceUntilIdle()
+
+            vm.state.value.globalTrustedLists shouldBe lists
         }
     }
 

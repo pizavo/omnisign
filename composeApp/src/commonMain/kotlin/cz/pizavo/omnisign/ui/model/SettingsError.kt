@@ -68,6 +68,9 @@ sealed interface SettingsError {
 	 */
 	data class SchedulerRemovalFailed(val reason: String?) : SettingsError
 
+	/** The choice of the title bar could not be saved, though the other settings were. */
+	data object TitleBarNotSaved : SettingsError
+
 	/** The exported configuration archive could not be saved; [reason] is the underlying cause. */
 	data class ArchiveNotSaved(val reason: String) : SettingsError
 
@@ -112,6 +115,7 @@ fun SettingsError.resolve(): String = when (this) {
 		Res.string.settings_error_scheduler_removal_failed,
 		reason ?: stringResource(Res.string.settings_error_reason_unknown),
 	)
+	SettingsError.TitleBarNotSaved -> stringResource(Res.string.settings_error_title_bar_not_saved)
 	is SettingsError.ArchiveNotSaved -> stringResource(Res.string.settings_error_archive_not_saved, reason)
 	is SettingsError.ArchiveNotRead -> stringResource(Res.string.settings_error_archive_not_read, reason)
 	is SettingsError.Domain -> text.localized()

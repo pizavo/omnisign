@@ -79,7 +79,8 @@ import org.koin.mp.KoinPlatform
  * instead of the failure closing the window.
  *
  * @param isDarkTheme Whether a dark theme is currently active.
- * @param onToggleTheme Callback invoked when the user toggles the theme.
+ * @param onToggleTheme Toggles the theme and persists the choice, returning whether it was saved. When it was
+ *   not, a toast says that the choice lasts only until the app closes.
  * @param languageTag The active UI language tag (`null` = system default), threaded to the settings
  *   dialog's Language & Region panel. Threaded separately from the persisted config, like the theme.
  * @param dateFormat The active UI date format, threaded to the Language & Region panel.
@@ -91,7 +92,8 @@ import org.koin.mp.KoinPlatform
  *   clicks Save in the settings dialog with a language or date format other than the one last
  *   committed, before the other settings are saved and whether or not that then succeeds, so a
  *   previewed language/format reverts on cancel unless Save was clicked. A Save that changes neither
- *   writes neither, so a date format the CLI saved meanwhile is kept.
+ *   writes neither, so a date format the CLI saved meanwhile is kept. Returns whether both were saved,
+ *   and a toast tells as for [onToggleTheme] when they were not.
  * @param onLogout Sign-out action for the toolbar, forwarded to [IslandToolbar]. `null` (desktop, or
  *   web with auth disabled) hides the sign-out button; the web target passes a non-null action only
  *   when the server has auth enabled.
@@ -100,12 +102,12 @@ import org.koin.mp.KoinPlatform
 @Composable
 fun IslandLayout(
 	isDarkTheme: Boolean,
-	onToggleTheme: () -> Unit,
+	onToggleTheme: () -> Boolean,
 	languageTag: String?,
 	dateFormat: DateFormat,
 	onLanguageChange: (String?) -> Unit,
 	onFormatChange: (DateFormat) -> Unit,
-	onPersistLocale: (String?, DateFormat) -> Unit,
+	onPersistLocale: (String?, DateFormat) -> Boolean,
 	onLogout: (() -> Unit)? = null,
 	modifier: Modifier = Modifier,
 ) {
@@ -201,6 +203,9 @@ fun IslandLayout(
 	val trustedListsNotDownloaded by (settingsViewModel?.trustedListsNotDownloaded ?: remember {
 		kotlinx.coroutines.flow.MutableStateFlow(emptyList<String>())
 	}).collectAsState()
+	val trustedListsNotUsable by (settingsViewModel?.trustedListsNotUsable ?: remember {
+		kotlinx.coroutines.flow.MutableStateFlow(emptyList<cz.pizavo.omnisign.domain.model.text.LocalizableText>())
+	}).collectAsState()
 	var showSettingsDialog by remember { mutableStateOf(false) }
 
 	LaunchedEffect(showSettingsDialog) {
@@ -226,6 +231,16 @@ fun IslandLayout(
 	}
 	
 	val toastService = remember { ToastService() }
+
+	/**
+	 * Says in a toast that a choice of the user's holds only until the app closes, unless it was [saved].
+	 */
+	fun reportUnlessSaved(saved: Boolean) {
+		if (saved) return
+		toastService.show(
+			ToastMessage(ToastText.Resource(Res.string.islandlayout_choice_not_saved), duration = ToastDuration.Long),
+		)
+	}
 
 	val trustedListRefreshPort = remember { KoinPlatform.getKoinOrNull()?.getOrNull<TrustedListRefreshPort>() }
 	val trustedListFailure by (trustedListRefreshPort?.lastFailure ?: remember {
@@ -436,7 +451,7 @@ fun IslandLayout(
 			Column(modifier = Modifier.fillMaxSize()) {
 				IslandToolbar(
 					isDarkTheme = isDarkTheme,
-					onToggleTheme = onToggleTheme,
+					onToggleTheme = { reportUnlessSaved(onToggleTheme()) },
 					onOpenFile = { filePickerLauncher.launch() },
 					onOpenSettings = {
 						settingsViewModel?.load()
@@ -472,7 +487,7 @@ fun IslandLayout(
 						hasChanges = settingsHasChanges || localeChanged,
 						onFieldChange = { transform -> settingsViewModel?.updateState(transform) },
 						onSave = {
-							if (localeChanged) onPersistLocale(languageTag, dateFormat)
+							if (localeChanged) reportUnlessSaved(onPersistLocale(languageTag, dateFormat))
 							settingsLanguageBaseline = languageTag
 							settingsFormatBaseline = dateFormat
 							if (settingsHasChanges) {
@@ -498,6 +513,7 @@ fun IslandLayout(
 						trustedListLastRefreshAt = trustedListLastRefreshAt,
 						trustedListLoadProgress = trustedListLoadProgress,
 						trustedListsNotDownloaded = trustedListsNotDownloaded,
+						trustedListsNotUsable = trustedListsNotUsable,
 						onRefreshTrustedLists = { settingsViewModel?.refreshTrustedListsNow() },
 						onExportConfig = {
 							scope.launch {

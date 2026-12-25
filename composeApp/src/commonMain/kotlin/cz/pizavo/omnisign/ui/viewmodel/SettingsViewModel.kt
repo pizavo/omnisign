@@ -14,6 +14,7 @@ import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.localizableText
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.port.ConfigArchivePort
@@ -173,6 +174,15 @@ class SettingsViewModel(
         trustedListRefreshPort?.undownloadedLists ?: MutableStateFlow(emptyList())
 
     /**
+     * The warnings about the trusted lists that the last refresh of their source downloaded but could not
+     * use though it refreshed the source, such as member-state lists of the EU LOTL whose signature could
+     * not be verified, which Settings shows beside the last refresh. Empty when there are none or no
+     * refresh backend is available (web).
+     */
+    val trustedListsNotUsable: StateFlow<List<LocalizableText>> =
+        trustedListRefreshPort?.unusableLists ?: MutableStateFlow(emptyList())
+
+    /**
      * Live progress of loading the trusted lists (EU LOTL members + custom lists), driving the
      * determinate refresh bar in Settings. Idle when no refresh backend is available (web).
      */
@@ -258,8 +268,7 @@ class SettingsViewModel(
                     val runInFlight = withContext(ioDispatcher) {
                         runRecord?.runStartedAt != null && renewalActivityProbe?.isRunInFlight() == true
                     }
-                    val trustedCerts = trustStore?.list(TrustScope.Global)
-                        ?.fold(ifLeft = { emptyList() }, ifRight = { it }).orEmpty()
+                    val listedCerts = trustStore?.list(TrustScope.Global)
                     val editState = GlobalConfigEditState.from(
                         config = appConfig.global,
                         hasStoredPassword = hasStored,
@@ -270,12 +279,13 @@ class SettingsViewModel(
                         schedulerConfig = appConfig.schedulerConfig,
                         schedulerInstalled = installed,
                         schedulerAutoDetectedPath = autoDetectedExecutablePath,
-                        trustedCertificates = trustedCerts,
+                        trustedCertificates = listedCerts?.getOrNull().orEmpty(),
                     ).let {
                         val missing = !installed && it.renewalJobs.isNotEmpty() &&
                                 it.effectiveSchedulerExecutablePath != null
                         it.copy(
                             trustedCertsAvailable = trustStore != null,
+                            trustedCertsReadError = listedCerts?.leftOrNull()?.localizableText(),
                             renewalRunRecord = runRecord,
                             renewalRunInFlight = runInFlight,
                             schedulerInstallPending =
@@ -445,8 +455,9 @@ class SettingsViewModel(
      * lost nor taken for saved. A scheduler job that could not be registered or removed is marked as
      * [GlobalConfigEditState.schedulerInstallPending] in the form, also when the certificate changes
      * fail too, which keeps Save enabled to try again, unless the OS scheduler cannot register the
-     * job at all, as on Linux without a systemd user instance. Whether the job, once registered,
-     * stops running while the user is logged out is read again, as
+     * job at all, as on Linux without a systemd user instance. A changed choice of the title bar that
+     * cannot be saved stays unsaved in the form too, and is the error unless the scheduler gave one.
+     * Whether the job, once registered, stops running while the user is logged out is read again, as
      * [GlobalConfigEditState.schedulerNeedsLingering] tells. When [session] has ended since, as
      * [updateStateWithin] tells, the form, its baseline and [onSuccess] are left alone, as [save] tells.
      */
@@ -456,7 +467,10 @@ class SettingsViewModel(
             err to schedulerInstalled()
         }
         val needsLingering = schedulerNeedsLingering(installed)
-        if (isLinuxDesktop) saveUseNativeTitleBar(saved.useNativeTitleBar)
+        val titleBarBefore = _initialState.value?.useNativeTitleBar ?: saved.useNativeTitleBar
+        val titleBarSaved = !isLinuxDesktop || saveUseNativeTitleBar(saved.useNativeTitleBar) ||
+            saved.useNativeTitleBar == titleBarBefore
+        val error = schedulerError ?: SettingsError.TitleBarNotSaved.takeUnless { titleBarSaved }
 
         val store = trustStore
         val certError = store?.let {
@@ -483,22 +497,24 @@ class SettingsViewModel(
             return
         }
 
-        val newBaseline = store
-            ?.let { withContext(ioDispatcher) { it.list(TrustScope.Global) } }
-            ?.fold(ifLeft = { emptyList() }, ifRight = { it }).orEmpty()
+        val listedCerts = store?.let { withContext(ioDispatcher) { it.list(TrustScope.Global) } }
+        val newBaseline = listedCerts?.getOrNull().orEmpty()
+        val certsReadError = listedCerts?.leftOrNull()?.localizableText()
         val passwordKept = credentialStore != null && saved.storesTimestampPassword
         val passwordStored = if (saved.storesTimestampPassword) passwordKept else saved.keepsStoredPassword
         val savedServer = saved.savedTimestampServer
         val proxyPasswordKept = credentialStore != null && saved.proxy.storesPassword
         val baseline = saved.copy(
             saving = false,
-            error = schedulerError,
+            error = error,
+            useNativeTitleBar = if (titleBarSaved) saved.useNativeTitleBar else titleBarBefore,
             schedulerInstalled = installed,
             schedulerNeedsLingering = needsLingering,
             hasStoredPassword = passwordStored,
             loadedTimestampServer = savedServer,
             proxy = saved.proxy.savedAs(saved.proxy, proxyPasswordKept),
             trustedCertificates = newBaseline,
+            trustedCertsReadError = certsReadError,
             pendingTrustedCertAdds = emptyList(),
             pendingTrustedCertRemovals = emptySet(),
             trustedCertAddError = null,
@@ -506,7 +522,7 @@ class SettingsViewModel(
         val stillOpen = updateStateWithin(session) { live ->
             live.copy(
                 saving = false,
-                error = schedulerError,
+                error = error,
                 schedulerInstalled = installed,
                 schedulerInstallPending = schedulerInstallPending,
                 schedulerNeedsLingering = needsLingering,
@@ -514,6 +530,7 @@ class SettingsViewModel(
                 loadedTimestampServer = savedServer,
                 proxy = live.proxy.savedAs(saved.proxy, proxyPasswordKept),
                 trustedCertificates = newBaseline,
+                trustedCertsReadError = certsReadError,
                 pendingTrustedCertAdds = live.pendingTrustedCertAdds - saved.pendingTrustedCertAdds.toSet(),
                 pendingTrustedCertRemovals = live.pendingTrustedCertRemovals - saved.pendingTrustedCertRemovals,
                 trustedCertAddError = null,

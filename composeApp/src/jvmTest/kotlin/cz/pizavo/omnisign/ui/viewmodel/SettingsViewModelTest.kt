@@ -2652,7 +2652,7 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.saveConfig(any()) } returns Unit.right()
             mockkStatic(::loadUseNativeTitleBar, ::saveUseNativeTitleBar)
             every { loadUseNativeTitleBar() } returns false
-            every { saveUseNativeTitleBar(any()) } returns Unit
+            every { saveUseNativeTitleBar(any()) } returns true
 
             try {
                 val vm = SettingsViewModel(
@@ -2674,13 +2674,56 @@ class SettingsViewModelTest : FunSpec({
         }
     }
 
+    test("a changed title bar choice that cannot be saved becomes the error and keeps the dialog open") {
+        runTest(testDispatcher) {
+            coEvery { configRepository.loadConfig() } returns baseConfig.right()
+            coEvery { configRepository.getCurrentConfig() } returns baseConfig
+            coEvery { configRepository.saveConfig(any()) } returns Unit.right()
+            mockkStatic(::loadUseNativeTitleBar, ::saveUseNativeTitleBar)
+            every { loadUseNativeTitleBar() } returns false
+            every { saveUseNativeTitleBar(any()) } returns false
+
+            try {
+                val vm = SettingsViewModel(
+                    getConfig, setGlobalConfig, configRepository, credentialStore,
+                    isLinuxDesktop = true, ioDispatcher = testDispatcher,
+                )
+                vm.load()
+                advanceUntilIdle()
+                var closed = 0
+
+                vm.updateState { it.copy(useNativeTitleBar = true) }
+                vm.save(onSuccess = { closed++ })
+                advanceUntilIdle()
+
+                vm.state.value.error shouldBe SettingsError.TitleBarNotSaved
+                vm.state.value.useNativeTitleBar shouldBe true
+                vm.state.value.saving shouldBe false
+                closed shouldBe 0
+
+                vm.save(onSuccess = { closed++ })
+                advanceUntilIdle()
+                vm.state.value.error shouldBe SettingsError.TitleBarNotSaved
+
+                vm.updateState { it.copy(useNativeTitleBar = false) }
+                vm.save(onSuccess = { closed++ })
+                advanceUntilIdle()
+
+                vm.state.value.error shouldBe null
+                closed shouldBe 1
+            } finally {
+                unmockkStatic(::loadUseNativeTitleBar, ::saveUseNativeTitleBar)
+            }
+        }
+    }
+
     test("save does not persist native title bar preference when isLinuxDesktop is false") {
         runTest(testDispatcher) {
             coEvery { configRepository.loadConfig() } returns baseConfig.right()
             coEvery { configRepository.getCurrentConfig() } returns baseConfig
             coEvery { configRepository.saveConfig(any()) } returns Unit.right()
             mockkStatic(::saveUseNativeTitleBar)
-            every { saveUseNativeTitleBar(any()) } returns Unit
+            every { saveUseNativeTitleBar(any()) } returns true
 
             try {
                 val vm = SettingsViewModel(
@@ -3256,6 +3299,42 @@ class SettingsViewModelTest : FunSpec({
         }
     }
 
+    test("trusted certificates that cannot be read leave the store's error for the form, on load and after a save") {
+        runTest(testDispatcher) {
+            val trustStore: TrustStore = mockk()
+            val failure = TrustStoreError.operationFailed(details = "disk error")
+            coEvery { configRepository.loadConfig() } returns baseConfig.right()
+            coEvery { configRepository.getCurrentConfig() } returns baseConfig
+            coEvery { configRepository.saveConfig(any()) } returns Unit.right()
+            coEvery { trustStore.list(TrustScope.Global) } returns failure.left()
+
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, configRepository, credentialStore,
+                ioDispatcher = testDispatcher, trustStore = trustStore,
+            )
+            vm.load()
+            advanceUntilIdle()
+
+            vm.state.value.trustedCertsReadError shouldBe failure.text
+            vm.state.value.trustedCertificates.shouldBeEmpty()
+            vm.hasChanges.value shouldBe false
+
+            coEvery { trustStore.list(TrustScope.Global) } returns emptyList<TrustedCertificate>().right()
+            vm.load()
+            advanceUntilIdle()
+
+            vm.state.value.trustedCertsReadError.shouldBeNull()
+
+            coEvery { trustStore.list(TrustScope.Global) } returns failure.left()
+            vm.updateState { it.copy(ocspTimeout = "12345") }
+            vm.save(onSuccess = {})
+            advanceUntilIdle()
+
+            vm.state.value.trustedCertsReadError shouldBe failure.text
+            vm.hasChanges.value shouldBe false
+        }
+    }
+
     test("a staged certificate the trust store refuses shows the store's error as keyed text, to render in the UI's language") {
         runTest(testDispatcher) {
             val trustStore: TrustStore = mockk()
@@ -3360,13 +3439,17 @@ class SettingsViewModelTest : FunSpec({
         }
     }
 
-    test("names the trusted lists the refresh backend could not download, and none without a backend") {
+    test("names the trusted lists the refresh backend could not download or use, and none without a backend") {
         runTest(testDispatcher) {
+            val unusable = LocalizableText.of(
+                MessageKey.WARNING_TRUSTED_LIST_SIGNATURE_UNVERIFIED, "1 trusted list", "www.gns.gov.pt",
+            )
             val port: TrustedListRefreshPort = mockk {
                 every { running } returns MutableStateFlow(emptySet())
                 every { lastRefreshAt } returns MutableStateFlow(null)
                 every { trustedListLoadProgress } returns MutableStateFlow(TrustedListLoadProgress())
                 every { undownloadedLists } returns MutableStateFlow(listOf("eidas.gov.ie"))
+                every { unusableLists } returns MutableStateFlow(listOf(unusable))
             }
 
             val withPort = SettingsViewModel(
@@ -3379,6 +3462,8 @@ class SettingsViewModelTest : FunSpec({
 
             withPort.trustedListsNotDownloaded.value shouldBe listOf("eidas.gov.ie")
             withoutPort.trustedListsNotDownloaded.value.shouldBeEmpty()
+            withPort.trustedListsNotUsable.value shouldBe listOf(unusable)
+            withoutPort.trustedListsNotUsable.value.shouldBeEmpty()
         }
     }
 })

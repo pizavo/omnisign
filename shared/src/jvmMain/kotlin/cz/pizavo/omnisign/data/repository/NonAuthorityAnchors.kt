@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.data.repository
 
 import eu.europa.esig.dss.diagnostic.CertificateWrapper
 import eu.europa.esig.dss.diagnostic.DiagnosticData
+import eu.europa.esig.dss.enumerations.ExtendedKeyUsage
 import eu.europa.esig.dss.enumerations.KeyUsageBit
 import eu.europa.esig.dss.model.x509.CertificateToken
 
@@ -30,6 +31,10 @@ internal fun CertificateToken.mayIssueCertificates(): Boolean =
  */
 internal fun CertificateToken.isMarkedAsAuthority(): Boolean =
 	isCA && (certificate.keyUsage == null || checkKeyUsage(KeyUsageBit.KEY_CERT_SIGN))
+
+/** Whether this certificate says that its holder may use the key for [usage]; an unreadable extension says nothing. */
+internal fun CertificateToken.isMarkedFor(usage: ExtendedKeyUsage): Boolean =
+	runCatching { certificate.extendedKeyUsage }.getOrNull().orEmpty().contains(usage.oid)
 
 /**
  * The identifiers of the signatures, the timestamps and the revocation data that are trusted only because

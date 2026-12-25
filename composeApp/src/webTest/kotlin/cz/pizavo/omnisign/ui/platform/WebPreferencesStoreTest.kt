@@ -39,7 +39,7 @@ class WebPreferencesStoreTest : FunSpec({
 	}
 
 	test("round-trips the chrome preferences") {
-		writeUiPreferences(UiPreferences(isDark = true, useNativeTitleBar = false, languageTag = "cs"))
+		writeUiPreferences(UiPreferences(isDark = true, useNativeTitleBar = false, languageTag = "cs")) shouldBe true
 
 		val stored = readUiPreferences()
 
@@ -68,7 +68,7 @@ class WebPreferencesStoreTest : FunSpec({
 	}
 
 	test("round-trips the date format in its own document") {
-		writeFormatPreference(DateFormat.DMY_DOT)
+		writeFormatPreference(DateFormat.DMY_DOT) shouldBe true
 
 		readFormatPreference() shouldBe DateFormat.DMY_DOT
 		localStorage.getItem(uiKey) shouldBe null
@@ -86,13 +86,13 @@ class WebPreferencesStoreTest : FunSpec({
 		readFormatPreference() shouldBe null
 	}
 
-	test("reads the defaults and keeps nothing, without throwing, when the browser refuses the site its storage") {
+	test("reads the defaults and says that it keeps nothing when the browser refuses the site its storage") {
 		localStorage.setItem(uiKey, """{"isDark":true}""")
 
 		withLocalStorageRefused {
-			writeUiPreferences(UiPreferences(isDark = false, languageTag = "cs"))
-			writeFormatPreference(DateFormat.DMY_DOT)
-			saveThemePreference(false)
+			writeUiPreferences(UiPreferences(isDark = false, languageTag = "cs")) shouldBe false
+			writeFormatPreference(DateFormat.DMY_DOT) shouldBe false
+			saveThemePreference(false) shouldBe false
 
 			readUiPreferences() shouldBe UiPreferences()
 			readFormatPreference() shouldBe null
@@ -103,10 +103,10 @@ class WebPreferencesStoreTest : FunSpec({
 		localStorage.getItem(formatKey) shouldBe null
 	}
 
-	test("keeps no preference, without throwing, when the browser has no room to store it") {
+	test("says that it keeps no preference when the browser has no room to store it") {
 		withStorageWritesRefused {
-			writeUiPreferences(UiPreferences(isDark = true))
-			writeFormatPreference(DateFormat.DMY_DOT)
+			writeUiPreferences(UiPreferences(isDark = true)) shouldBe false
+			writeFormatPreference(DateFormat.DMY_DOT) shouldBe false
 		}
 
 		localStorage.getItem(uiKey) shouldBe null

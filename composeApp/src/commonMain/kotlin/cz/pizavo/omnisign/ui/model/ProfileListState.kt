@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.ui.model
 
+import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
@@ -26,6 +27,8 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
  *   profile form shows the signature timestamp toggle forced on (see
  *   [ProfileEditState.archivalTimestampActive]). A save resolves the toggles against the global
  *   level as stored at that time, not against this copy.
+ * @property globalTrustedLists The global trusted lists, so that a profile's list says when one of
+ *   them is loaded from the same address.
  */
 data class ProfileListState(
     val profiles: List<ProfileConfig> = emptyList(),
@@ -39,5 +42,6 @@ data class ProfileListState(
     val globalDisabledHashAlgorithms: Set<HashAlgorithm> = emptySet(),
     val globalDisabledEncryptionAlgorithms: Set<EncryptionAlgorithm> = emptySet(),
     val globalSignatureLevel: SignatureLevel = SignatureLevel.PADES_BASELINE_B,
+    val globalTrustedLists: List<CustomTrustedListConfig> = emptyList(),
 )
 

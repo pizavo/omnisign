@@ -155,12 +155,12 @@ class IslandLayoutTrustedCertsTest : FunSpec({
 				LumoTheme(isDarkTheme = false) {
 					IslandLayout(
 						isDarkTheme = false,
-						onToggleTheme = {},
+						onToggleTheme = { true },
 						languageTag = null,
 						dateFormat = DateFormat.SYSTEM,
 						onLanguageChange = {},
 						onFormatChange = {},
-						onPersistLocale = { _, _ -> },
+						onPersistLocale = { _, _ -> true },
 					)
 				}
 			}
