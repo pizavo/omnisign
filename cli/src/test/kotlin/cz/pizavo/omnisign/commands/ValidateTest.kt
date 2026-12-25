@@ -32,7 +32,6 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.ValidationRepository
 import cz.pizavo.omnisign.domain.usecase.ValidateDocumentUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
-import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.koin.KoinExtension
@@ -41,7 +40,6 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
-import io.kotest.matchers.string.shouldStartWith
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -60,7 +58,6 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.koin.dsl.module
 import java.io.File
-import java.io.IOException
 import kotlin.time.Instant
 
 /**
@@ -1030,18 +1027,26 @@ class ValidateTest : FunSpec({
 		listOf("user:", "secret@", "token", "#x").forEach { result.output shouldNotContain it }
 	}
 
-	test("a document that is gone when it is read ends the command with its path and why") {
-		val input = tmpFile("gone.pdf")
+	test("a document that is gone when it is read ends the command with status 1, its path and why, as JSON too") {
+		val input = File(tmpDir, "gone.pdf")
+		val message = "Cannot read file '${input.absolutePath}': No such file or directory"
 		coEvery { configRepository.getCurrentConfig() } answers {
 			input.delete()
 			defaultConfig
 		}
 
-		val failure = shouldThrow<IOException> {
-			Omnisign().test(listOf("validate", "-f", input.absolutePath))
-		}
+		input.createNewFile()
+		val text = Omnisign().test(listOf("validate", "-f", input.absolutePath))
+		input.createNewFile()
+		val json = Omnisign().test(listOf("--json", "validate", "-f", input.absolutePath))
 
-		failure.message.orEmpty() shouldStartWith input.absolutePath
-		failure.message.orEmpty().removePrefix(input.absolutePath) shouldContain "file"
+		text.statusCode shouldBe 1
+		text.stdout shouldBe ""
+		text.stderr shouldBe "❌ $message\n"
+		json.statusCode shouldBe 1
+		Json.parseToJsonElement(json.stdout).jsonObject.let { result ->
+			result["success"] shouldBe JsonPrimitive(false)
+			result.getValue("error").jsonObject["message"] shouldBe JsonPrimitive(message)
+		}
 	}
 })

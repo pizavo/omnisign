@@ -125,7 +125,9 @@ class Validate : CliktCommand(
 		refuseReportOver(mapOf(CONFIGURED_POLICY to configuredPolicyFile(resolvedConfig)))
 
 		val parameters = ValidationParameters(
-			inputBytes = file.readDocument(),
+			inputBytes = readDocument(file, output.json) { error ->
+				cliJson.encodeToString(JsonValidationResult(success = false, error = error))
+			},
 			inputName = file.fileName.toString(),
 			customPolicyPath = policy?.toAbsolutePath()?.toString(),
 			resolvedConfig = resolvedConfig,
