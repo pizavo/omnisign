@@ -277,18 +277,24 @@ class TrustedListCacheLoaderTest : FunSpec({
 	}
 
 	test("a list may have the most bytes a trusted list can have, but no more") {
-		/** A trusted list of [size] bytes, most of them the blanks after it. */
-		fun listOf(size: Int): ByteArray =
-			trustedList().encodeToByteArray().let { list ->
-				list.copyOf(size).apply { fill(' '.code.toByte(), fromIndex = list.size) }
-			}
 		val cacheDir = tempdir()
 
-		download(cacheDir, listOf(TrustedListCacheLoader.MAX_LIST_BYTES)).size shouldBe
-			TrustedListCacheLoader.MAX_LIST_BYTES
-		shouldThrow<DSSExternalResourceException> {
-			download(cacheDir, listOf(TrustedListCacheLoader.MAX_LIST_BYTES + 1))
+		/**
+		 * Download a trusted list of [size] bytes, most of them the blanks after it, without reading the copy: a
+		 * list this large more than once in memory leaves little of what the test process has.
+		 */
+		fun downloadListOf(size: Int) {
+			val list = trustedList().encodeToByteArray()
+			val filled = list.copyOf(size).apply { fill(' '.code.toByte(), fromIndex = list.size) }
+			TrustedListCacheLoader(cacheDir).run {
+				setDataLoader(MemoryDataLoader(mapOf(address to filled)))
+				setCacheExpirationTime(0)
+				getDocument(address)
+			}
 		}
+
+		downloadListOf(TrustedListCacheLoader.MAX_LIST_BYTES)
+		shouldThrow<DSSExternalResourceException> { downloadListOf(TrustedListCacheLoader.MAX_LIST_BYTES + 1) }
 
 		cacheDir.listFiles().orEmpty().single().length() shouldBe TrustedListCacheLoader.MAX_LIST_BYTES.toLong()
 	}
