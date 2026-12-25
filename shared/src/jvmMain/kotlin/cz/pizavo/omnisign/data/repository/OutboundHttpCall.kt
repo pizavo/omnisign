@@ -21,6 +21,8 @@ import java.io.IOException
 import java.net.ProxySelector
 import java.net.SocketTimeoutException
 import java.net.URI
+import java.util.concurrent.TimeoutException
+import kotlin.time.Duration
 
 /** What [URI] refuses in a URL although servers take it: some ASCII characters, and a `%` that starts no escape. */
 private val REFUSED_IN_URI = Regex("""[ "<>\\^`{|}]|%(?![0-9A-Fa-f]{2})""")
@@ -64,7 +66,8 @@ class OutboundHttpCall internal constructor(
 
 	/**
 	 * Send the request and wait for the whole answer, for as long as the timeouts of the request allow. A server that
-	 * keeps sending a little at a time can hold the answer up for longer; [cancel] ends that too.
+	 * keeps sending a little at a time can hold the answer up for longer; a limit for the whole, or [cancel], ends that
+	 * too.
 	 *
 	 * @return The server's answer, whatever its status.
 	 * @throws OutboundProxyException When the request did not get through its proxy, or would have shown it a request
@@ -76,6 +79,23 @@ class OutboundHttpCall internal constructor(
 		loader.send()
 	} catch (e: IOException) {
 		throw e.proxyFailure()?.let { OutboundProxyException(it, e) } ?: e
+	}
+
+	/**
+	 * Send the request as the other [execute] does, on a thread of its own, and [cancel] it when the whole answer has
+	 * not come within [limit].
+	 *
+	 * @throws OutboundProxyException As the other does, and when the request still waited for its proxy at the end.
+	 * @throws SocketTimeoutException When the limit has passed, or a timeout of the request.
+	 */
+	@Throws(IOException::class)
+	fun execute(limit: Duration): OutboundHttpResponse {
+		var blamed: OutboundProxyException? = null
+		return try {
+			downloadWithin(limit, "omnisign-outbound-call", abort = { blamed = cancel() }) { execute() }
+		} catch (_: TimeoutException) {
+			throw blamed ?: SocketTimeoutException("The answer was not complete within $limit")
+		}
 	}
 
 	/**

@@ -10,7 +10,9 @@ import com.auth0.jwt.algorithms.Algorithm
 import com.sun.net.httpserver.HttpServer
 import cz.pizavo.omnisign.config.OidcProviderConfig
 import cz.pizavo.omnisign.config.SsoProviderPreset
+import cz.pizavo.omnisign.data.repository.OutboundHttpCall
 import cz.pizavo.omnisign.data.repository.OutboundHttpClient
+import cz.pizavo.omnisign.data.repository.OutboundHttpResponse
 import cz.pizavo.omnisign.data.repository.ProxyLoginGuard
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
@@ -21,7 +23,9 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.serialization.json.JsonPrimitive
 import java.math.BigInteger
 import java.net.InetAddress
@@ -33,9 +37,13 @@ import java.security.KeyPairGenerator
 import java.security.interfaces.RSAPrivateKey
 import java.security.interfaces.RSAPublicKey
 import java.util.Date
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.io.encoding.Base64
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Unit tests for [IdTokenVerifier].
@@ -542,6 +550,40 @@ class IdTokenVerifierTest : FunSpec({
     }
 
     /**
+     * Answer one request on [server] with a key set that comes a byte at a time, for five seconds at most.
+     *
+     * @return Whether the client closed the connection before the time was over.
+     */
+    fun dripAnswer(server: ServerSocket): CompletableFuture<Boolean> = CompletableFuture.supplyAsync {
+        runCatching {
+            server.accept().use { connection ->
+                val answer = connection.getOutputStream()
+                answer.write("HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n".encodeToByteArray())
+                repeat(250) {
+                    Thread.sleep(20)
+                    answer.write(' '.code)
+                }
+            }
+        }.isFailure
+    }
+
+    test("the default JWKS provider gives up on an endpoint that sends its answer a byte at a time")
+        .config(timeout = 30.seconds, blockingTest = true) {
+            ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
+                val closed = dripAnswer(server)
+                val jwkProvider = IdTokenVerifier.defaultJwkProvider(
+                    jwksUri = "http://127.0.0.1:${server.localPort}/jwks",
+                    client = OutboundHttpClient(proxy = null, ProxyLoginGuard(), proxySelector = { null }),
+                    fetchTimeout = 300.milliseconds,
+                )
+
+                shouldThrow<NetworkException> { jwkProvider.get(testKid) }
+                    .cause.shouldBeInstanceOf<SocketTimeoutException>()
+                closed.get(10, TimeUnit.SECONDS) shouldBe true
+            }
+        }
+
+    /**
      * Run [block] with the default provider of the keys a loopback server has at `/jwks`, which answers each path
      * with the status and the body [answer] gives for it, and with [headers].
      */
@@ -577,6 +619,17 @@ class IdTokenVerifierTest : FunSpec({
         withKeyServer(answers::getValue, headers) { it.get(testKid) }
 
     val keySet = """{"keys":[{"kid":"$testKid","kty":"oct"}]}"""
+
+    test("the default JWKS provider lets a whole fetch take as long as any other request to an identity provider") {
+        val call = mockk<OutboundHttpCall> {
+            every { execute(any()) } returns OutboundHttpResponse(200, "OK", emptyList(), keySet.encodeToByteArray())
+        }
+        val client = mockk<OutboundHttpClient> { every { newCall(any()) } returns call }
+
+        IdTokenVerifier.defaultJwkProvider("https://test-idp.example/jwks", client).get(testKid).id shouldBe testKid
+
+        verify(exactly = 1) { call.execute(10.seconds) }
+    }
 
     test("the default JWKS provider reads the keys, also from where the endpoint has moved to") {
         fetchKey(mapOf("/jwks" to (200 to keySet))).id shouldBe testKid
