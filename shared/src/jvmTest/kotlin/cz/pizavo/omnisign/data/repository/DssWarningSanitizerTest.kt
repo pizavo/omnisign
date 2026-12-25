@@ -1129,27 +1129,35 @@ class DssWarningSanitizerTest : FunSpec({
 		result.raw.shouldContainExactly(listOf(own.english()) + raw)
 	}
 
-	test("a missing issuer is not reported beside an untrusted chain that names the same certificate") {
-		val asked = mutableListOf<Set<String>>()
+	test("a missing issuer is not reported beside an untrusted chain that names the same certificate, but told of") {
 		val raw = listOf(
 			"Issuer not found for certificate C-BBBB2222",
 			"Revocation data is missing for one or more certificate(s). [C-BBBB2222: $untrustedChainDetail]",
 		)
 
-		val result = sanitizer.sanitize(raw, withoutIssuer = { ids -> ids.associateWith { it }.also { asked += ids } })
+		val result =
+			sanitizer.sanitize(raw, withoutIssuer = { mapOf("C-BBBB2222" to IssuerlessCertificate("Bob", true)) })
 
 		keyedIds(result) shouldContainExactly
 			listOf(MessageKey.WARNING_REVOCATION_UNTRUSTED_CHAIN to listOf("C-BBBB2222"))
-		asked.shouldBeEmpty()
+		result.withoutAuthority shouldBe mapOf("C-BBBB2222" to "Bob")
+	}
+
+	test("nobody is asked for the names of certificates without an issuer when there are none") {
+		sanitizer.sanitize(
+			listOf("No revocation found for the certificate C-AAAA1111"),
+			withoutIssuer = { error("There is none to ask about.") },
+		).withoutAuthority shouldBe emptyMap()
 	}
 
 	test("of the certificates without an issuer, only those the caller names are reported") {
 		val raw = listOf("C-AAAA1111", "C-BBBB2222").map { "Issuer not found for certificate $it" }
 
-		val result = sanitizer.sanitize(raw, withoutIssuer = { mapOf("C-BBBB2222" to "Bob") })
+		val result = sanitizer.sanitize(raw, withoutIssuer = { mapOf("C-BBBB2222" to IssuerlessCertificate("Bob")) })
 
 		result.annotatedSummaries.map { it.summary } shouldContainExactly
 			listOf(LocalizableText.of(MessageKey.WARNING_ISSUER_NOT_FOUND, "Bob"))
+		result.withoutAuthority shouldBe emptyMap()
 	}
 
 	test("a missing issuer is reported only for the certificates the summary is asked for") {

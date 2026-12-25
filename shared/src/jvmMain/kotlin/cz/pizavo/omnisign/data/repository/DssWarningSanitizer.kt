@@ -73,13 +73,13 @@ class DssWarningSanitizer {
 	 *   asked only about certificates of both [embeddedFor] and [staleFor] for which a download failed,
 	 *   since telling it can take judging the document as it was. For a certificate it does not give, the
 	 *   failed download is why the document holds old data only, and is reported.
-	 * @param withoutIssuer Gives the names of the holders of those of the certificates it is handed whose
-	 *   missing issuer is worth a warning. DSS logs that it found no issuer for a certificate, once for each
+	 * @param withoutIssuer Gives those of the certificates it is handed whose missing issuer is worth a
+	 *   warning, by their identifiers. DSS logs that it found no issuer for a certificate, once for each
 	 *   time it looks for one, for a trusted certificate too, whose issuer nobody needs (see
-	 *   [holdersWithoutIssuer]). Each certificate it names gets one warning. It is not asked about a
-	 *   certificate that [WarningCategory.REVOCATION_UNTRUSTED_CHAIN] names already, as that says that its
-	 *   chain ends at no trusted certificate, nor when there is none to ask about, since telling the names can
-	 *   take parsing the document.
+	 *   [holdersWithoutIssuer]). Each certificate it gives gets one warning, except one that
+	 *   [WarningCategory.REVOCATION_UNTRUSTED_CHAIN] names already, as that says that its chain ends at no
+	 *   trusted certificate. [SanitizedWarnings.withoutAuthority] tells of it all the same. It is not asked
+	 *   when there is none to ask about, since telling the names can take parsing the document.
 	 * @param concerns Whether to report on the object with the given DSS identifier, or, when that is
 	 *   `null`, on what a message naming no object says. The count, the identifiers and the due time
 	 *   of each summary then cover the reported objects alone, and a category left without any is not
@@ -95,7 +95,8 @@ class DssWarningSanitizer {
 		embeddedFor: Set<String> = emptySet(),
 		staleFor: Set<String> = emptySet(),
 		obtainedFor: (Set<String>) -> Set<String> = { emptySet() },
-		withoutIssuer: (Set<String>) -> Map<String, String> = { ids -> ids.associateWith { certIdNames[it] ?: it } },
+		withoutIssuer: (Set<String>) -> Map<String, IssuerlessCertificate> =
+			{ ids -> ids.associateWith { IssuerlessCertificate(certIdNames[it] ?: it) } },
 		concerns: (String?) -> Boolean = { true },
 	): SanitizedWarnings {
 		if (rawWarnings.isEmpty() && findings.isEmpty() && ownWarnings.isEmpty()) {
@@ -153,9 +154,9 @@ class DssWarningSanitizer {
 				idNames = names,
 			)
 		}
+		val issuerless = if (issuerNotFound.isEmpty()) emptyMap() else withoutIssuer(issuerNotFound)
 		annotated += issuerWarnings(
-			issuerNotFound - buckets[WarningCategory.REVOCATION_UNTRUSTED_CHAIN]?.keys.orEmpty(),
-			withoutIssuer,
+			issuerless - buckets[WarningCategory.REVOCATION_UNTRUSTED_CHAIN]?.keys.orEmpty(),
 		)
 		ownWarnings.mapTo(annotated) { AnnotatedWarning(summary = it) }
 		for (raw in unmatched) {
@@ -167,6 +168,7 @@ class DssWarningSanitizer {
 			raw = ownWarnings.map { it.english() } + rawWarnings,
 			categories = buckets.keys.toSet(),
 			suppressed = suppressedCategories,
+			withoutAuthority = issuerless.filterValues { it.isWithoutAuthority }.mapValues { it.value.holder },
 		)
 	}
 	
@@ -186,20 +188,13 @@ class DssWarningSanitizer {
 		return if (inQuestion.isEmpty()) emptySet() else inQuestion - obtainedFor(inQuestion)
 	}
 
-	/**
-	 * One warning for each of the certificates [ids], which DSS found no issuer for, whose holder
-	 * [withoutIssuer] names.
-	 */
-	private fun issuerWarnings(
-		ids: Set<String>,
-		withoutIssuer: (Set<String>) -> Map<String, String>,
-	): List<AnnotatedWarning> =
-		if (ids.isEmpty()) emptyList()
-		else withoutIssuer(ids).map { (id, holder) ->
+	/** One warning for each of the [certificates] DSS found no issuer for, which come by their identifiers. */
+	private fun issuerWarnings(certificates: Map<String, IssuerlessCertificate>): List<AnnotatedWarning> =
+		certificates.map { (id, certificate) ->
 			AnnotatedWarning(
-				summary = LocalizableText.of(MessageKey.WARNING_ISSUER_NOT_FOUND, holder),
+				summary = LocalizableText.of(MessageKey.WARNING_ISSUER_NOT_FOUND, certificate.holder),
 				affectedIds = listOf(id),
-				idNames = mapOf(id to holder),
+				idNames = mapOf(id to certificate.holder),
 			)
 		}
 

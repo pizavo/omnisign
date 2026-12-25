@@ -1762,9 +1762,9 @@ components:
             Warnings of the signing. When the signature is below the level asked for, or its level is
             `UNKNOWN`, the first one says so, names the levels and gives the reason. Its key is
             `WARNING_LEVEL_REVOCATION_DATA_MISSING`, `WARNING_LEVEL_CHAIN_UNTRUSTED`,
-            `WARNING_LEVEL_TIMESTAMP_MISSING` or `WARNING_LEVEL_UNCONFIRMED`. One with the key
-            `WARNING_SIGNATURE_BROKEN` names the signer of a signature the document already carried that
-            does not verify.
+            `WARNING_LEVEL_ISSUER_MISSING`, `WARNING_LEVEL_TIMESTAMP_MISSING` or
+            `WARNING_LEVEL_UNCONFIRMED`. One with the key `WARNING_SIGNATURE_BROKEN` names the signer of a
+            signature the document already carried that does not verify.
           items:
             $ref: '#/components/schemas/AnnotatedWarning'
         hasRevocationWarnings:

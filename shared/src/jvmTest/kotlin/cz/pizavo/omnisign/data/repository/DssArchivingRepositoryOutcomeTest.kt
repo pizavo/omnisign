@@ -264,11 +264,11 @@ class DssArchivingRepositoryOutcomeTest : FunSpec({
 			}
 		}
 
-		test("an extension to ${level.name} that DSS leaves at B-T says so, and names the untrusted signer") {
+		test("an extension to ${level.name} that DSS leaves at B-T says so, and names the signer without an issuer") {
 			val result = extend(signedBy(signer), level, trust = scene.trusting(scene.timestampCa))
 
 			result.achievedLevel shouldBe PADES_BASELINE_T
-			result.shouldFallShort(PADES_BASELINE_T, level, MessageKey.WARNING_LEVEL_CHAIN_UNTRUSTED)
+			result.shouldFallShort(PADES_BASELINE_T, level, MessageKey.WARNING_LEVEL_ISSUER_MISSING)
 			result.annotatedWarnings.first().affectedIds shouldBe listOf(idOf(signer))
 		}
 

@@ -253,6 +253,7 @@ internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.WARNING_TSP_FAILURE to Res.string.warning_tsp_failure,
 	MessageKey.WARNING_LEVEL_REVOCATION_DATA_MISSING to Res.string.warning_level_revocation_data_missing,
 	MessageKey.WARNING_LEVEL_CHAIN_UNTRUSTED to Res.string.warning_level_chain_untrusted,
+	MessageKey.WARNING_LEVEL_ISSUER_MISSING to Res.string.warning_level_issuer_missing,
 	MessageKey.WARNING_LEVEL_TIMESTAMP_MISSING to Res.string.warning_level_timestamp_missing,
 	MessageKey.WARNING_LEVEL_UNCONFIRMED to Res.string.warning_level_unconfirmed,
 	MessageKey.WARNING_TIMESTAMP_FIELD_LOCKED to Res.string.warning_timestamp_field_locked,

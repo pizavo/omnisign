@@ -129,8 +129,8 @@ B-LT and B-LTA need the revocation data (CRL/OCSP) of the signing certificate, o
 server's certificate and of the CA certificates above them. When the server cannot obtain it, the
 signature stays at B-T. Try again later if a CRL or OCSP responder could not be reached; you can also
 keep the B-T document and [extend it](timestamping.mdx) afterwards. If the screen says that a chain ends
-at no trusted certificate, or it comes up every time, only the server's administrator can help, by
-trusting the CA that issued the certificate or by turning revocation checking on.
+at no trusted certificate or is incomplete, or it comes up every time, only the server's administrator
+can help, by trusting the CA that issued the certificate or by turning revocation checking on.
 
 ## 6. Save the signed document
 

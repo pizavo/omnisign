@@ -797,6 +797,13 @@ enum class MessageKey {
 	WARNING_LEVEL_CHAIN_UNTRUSTED,
 
 	/**
+	 * Signing: the signature is below the level asked for, because the certificate of the issuer of a signer
+	 * or of a timestamp server was not found (args: the names of the holders of the certificates without an
+	 * issuer, level reached, level asked for).
+	 */
+	WARNING_LEVEL_ISSUER_MISSING,
+
+	/**
 	 * Signing: the signature is below the level asked for, because the document lacks a timestamp (args:
 	 * level reached, level asked for).
 	 */

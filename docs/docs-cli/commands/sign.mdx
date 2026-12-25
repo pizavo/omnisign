@@ -195,6 +195,9 @@ certificate and of the CA certificates above them. That data is missing when:
   so. Trust the CA that issued the certificate with
   [`config trust add`](../configuration/trust), or turn on the EU trusted
   lists if a CA on them issued it.
+- **The certificate of an issuer is missing.** The error names the certificate whose issuer was not
+  found. Trust the certificate of that issuer, or sign with a PKCS#12 file or a token that holds the
+  whole chain. For a document that is signed already, only the first helps.
 - **Revocation checking is off.** Turn it on with `config set --check-revocation`.
 
 To get the document without that data, ask for the level the error names, usually

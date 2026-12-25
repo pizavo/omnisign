@@ -80,7 +80,7 @@ class HoldersWithoutIssuerTest : FunSpec({
 
 		holdersWithoutIssuer(setOf(certificate.dssIdAsString), verifierTrusting(), listOf(certificate)) {
 			error("The certificate is at hand.")
-		} shouldBe mapOf(certificate.dssIdAsString to "OmniSign Test Signer CA")
+		} shouldBe mapOf(certificate.dssIdAsString to IssuerlessCertificate("OmniSign Test Signer CA"))
 	}
 
 	test("a certificate only the document holds is named by its holder, and one in neither place by its identifier") {
@@ -92,10 +92,26 @@ class HoldersWithoutIssuerTest : FunSpec({
 			verifierTrusting(),
 			listOf(authority),
 		) { listOf(timestamps) } shouldBe mapOf(
-			timestamps.dssIdAsString to "OmniSign Test Timestamp CA",
-			authority.dssIdAsString to "OmniSign Test Signer CA",
-			"C-AAAA1111" to "C-AAAA1111",
+			timestamps.dssIdAsString to IssuerlessCertificate("OmniSign Test Timestamp CA"),
+			authority.dssIdAsString to IssuerlessCertificate("OmniSign Test Signer CA"),
+			"C-AAAA1111" to IssuerlessCertificate("C-AAAA1111"),
 		)
+	}
+
+	test("the chain of a signer or a timestamp server without an issuer holds no authority") {
+		val authority = scene.signerCa.token()
+		val own = signer.certificate.token()
+		val other = scene.signer("OmniSign Other Signer", keySize = 2048).certificate.token()
+		val server = scene.timestampServer.certificate.token()
+		val all = listOf(authority, own, other, server)
+
+		/** The certificates of [all] whose chain holds no authority when those of [known] are at hand. */
+		fun withoutAuthority(known: List<CertificateToken>) =
+			holdersWithoutIssuer(all.map { it.dssIdAsString }.toSet(), verifierTrusting(), known) { all }
+				.filterValues { it.isWithoutAuthority }.keys
+
+		withoutAuthority(known = emptyList()) shouldBe setOf(own, other, server).map { it.dssIdAsString }.toSet()
+		withoutAuthority(known = listOf(own)) shouldBe setOf(own, server).map { it.dssIdAsString }.toSet()
 	}
 
 	test("a trusted certificate is left out, as nobody needs its issuer") {

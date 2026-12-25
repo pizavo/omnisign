@@ -276,6 +276,9 @@ certificate and of the CA certificates above them. When it cannot be had, the si
   so. Trust the CA that issued the certificate in
   [**Settings → Trusted Certificates**](settings.mdx#trusted-certificates), or turn on the EU trusted
   lists if a CA on them issued it, and sign again.
+- **The certificate of an issuer is missing.** The screen names the certificate whose issuer was not
+  found. Trust the certificate of that issuer, or sign with a PKCS#12 file or a token that holds the
+  whole chain. For a document that is signed already, only the first helps.
 - **Revocation checking is off** in [**Settings → Policy & Trust**](settings.mdx#policy--trust).
 
 ![Signing revocation-warning screen](/img/desktop/signing-revocation-warning.avif)

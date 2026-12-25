@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.repository
 
+import eu.europa.esig.dss.enumerations.ExtendedKeyUsage
 import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.pades.validation.PDFDocumentValidator
@@ -10,8 +11,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 private val logger = KotlinLogging.logger {}
 
 /**
- * The names of the holders of those certificates of [ids] whose missing issuer matters, by the DSS
- * identifier of the certificate.
+ * Those certificates of [ids] whose missing issuer matters, by their DSS identifiers.
  *
  * DSS logs that it found no issuer for every certificate at the end of a chain that is not self-signed,
  * whether or not anything is wrong. A certificate that [verifier] trusts is left out here: its chain ends
@@ -19,7 +19,9 @@ private val logger = KotlinLogging.logger {}
  *
  * @param ids The identifiers of the certificates DSS found no issuer for.
  * @param verifier The operation's certificate verifier, for its trust anchors.
- * @param known Certificates at hand, looked through first.
+ * @param known Certificates at hand, looked through first: those of the signer when the operation makes a
+ *   signature. The certificate of another signer is then not taken for one without an authority
+ *   ([IssuerlessCertificate.isWithoutAuthority]), as the new signature does without its issuer.
  * @param embedded Gives the certificates of the finished document (see [certificatesIn]). It is asked only
  *   when [known] lacks one of [ids], as reading them takes parsing the document.
  */
@@ -28,13 +30,21 @@ internal fun holdersWithoutIssuer(
 	verifier: CertificateVerifier,
 	known: Collection<CertificateToken> = emptyList(),
 	embedded: () -> Collection<CertificateToken>,
-): Map<String, String> {
+): Map<String, IssuerlessCertificate> {
 	val atHand = known.associateBy { it.dssIdAsString }
 	val certificates =
 		if (atHand.keys.containsAll(ids)) atHand else embedded().associateBy { it.dssIdAsString } + atHand
 	return ids
 		.filterNot { id -> certificates[id]?.let(verifier.trustedCertSources::isTrusted) == true }
-		.associateWith { id -> certificates[id]?.let { extractSubjectCN(it.certificate.subjectX500Principal) } ?: id }
+		.associateWith { id ->
+			certificates[id]?.let { certificate ->
+				IssuerlessCertificate(
+					extractSubjectCN(certificate.certificate.subjectX500Principal),
+					isWithoutAuthority = !certificate.mayIssueCertificates() &&
+						(known.isEmpty() || id in atHand || certificate.isMarkedFor(ExtendedKeyUsage.TIMESTAMPING)),
+				)
+			} ?: IssuerlessCertificate(id)
+		}
 }
 
 /**

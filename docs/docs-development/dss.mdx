@@ -756,7 +756,10 @@ document, through `sanitize`'s `concerns`, so each counts and dates only the cer
 belong to the signature or timestamp it is shown on, and what belongs to none is reported once, for
 the document. DSS's line that it found no issuer for a certificate belongs to no category: each such
 certificate gets one sentence of its own, which names its holder. `holdersWithoutIssuer` finds the name
-and leaves out a certificate the user trusts, whose issuer nobody needs.
+and leaves out a certificate the user trusts, whose issuer nobody needs. When it is the certificate of a
+signer or a timestamp server itself, no authority is left in its chain, and no level from B-LT on can be
+reached. `withLevelShortfall` then gives that as the reason and drops the sentence, as well as what the
+warning about untrusted chains says of the same certificate.
 
 The categories, and roughly what each means:
 

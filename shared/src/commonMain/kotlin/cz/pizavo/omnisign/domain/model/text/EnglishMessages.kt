@@ -608,6 +608,10 @@ internal object EnglishMessages {
 			"The signature reached level %2\$s, not the %3\$s asked for, because no revocation data was embedded " +
 				"for %1\$s whose chain ends at no trusted certificate. Trust the certificate authority that issued " +
 				"the certificate of the signer or of the timestamp server, or settle for %2\$s."
+		MessageKey.WARNING_LEVEL_ISSUER_MISSING ->
+			"The signature reached level %2\$s, not the %3\$s asked for, because a certificate chain is incomplete: " +
+				"the certificate of the issuer was not found for %1\$s. Trust the certificate of that issuer, or " +
+				"sign with a PKCS#12 file or a token that holds the whole chain, or settle for %2\$s."
 		MessageKey.WARNING_LEVEL_TIMESTAMP_MISSING ->
 			"The signature reached level %1\$s, not the %2\$s asked for, because the document lacks a timestamp " +
 				"that level needs. Try again, or settle for %1\$s."

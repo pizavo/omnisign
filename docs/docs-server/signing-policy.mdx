@@ -228,7 +228,8 @@ ask for it in its `signatureLevel` field and is then signed at B-T.
 `hasRevocationWarnings`, and as its first warning a message that names both levels and the reason. A
 client that needs the level has to compare `signatureLevel` with the one it asked for; the web app does,
 and asks its user before saving. Most often a CRL or OCSP responder cannot be reached, or the CA that
-issued the certificate of the signer or of the timestamp server is not trusted: declare it under
+issued the certificate of the signer or of the timestamp server is not trusted, or its certificate is
+missing from the token or the PKCS#12 file: declare it under
 [`trustedCertificates`](#trusted-certificates).
 
 **An extended document below the level asked for is returned in the same way** by
