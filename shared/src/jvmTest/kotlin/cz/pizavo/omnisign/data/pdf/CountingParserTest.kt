@@ -98,6 +98,27 @@ class CountingParserTest : FunSpec({
 			10_000
 	}
 
+	test("the objects in a stream count twice when PDFBox reads it again for one that it lacks") {
+		/** The document with [arrays] in its stream of objects, which [lacking] are meant to be in too. */
+		fun document(lacking: Set<Int> = emptySet()) = HandwrittenPdf(5 to arrays).packed(lacking = lacking)
+		val once = sizeOf(document())
+
+		once.shouldBeBetween(inArrays, inArrays + 200_000)
+		sizeOf(document(lacking = setOf(9))).shouldBeBetween(once + inArrays, once + inArrays + 200_000)
+		sizeOf(document(lacking = (10..60).toSet())).shouldBeBetween(once + inArrays, once + inArrays + 250_000)
+		sizeOf(HandwrittenPdf(5 to arrays).packed(lacking = setOf(9), apart = setOf(5)))
+			.shouldBeBetween(once, once + 200_000)
+		sizeOf(HandwrittenPdf(5 to arrays, 7 to "0").packed(lacking = setOf(20), apart = setOf(1, 2, 3, 5)))
+			.shouldBeBetween(once, once + 200_000)
+	}
+
+	test("the objects in a stream that has two with the same number count twice, as PDFBox may find neither") {
+		val double = HandwrittenPdf(5 to arrays, 6 to "0")
+
+		sizeOf(double.packed(renamed = 6 to 5)).shouldBeBetween(2 * inArrays, 2 * inArrays + 300_000)
+		sizeOf(double.packed()).shouldBeBetween(inArrays, inArrays + 200_000)
+	}
+
 	test("each name counts once with its length, and each text") {
 		val name = "/" + "N".repeat(50_000)
 		val text = "[(${"a".repeat(50_000)})]"

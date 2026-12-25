@@ -27,7 +27,7 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
 	PDFParser(WorkCheckingBytes(pdf), null) {
 
 	private val names = mutableSetOf<COSName>()
-	private val objectStreams = mutableSetOf<Long>()
+	private val objectStreams = mutableMapOf<Long, Packed>()
 	private val unlisted = mutableSetOf<COSObjectKey>()
 	private val unread = ArrayDeque<COSObjectKey>()
 	private val keptByDss = KeptByDss(meter)
@@ -48,7 +48,7 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
 	fun count() {
 		(attempt { parse() } ?: return).use {
 			document.xrefTable.entries.map { it.key to it.value }.forEach { (key, place) ->
-				if (place < 0) countObjectStream(-place) else read(key)
+				if (place < 0) countPacked(-place, key) else read(key)
 			}
 			while (unread.isNotEmpty()) read(unread.removeFirst())
 			isAllCounted = true
@@ -61,13 +61,29 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
 		attempt { parseObjectDynamically(key, false) }
 	}
 
-	/** Read the objects in the stream with [number], unless that has been done. */
-	private fun countObjectStream(number: Long) {
-		if (!objectStreams.add(number)) return
-		attempt {
-			(document.getObjectFromPool(getObjectKey(number, 0)).`object` as? COSStream)?.let { ObjectStream(it) }
-				?.parseAllObjects()
+	/**
+	 * Count the objects in the stream with [number], where the object with [key] is meant to be. If it is not, all of
+	 * them count once more: PDFBox reads the stream again then, and keeps what is in it beside what it took out before.
+	 * It does so for each object that is missing, but keeps no more than that.
+	 */
+	private fun countPacked(number: Long, key: COSObjectKey) {
+		val packed = objectStreams[number] ?: Packed().also {
+			objectStreams[number] = it
+			attempt { countAll(number, it) }
 		}
+		if (key in packed.keys) return
+		meter.add(packed.size)
+		packed.size = 0
+	}
+
+	/** Read all objects in the stream with [number], which [packed] stands for. */
+	private fun countAll(number: Long, packed: Packed) {
+		val stream = document.getObjectFromPool(getObjectKey(number, 0)).`object` as? COSStream ?: return
+		val before = meter.counted
+		val objects = ObjectStream(stream)
+		val found = objects.parseAllObjects().filterValues { it != null }
+		if (!objects.hasDoubles) packed.keys += found.keys
+		packed.size = meter.counted - before
 	}
 
 	/** What [block] returns, or `null` when it cannot read what it is meant to. */
@@ -97,7 +113,7 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
 
 	/** The object with [key] from the stream with [number], for PDFBox to go on with while it opens the document. */
 	override fun parseObjectStreamObject(number: Long, key: COSObjectKey): COSBase? {
-		countObjectStream(number)
+		countPacked(number, key)
 		return super.parseObjectStreamObject(number, key)
 	}
 
@@ -134,11 +150,26 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
 		}
 	}
 
+	/** What is known of a stream of objects: the [keys] of those PDFBox finds in it, and what all of them count for. */
+	private class Packed {
+		val keys = mutableSetOf<COSObjectKey>()
+		var size = 0L
+	}
+
 	/**
 	 * Reads the objects in [stream]. It looks no number up in the table of the document, which PDFBox would go through
 	 * once for every such stream.
 	 */
 	private inner class ObjectStream(stream: COSStream) : PDFObjectStreamParser(stream, References()) {
+
+		private val numbers = mutableSetOf<Long>()
+
+		/** Whether two objects have the same number. It takes the table to know which of them PDFBox finds, if any. */
+		var hasDoubles = false
+			private set
+
+		override fun readObjectNumber(): Long =
+			super.readObjectNumber().also { if (!numbers.add(it)) hasDoubles = true }
 
 		override fun parseDirObject(): COSBase? = super.parseDirObject().also(::count)
 

@@ -26,8 +26,16 @@ class HandwrittenPdf(vararg objects: Pair<Int, String>) {
 		return (body + table(placesIn(body) - unlisted, start = body.length)).encodeToByteArray()
 	}
 
-	/** The document with all objects in one stream, those that are [apart] in a second one, packed like the table. */
-	fun packed(apart: Set<Int> = emptySet()): ByteArray {
+	/**
+	 * The document with all objects in one stream, those that are [apart] in a second one, packed like the table. The
+	 * table names more in the first one, which are [lacking] there. The first number of [renamed], if any, is that of
+	 * an object that its stream gives the second number. The table does not name that object.
+	 */
+	fun packed(
+		apart: Set<Int> = emptySet(),
+		lacking: Set<Int> = emptySet(),
+		renamed: Pair<Int, Int>? = null,
+	): ByteArray {
 		val out = ByteArrayOutputStream().apply { write(HEADER.encodeToByteArray()) }
 		val holders = objects.entries.partition { it.key !in apart }.toList().filter { it.isNotEmpty() }
 		val rows = holders.flatMapIndexed { index, held ->
@@ -35,11 +43,15 @@ class HandwrittenPdf(vararg objects: Pair<Int, String>) {
 			val start = out.size()
 			val texts = held.map { "${it.value}\n" }
 			val places = held.zip(texts.runningFold(0) { place, text -> place + text.length })
-				.joinToString("") { (each, place) -> "${each.key} $place " }
+				.joinToString("") { (each, place) ->
+					"${if (each.key == renamed?.first) renamed.second else each.key} $place "
+				}
 			out.writeStream(
 				holder, "/Type/ObjStm/N ${held.size}/First ${places.length}", places + texts.joinToString(""),
 			)
-			held.mapIndexed { place, each -> each.key to listOf(2, holder, place) } + (holder to listOf(1, start, 0))
+			val absent = if (index == 0) lacking.map { it to listOf(2, holder, held.size) } else emptyList()
+			held.mapIndexed { place, each -> each.key to listOf(2, holder, place) }
+				.filter { it.first != renamed?.first } + absent + (holder to listOf(1, start, 0))
 		}
 		val number = objects.lastKey() + 1 + holders.size
 		val start = out.size()
