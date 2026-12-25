@@ -677,6 +677,10 @@ class DssArchivingRepository(
 	 * to know which signatures would be lost all the same, but not what the document would hold in the end, so it
 	 * counts as incomplete.
 	 *
+	 * One thing escapes it: DSS lets a revocation list count for every certificate of its issuer, and so the one it
+	 * fetches for the timestamp server can save a signer of the same authority whose own list does not count. Nobody
+	 * knows the certificate of the server before it is asked for a timestamp, which a check must not do on each run.
+	 *
 	 * @param anchors The directly-trusted certificates [verifier] was built with.
 	 * @param inquiry Keeps what the sources of [verifier] answer.
 	 */
