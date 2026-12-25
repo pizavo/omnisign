@@ -257,7 +257,7 @@ class DssValidationRepositoryTest : FunSpec({
 		}
 	}
 
-	test("validateDocument returns InvalidDocument, with DSS's reason, for a document that is not a PDF") {
+	test("validateDocument returns InvalidDocument, with the reason, for a document that is not a PDF") {
 		mapOf(
 			"text.pdf" to "this is not a PDF".encodeToByteArray(),
 			"empty.pdf" to ByteArray(0),
@@ -266,6 +266,7 @@ class DssValidationRepositoryTest : FunSpec({
 			"keystore.pdf" to DssValidationRepositoryTest::class.java.getResourceAsStream("/e2e/signer.test.p12")
 				.shouldNotBeNull().readBytes(),
 			"late-header.pdf" to "junk\n".encodeToByteArray() + unsignedPdf("late-header-source.pdf").readBytes(),
+			"signature.p7m" to CostlyDocuments().signatureFile(timestamps = 1),
 		).forEach { (name, bytes) ->
 			withClue(name) {
 				val error = repository.validateDocument(ValidationParameters(inputBytes = bytes, inputName = name))

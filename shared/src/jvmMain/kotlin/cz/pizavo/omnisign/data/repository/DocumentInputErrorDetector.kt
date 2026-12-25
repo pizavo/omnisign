@@ -73,11 +73,10 @@ class DocumentInputErrorDetector {
 	 * own fault: it is not a PDF, or it is a PDF that cannot be read, being damaged or needing a
 	 * password.
 	 *
-	 * DSS throws `UnsupportedOperationException` for a document whose first bytes none of its
-	 * validators knows, which takes in an empty one, and `IllegalInputException` for one that starts
-	 * as an XML or a CMS document does but is none. It throws the same types for other reasons, such as
-	 * a validator missing from the class path, so they count only when the document does not start with
-	 * the `%PDF-` header by which DSS knows a PDF.
+	 * [validatorFor] throws `UnsupportedOperationException` for a document that does not start with
+	 * the `%PDF-` header by which DSS knows a PDF, which takes in an empty one. DSS throws the same, and
+	 * `IllegalInputException`, for other reasons too, such as a validator missing from the class path,
+	 * so they count only when the document does not start with that header.
 	 *
 	 * A PDF that PDFBox cannot parse is told by [isDamaged].
 	 *

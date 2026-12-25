@@ -11,6 +11,7 @@ import eu.europa.esig.dss.pades.validation.PDFDocumentValidator
 import eu.europa.esig.dss.pdf.pdfbox.PdfBoxNativeObjectFactory
 import eu.europa.esig.dss.pdfa.validation.PDFADocumentValidator
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
+import eu.europa.esig.dss.validation.SignedDocumentValidator
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
@@ -25,14 +26,12 @@ import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
 import java.io.ByteArrayOutputStream
 import java.io.File
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * Verifies [validatorFor]: a PDF is checked against PDF/A only when the policy asks for it, by naming the
  * profiles it accepts or by wanting the document to comply, and not when it sets the check's level to ignore it.
- * A document of no kind DSS knows is refused as DSS refuses it, and a signature file that takes too long to work
- * with by its [DocumentWork]. [DssValidationRepository] goes by it, so that the diagnostic data speaks of PDF/A
- * under such a policy alone.
+ * Whatever is no PDF is refused, also a signature in a file of its own, which DSS would validate.
+ * [DssValidationRepository] goes by it, so that the diagnostic data speaks of PDF/A under such a policy alone.
  */
 class ValidatorForTest : FunSpec({
 
@@ -81,22 +80,16 @@ class ValidatorForTest : FunSpec({
 		validatorFor(InMemoryDocument(pdf), ignored).shouldNotBeInstanceOf<PDFADocumentValidator>()
 	}
 
-	test("a signature in a file of its own is refused before DSS works with parts that take too long") {
-		val costly = CostlyDocuments()
-		val policy = AdESPolicy().load(null)
+	test("whatever is no PDF is refused, also a signature in a file of its own") {
+		val signature = CostlyDocuments().signatureFile(timestamps = 1)
+		SignedDocumentValidator.fromDocument(InMemoryDocument(signature)).shouldBeInstanceOf<CMSDocumentValidator>()
 
-		/** The validator for a signature file with [timestamps], within a second for what lies ahead. */
-		fun validator(timestamps: Int) = DocumentWork(DocumentWorkLimits(1.seconds), WorkClock())
-			.run { validatorFor(InMemoryDocument(costly.signatureFile(timestamps)), policy) }
-
-		validator(timestamps = 2).shouldBeInstanceOf<CMSDocumentValidator>()
-		shouldThrow<DocumentTooCostlyError> { validator(timestamps = 20) }
-	}
-
-	test("a document of no kind DSS knows is refused as before") {
-		shouldThrow<UnsupportedOperationException> {
-			validatorFor(InMemoryDocument("this is not a PDF".encodeToByteArray()), AdESPolicy().load(null))
-		}
+		listOf(signature, "this is not a PDF".encodeToByteArray(), "junk\n".encodeToByteArray() + pdf, ByteArray(0))
+			.forEach { document ->
+				shouldThrow<UnsupportedOperationException> {
+					validatorFor(InMemoryDocument(document), AdESPolicy().load(null))
+				}
+			}
 	}
 
 	test("the diagnostic data names the result for PDF/A only when the policy asks for it") {

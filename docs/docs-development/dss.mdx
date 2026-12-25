@@ -456,7 +456,8 @@ data that a signature holds with everything it has of that kind. A number is slo
 DSS writes serial numbers and the numbers of revocation lists in decimal, so one above 2048 bytes is
 refused at once. `DocumentWork.checkBeforeReading` therefore looks at each object as the document or a
 download brings it, before DSS does, and an `Asn1WorkEstimate` says how long those steps would take.
-`validatorFor` has it look at a signature file, which DSS reads as it is, in the same way.
+DSS would also validate a signature in a file of its own, for which nothing reckons how long its parts
+take together, so `validatorFor` refuses everything that is no PDF.
 
 Objects that are harmless by themselves can still take long together. For each signature and at each
 timestamp of a PDF, DSS compares everything that came before with one another, and it looks for what

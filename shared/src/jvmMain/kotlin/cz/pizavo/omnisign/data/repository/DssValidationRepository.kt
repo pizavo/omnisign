@@ -243,10 +243,8 @@ class DssValidationRepository(
 					setTokenExtractionStrategy(TokenExtractionStrategy.EXTRACT_CERTIFICATES_ONLY)
 					val requested = parameters.language?.let { Locale.forLanguageTag(it) } ?: Locale.getDefault()
 					setLocale(dssMessageLocale(requested))
-					if (this is PDFDocumentValidator) {
-						val pdf = dssServiceFactory.buildPdfObjectFactory()
-						setPdfObjFactory(pdf.apply { setPdfDifferencesFinder(comparison) })
-					}
+					val pdf = dssServiceFactory.buildPdfObjectFactory()
+					setPdfObjFactory(pdf.apply { setPdfDifferencesFinder(comparison) })
 				}
 
 			val disabledHash = parameters.resolvedConfig?.disabledHashAlgorithms ?: emptySet()
