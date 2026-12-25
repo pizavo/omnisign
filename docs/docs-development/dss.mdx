@@ -608,14 +608,14 @@ logging to SLF4J. OmniSign captures both, then normalises them.
 
 1. **`CollectingStatusAlert`** is registered on the `CertificateVerifier`. Instead of throwing or
 printing, it accumulates DSS's status messages for the duration of an operation.
-2. **`DssLogCapture`** attaches a routing Logback appender — by reflection, so `shared` needs no
-compile-time `logback-classic` dependency — to the `eu.europa.esig` parent logger while an operation
-runs. It catches the diagnostics DSS only ever logs, minus the `eu.europa.esig.dss.tsl.` loggers,
-whose output the separate trusted-list warning mechanism handles. One instance, a Koin single,
-serves the whole process. Each operation opens a session on the thread that runs it and gets only
-the lines logged on that thread, so two signing requests the server handles at once do not see each
-other's warnings. A signature opens two in turn, one until its key has signed and one after it has given
-its PKCS#11 token back, as that may suspend it and move it to another thread. The first session to open
+2. **`DssLogCapture`** attaches a routing Logback appender — by reflection, so that `shared` works
+without Logback, which it only compiles against — to the `eu.europa.esig` parent logger while an
+operation runs. It catches the diagnostics DSS only ever logs, minus the `eu.europa.esig.dss.tsl.`
+loggers, whose output the separate trusted-list warning mechanism handles. One instance, a Koin single,
+serves the whole process. Each operation opens a session on the thread that runs it and gets only the
+lines logged on that thread, so two signing requests the server handles at once do not see each other's
+warnings. A signature opens two in turn, one until its key has signed and one after it has given its
+PKCS#11 token back, as that may suspend it and move it to another thread. The first session to open
 saves the logger's level and additivity, lowers the level to WARN only when it is set less verbose, and
 the last one to close restores them, unless a level was set on the logger in between. Lines the log
 shows outside a capture, such as DSS errors, still reach it, and so does the debug output

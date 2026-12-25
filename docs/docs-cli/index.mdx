@@ -114,12 +114,13 @@ stdout, so a script can pipe it to a JSON parser; every key is there even when i
 empty list. A command that fails writes `success: false` with the `error` and exits with status 1.
 
 Even with `--debug-extended`, the request headers and raw traffic of the HTTP client stay out of the
-log, because they can carry the HTTP Basic credentials of a timestamp server. The libraries do log the
-whole URL of each request then, with any password or access key in it, so look through such a log before
-you share it. Without that flag, the log, the warnings and the errors show the URL of a timestamp server
-or a trusted list without its user name and password and without its query:
-`https://user:secret@tsa.example.com/tsr?key=abc` appears as `https://...@tsa.example.com/tsr?...`. The
-commands that print the configuration itself, such as `config show`, show the whole URL.
+log, because they can carry the HTTP Basic credentials of a timestamp server. The log, the
+`--log-file` included, shows every URL without its user name and password and without its query, also
+one that a library logs: `https://user:secret@tsa.example.com/tsr?key=abc` appears as
+`https://...@tsa.example.com/tsr?...`. The warnings and the errors show the URL of a timestamp server
+or a trusted list in the same way. An access key that is part of a URL's path cannot be told from the
+rest of it and is shown. The commands that print the configuration itself, such as `config show`, show
+the whole URL.
 
 Every option can also be set through an environment variable — `OMNISIGN_JSON` for `--json`, for
 example. [Environment variables](configuration/config-overrides#environment-variables) explains how

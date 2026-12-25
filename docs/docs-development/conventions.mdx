@@ -235,6 +235,12 @@ everything from the `?` or `#` on, and a credential key, which holds a URL, thro
 since two URLs can look the same once shortened. The address of a CRL, an OCSP responder or an issuer's
 certificate comes from a certificate, which is public, and is shown whole.
 
+Libraries log whole URLs as well, so the last word is with `ShownUrlEncoder` (`data/logging/`), the
+encoder of every appender of the three `logback.xml` files and of the CLI's `--log-file`. It writes
+each URL in a line and in its stack trace as `shownUrl` shows it, whoever logged it. Name it for a new
+appender too. A log line of your own still goes through `shownUrl`, since an operator's Logback
+configuration may name another encoder.
+
 A parser quotes the file it stops at, and a password in it need not look like a URL there: XML takes
 `&pA55` in one for an entity, and YAML ends a text in braces at a comma. So the words of a parser are
 never shown or logged. `decodeDocument` reads the JSON files OmniSign keeps, except the two of

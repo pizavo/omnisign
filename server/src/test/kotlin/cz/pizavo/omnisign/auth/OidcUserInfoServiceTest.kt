@@ -410,6 +410,23 @@ class OidcUserInfoServiceTest : FunSpec({
         warning.formattedMessage shouldContain "Request the user:email scope."
     }
 
+    test("fetchRawClaims names the endpoint in the log without the access key in its URL") {
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        val auth = LoggerFactory.getLogger("cz.pizavo.omnisign.auth") as Logger
+        val level = auth.level
+        auth.addAppender(appender)
+        try {
+            auth.level = Level.DEBUG
+            answering("""{"sub": "user"}""").fetchRawClaims("https://idp.example.com/userinfo?key=secret", "token")
+        } finally {
+            auth.level = level
+            auth.detachAppender(appender)
+        }
+
+        appender.list.map { it.formattedMessage } shouldBe
+            listOf("Fetching user info from https://idp.example.com/userinfo?...")
+    }
+
     test("fetchGitHubEmails does not take a proxy that lets it down for an account without a list") {
         val service = OidcUserInfoService(HttpClient(MockEngine { throw OutboundProxyException("The proxy is down") }))
 

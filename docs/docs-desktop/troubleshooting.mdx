@@ -55,11 +55,19 @@ signature stack and Apache) to debug level. This is very verbose and is only
 useful when specifically asked for during deep diagnosis — leave it off
 otherwise. It is only available while **Debug logging** is on. Even then, the
 request headers and raw traffic of the HTTP client stay out of the log, because
-they can carry the HTTP Basic credentials of a timestamp server. The libraries do
-log the whole URL of each request then, with any password or access key in it, so
-look through such a log before you share it. Without **Extended logs**, the log
-shows the URL of a timestamp server or a trusted list without its user name and
-password and without its query, as `https://...@tsa.example.com/tsr?...`.
+they can carry the HTTP Basic credentials of a timestamp server.
+
+### URLs in the log
+
+The log shows every URL, such as that of a timestamp server or a trusted list,
+without its user name and password and without its query, as
+`https://...@tsa.example.com/tsr?...`, also with **Extended logs** on. An access
+key that is part of a URL's path cannot be told from the rest of it and is shown.
+Logs that a version up to 1.17.0 wrote with **Extended logs** on can still hold
+whole URLs, and **Export logs** packs them too, as long as they are among the
+newest. If a URL in your settings holds a password or an access key, look through
+those logs before you share them, or delete them from the
+[log folder](#where-the-logs-are).
 
 ## Where the logs are
 

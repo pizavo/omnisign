@@ -46,9 +46,9 @@ import java.util.concurrent.CopyOnWriteArraySet
  * extremely verbose and handled through a separate TL-warning mechanism) retain their
  * explicit ERROR level set in the logback configuration, and sessions do not record them.
  *
- * This class uses the Logback API via reflection so the shared module does not need
- * a compile-time dependency on `logback-classic`. If Logback is not the runtime SLF4J
- * binding, or its API does not match, sessions record nothing and the loggers are left alone.
+ * This class uses the Logback API via reflection, so that it works without Logback, which the
+ * shared module only compiles against. If Logback is not the runtime SLF4J binding, or its API
+ * does not match, sessions record nothing and the loggers are left alone.
  *
  * The logger is process-wide, so one instance has to serve every operation in the process: it
  * is registered as a Koin single and injected into each repository that runs DSS operations.

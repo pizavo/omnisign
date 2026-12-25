@@ -141,6 +141,7 @@ kotlin {
 			implementation(libs.jna.platform)
 
 			implementation(libs.jul.to.slf4j)
+			compileOnly(libs.logback)
 		}
 	}
 }
