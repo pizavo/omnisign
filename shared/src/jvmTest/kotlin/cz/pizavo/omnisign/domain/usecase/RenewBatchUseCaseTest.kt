@@ -8,6 +8,7 @@ import cz.pizavo.omnisign.data.file.IncompleteWriteException
 import cz.pizavo.omnisign.data.file.WriteRefusedException
 import cz.pizavo.omnisign.data.file.moveOver
 import cz.pizavo.omnisign.data.file.replaceFileContentsIfUnchanged
+import cz.pizavo.omnisign.data.file.withJunction
 import cz.pizavo.omnisign.data.file.withPlaceholder
 import cz.pizavo.omnisign.data.file.withReparseTag
 import cz.pizavo.omnisign.data.file.withSocketFile
@@ -96,6 +97,7 @@ import kotlin.io.path.readText
 import kotlin.io.path.setPosixFilePermissions
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
@@ -125,6 +127,7 @@ class RenewBatchUseCaseTest : FunSpec({
     } catch (_: UnsupportedOperationException) {
         false
     }
+    val windows = System.getProperty("os.name", "").startsWith("Windows")
     val archivingRepository: ArchivingRepository = mockk()
     val configRepository: ConfigRepository = mockk()
 
@@ -1490,6 +1493,96 @@ class RenewBatchUseCaseTest : FunSpec({
         resolved.unreachable.shouldBeEmpty()
         log.readText() shouldContain
             "[WARN] skipped link: $link — what it points to does not exist or cannot be reached"
+    }
+
+    test("resolveGlobs logs a junction that leads back to a folder above it and searches that folder once more")
+        .config(enabledIf = { windows }, timeout = 60.seconds) {
+            val root = subDir("junction-loop")
+            val doc = File(root, "doc.pdf").also { it.createNewFile() }
+            val log = File(tmpDir, "junction-loop.log")
+            val glob = root.absolutePath.replace('\\', '/') + "/**/*.pdf"
+
+            withJunction(File(root, "sub").also { it.mkdirs() }.toPath().resolve("loop"), root.toPath()) { loop ->
+                val resolved = useCaseWith(baseConfig).resolveGlobs(listOf(glob), log.absolutePath).shouldBeRight()
+
+                resolved.files shouldContainExactly listOf(doc, loop.resolve("doc.pdf").toFile())
+                resolved.unreachable.shouldBeEmpty()
+                val warning = log.readLines().single()
+                warning shouldContain "[WARN] skipped link: ${loop.resolve("sub").resolve("loop")} — it leads " +
+                    "back to a folder the search is already in (FileSystemLoopException)"
+            }
+        }
+
+    test("resolveGlobs searches the folder that a junction leads to, below the root of a glob and as that root")
+        .config(enabledIf = { windows }, timeout = 60.seconds) {
+            val root = subDir("junction-folder")
+            val elsewhere = subDir("junction-folder-target")
+            File(elsewhere, "doc.pdf").createNewFile()
+
+            withJunction(File(root, "more").toPath(), elsewhere.toPath()) { junction ->
+                val uc = useCaseWith(baseConfig)
+                val below = root.absolutePath.replace('\\', '/') + "/**/*.pdf"
+
+                listOf(below, globDir(junction.toFile())).forEach { glob ->
+                    val resolved = uc.resolveGlobs(listOf(glob)).shouldBeRight()
+                    resolved.files shouldContainExactly listOf(junction.resolve("doc.pdf").toFile())
+                    resolved.unreachable.shouldBeEmpty()
+                }
+            }
+        }
+
+    test("resolveGlobs follows a junction in the folder another leads to, and finds one there that leads back")
+        .config(enabledIf = { windows }, timeout = 60.seconds) {
+            val root = subDir("junction-chain")
+            val second = subDir("junction-chain-second")
+            val third = subDir("junction-chain-third")
+            File(second, "doc.pdf").createNewFile()
+            File(third, "doc.pdf").createNewFile()
+            val log = File(tmpDir, "junction-chain.log")
+            val glob = root.absolutePath.replace('\\', '/') + "/**/*.pdf"
+
+            withJunction(File(root, "more").toPath(), second.toPath()) { more ->
+                withJunction(File(second, "inner").toPath(), third.toPath()) {
+                    withJunction(File(third, "back").toPath(), second.toPath()) {
+                        val inner = more.resolve("inner")
+                        val resolved = useCaseWith(baseConfig).resolveGlobs(listOf(glob), log.absolutePath)
+                            .shouldBeRight()
+
+                        resolved.files shouldContainExactly
+                            listOf(more.resolve("doc.pdf").toFile(), inner.resolve("doc.pdf").toFile())
+                        log.readLines().single() shouldContain
+                            "[WARN] skipped link: ${inner.resolve("back")} — it leads back to a folder"
+                    }
+                }
+            }
+        }
+
+    test("resolveGlobs logs a junction whose target is gone, also behind another").config(
+        enabledIf = { windows },
+        timeout = 60.seconds,
+    ) {
+        val root = subDir("junction-gone")
+        val elsewhere = subDir("junction-gone-target")
+        val missing = File(root, "missing").toPath()
+        val log = File(tmpDir, "junction-gone.log")
+        val glob = root.absolutePath.replace('\\', '/') + "/**/*.pdf"
+
+        withJunction(File(root, "a").toPath(), missing) { gone ->
+            withJunction(File(elsewhere, "gone").toPath(), missing) {
+                withJunction(File(root, "b").toPath(), elsewhere.toPath()) { junction ->
+                    val resolved = useCaseWith(baseConfig).resolveGlobs(listOf(glob), log.absolutePath)
+                        .shouldBeRight()
+
+                    resolved.files.shouldBeEmpty()
+                    resolved.unreachable.shouldBeEmpty()
+                    val problem = "what it points to does not exist or cannot be reached (NoSuchFileException)"
+                    val warnings = log.readLines()
+                    warnings shouldHaveSize 2
+                    warnings[0] shouldContain "[WARN] skipped link: $gone — $problem"
+                    warnings[1] shouldContain "[WARN] skipped link: ${junction.resolve("gone")} — $problem"
+                }
+            }
+        }
     }
 
     test("resolveGlobs takes a document that cloud storage keeps as a placeholder") {

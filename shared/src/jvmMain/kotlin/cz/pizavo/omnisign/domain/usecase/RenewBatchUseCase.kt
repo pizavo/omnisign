@@ -7,6 +7,7 @@ import arrow.core.right
 import cz.pizavo.omnisign.data.file.ContentsChangedException
 import cz.pizavo.omnisign.data.file.IncompleteWriteException
 import cz.pizavo.omnisign.data.file.isDataFile
+import cz.pizavo.omnisign.data.file.isJunction
 import cz.pizavo.omnisign.data.file.isSpecialFile
 import cz.pizavo.omnisign.data.file.moveOverRetrying
 import cz.pizavo.omnisign.data.file.replaceFileContentsIfUnchanged
@@ -74,6 +75,7 @@ import kotlin.io.path.createFile
 import kotlin.io.path.createTempFile
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.div
+import kotlin.io.path.exists
 import kotlin.io.path.fileSize
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isWritable
@@ -1403,6 +1405,10 @@ class RenewBatchUseCase(
      * a network share would pay with every run. A link that leads back to a folder the search is
      * already in, or whose target is gone, is logged and skipped like an unreadable folder.
      *
+     * A Windows junction is followed as a symbolic link to a folder is, though Java takes it for a plain
+     * folder ([isJunction]): entered as one, a junction that leads to a folder above it would be searched
+     * again and again, and each document below that folder be listed once for every time.
+     *
      * A file that OneDrive or other cloud storage keeps as a placeholder is a document like any other
      * ([isDataFile]), although Java counts it as no regular file: left out, it would lose its protection
      * without a word. Finding it reads nothing of it; the renewal check does, and Windows then downloads
@@ -1486,8 +1492,21 @@ class RenewBatchUseCase(
 
             val matched = mutableListOf<Pair<Path, Any>>()
             var nonPdfCount = 0
+            val targetGone = "what it points to does not exist or cannot be reached"
             try {
                 rootPath.visitFileTree(object : SimpleFileVisitor<Path>() {
+                    /**
+                     * Whether the search is behind a link it follows, where Java follows the links below
+                     * that one too and finds those, junctions among them, that lead back.
+                     */
+                    private var behindLink = false
+
+                    override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                        if (behindLink || !attrs.isOther || !isJunction(dir)) return FileVisitResult.CONTINUE
+                        followLink(dir)
+                        return FileVisitResult.SKIP_SUBTREE
+                    }
+
                     override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
                         if (attrs.isSymbolicLink) {
                             followLink(file)
@@ -1502,19 +1521,25 @@ class RenewBatchUseCase(
                     }
 
                     /**
-                     * Follow the symbolic [link] the walk has come to: search the folder it names, following
-                     * the links in it too, or take the file it names as if it stood where [link] does. A
-                     * link whose target is gone is logged and skipped.
+                     * Follow [link], the symbolic link or junction the walk has come to: search the folder it
+                     * names, following the links in it too, or take the file it names as if it stood where
+                     * [link] does. A link whose target is gone is logged and skipped.
                      */
                     private fun followLink(link: Path) {
                         val target = try {
                             link.readAttributes<BasicFileAttributes>()
                         } catch (e: IOException) {
-                            logSkippedLink(link, "what it points to does not exist or cannot be reached", e, logFile)
+                            logSkippedLink(link, targetGone, e, logFile)
                             return
                         }
                         if (target.isDirectory) {
-                            link.visitFileTree(this, followLinks = true)
+                            val wasBehindLink = behindLink
+                            behindLink = true
+                            try {
+                                link.visitFileTree(this, followLinks = true)
+                            } finally {
+                                behindLink = wasBehindLink
+                            }
                         } else {
                             visitFile(link, target)
                         }
@@ -1531,6 +1556,7 @@ class RenewBatchUseCase(
                             )
                             exc is FileSystemLoopException ->
                                 logSkippedLink(file, "it leads back to a folder the search is already in", exc, logFile)
+                            !file.exists() && isJunction(file) -> logSkippedLink(file, targetGone, exc, logFile)
                             else -> logSkippedGlobPath(file, exc, logFile)
                         }
                         return FileVisitResult.CONTINUE
@@ -1588,7 +1614,7 @@ class RenewBatchUseCase(
     }
 
     /**
-     * Log a symbolic link a glob walk could not follow — once to the application log and, when
+     * Log a symbolic link or junction a glob walk could not follow — once to the application log and, when
      * configured, to the job's [logFile] — so a document behind it is never silently left out.
      *
      * @param link The link that was skipped.

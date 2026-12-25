@@ -76,7 +76,20 @@ internal fun windowsReparseTag(path: Path): Int? {
  * their files, and a file that deduplication or a storage manager moved. A reparse point that names another file, as
  * a link does, holds none, and neither does one of the special files in [SPECIAL_FILE_TAGS].
  */
-internal fun holdsFileData(tag: Int): Boolean = (tag and NAME_SURROGATE) == 0 && !standsForSpecialFile(tag)
+internal fun holdsFileData(tag: Int): Boolean = !namesAnotherFile(tag) && !standsForSpecialFile(tag)
+
+/**
+ * Whether a reparse point with [tag] names another file or folder that opening it leads to, as a symbolic link, a
+ * junction and a folder that a volume is mounted at do. A folder of OneDrive or other cloud storage may be a reparse
+ * point too, but holds its files itself.
+ */
+internal fun namesAnotherFile(tag: Int): Boolean = (tag and NAME_SURROGATE) != 0
+
+/**
+ * Whether the folder at [path] is a junction, or a folder that a volume is mounted at, which leads to another folder
+ * as a symbolic link does, but which Java takes for a plain folder. Always `false` off Windows.
+ */
+internal fun isJunction(path: Path): Boolean = windowsReparseTag(path)?.let { namesAnotherFile(it) } == true
 
 /**
  * Whether a reparse point with [tag] stands for one of the special files in [SPECIAL_FILE_TAGS], such as a socket or an

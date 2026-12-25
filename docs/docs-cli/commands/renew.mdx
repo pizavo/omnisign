@@ -252,8 +252,8 @@ as `System Volume Information` at the root of a Windows drive, cannot be read by
 
 A glob follows symbolic links to folders and to files, and Windows junctions too, so a folder that is
 a link, such as `/srv/archive` linked to a share mounted elsewhere, and an archive put together from
-links are searched through them. A symbolic link whose target is gone, or that leads back to a
-folder the search is already in, is logged and skipped like a folder that cannot be read.
+links are searched through them. A symbolic link or junction whose target is gone, or that leads back
+to a folder the search is already in, is logged and skipped like a folder that cannot be read.
 
 ## Documents kept in the cloud
 
