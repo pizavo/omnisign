@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.repository
 
+import cz.pizavo.omnisign.data.pdf.unpackedBySome
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.validation.ValidationReport
@@ -197,6 +198,22 @@ class ChangedLookTest : FunSpec({
 				differences(filled) shouldBe listOf(emptyList())
 			}
 		}
+	}
+
+	test("an empty field that gets a look only some programs can unpack is a changed look") {
+		val drawing = "0 0 0 rg 0 0 100 40 re f"
+		val changed = pki.signedPdf(signer, document = unsigned()).changed {
+			val field = field("Later")
+			field.appearance = look("") {
+				cosObject.setItem(COSName.FILTER, COSName.FLATE_DECODE)
+				cosObject.createRawOutputStream().use { it.write(unpackedBySome(drawing)) }
+			}
+			val shown = field.normalAppearanceStream.cosObject
+			shown.createInputStream().use { it.readBytes().decodeToString() } shouldBe drawing
+			listOf(field.cosObject)
+		}
+
+		operations.validate(changed).warnings() shouldBe listOf(warning(3))
 	}
 
 	test("a field that is filled in, with a look that shows it, gives one warning") {

@@ -20,6 +20,8 @@ import org.apache.pdfbox.pdmodel.common.PDRectangle
 import org.apache.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentGroup
 import org.apache.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentProperties
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation
+import java.io.ByteArrayOutputStream
+import java.util.zip.DeflaterOutputStream
 
 /**
  * Verifies that [PageFingerprints] tells two states of a page apart by everything PDFBox draws the page from, and not
@@ -126,19 +128,79 @@ class PageFingerprintsTest : FunSpec({
 		val filters = listOf(null, COSName.FLATE_DECODE)
 
 		listOf(
-			"", "q Q", "/Tx BMC EMC", "/Tx BMC \nEMC\n", "% DSBlank\n", "q\r\n% 0 0 9 9 re f\r\nQ", " ".repeat(63),
+			"", "q Q", "/Tx BMC EMC", "/Tx BMC \nEMC\n", "% DSBlank\n", "q\t%DSBlank\r\nQ", " ".repeat(63),
 		).forEach { blank ->
 			filters.forEach { withClue("$blank, $it") { looking(blank, it) shouldBe plain } }
 		}
 		listOf(
 			"0 0 9 9 re f", "/Tx BMC (100 %) Tj EMC", "q % \n0 0 9 9 re f Q", " ".repeat(64) + "0 0 9 9 re f",
-			" ".repeat(64),
+			" ".repeat(64), "% 0 0 9 9 re f", "q\r\n% 0 0 9 9 re f\r\nQ", "%\u000cq", "q\u0000Q",
 		).forEach { painted ->
 			filters.forEach { withClue("$painted, $it") { looking(painted, it) shouldHaveSize 2 } }
 		}
 		looking("q Q", COSName.LZW_DECODE) shouldHaveSize 2
 		looking("q Q", null, "Filter" to COSName.FLATE_DECODE) shouldHaveSize 2
 		looking("", null, "Filter" to COSName.FLATE_DECODE) shouldBe plain
+		annotated("Widget", "AP" to dictionary("N" to COSStream())) shouldBe plain
+	}
+
+	/** A look that holds [packed] as it is and has [entries]. */
+	fun packedLook(packed: ByteArray, vararg entries: Pair<String, COSBase>) = COSStream().apply {
+		createRawOutputStream().use { it.write(packed) }
+		entries.forEach { (key, value) -> setItem(name(key), value) }
+	}
+
+	/** The fingerprints of a page and of a field with [look]. */
+	fun shown(look: COSStream) = annotated("Widget", "AP" to dictionary("N" to look))
+
+	/** "q Q", which paints nothing, packed with nothing special about it. */
+	val packed = ByteArrayOutputStream().also { out ->
+		DeflaterOutputStream(out).use { it.write("q Q".encodeToByteArray()) }
+	}.toByteArray()
+	val flate = "Filter" to COSName.FLATE_DECODE
+
+	test("a look counts that another program might unpack to something else, whatever it unpacks to here") {
+		shown(packedLook(packed, flate)) shouldBe plain
+		shown(packedLook(packed, "Filter" to COSArray(listOf(COSName.FLATE_DECODE)))) shouldBe plain
+		shown(packedLook("q Q".encodeToByteArray(), "Filter" to COSArray())) shouldBe plain
+		listOf("DecodeParms", "DP", "F", "FFilter", "FDecodeParms").forEach { entry ->
+			withClue(entry) {
+				shown(packedLook(packed, flate, entry to dictionary())) shouldHaveSize 2
+				shown(packedLook(ByteArray(0), entry to dictionary())) shouldHaveSize 2
+			}
+		}
+		mapOf(
+			"two filters" to packedLook(packed, "Filter" to COSArray(List(2) { COSName.FLATE_DECODE })),
+			"a filter that is no name" to packedLook("q Q".encodeToByteArray(), "Filter" to COSInteger.ONE),
+			"something behind the data" to packedLook(packed + 0, flate),
+			"much behind the data" to packedLook(packed + ByteArray(100), flate),
+			"an end that is missing" to packedLook(packed.copyOf(packed.size - 1), flate),
+			"a checksum that is wrong" to packedLook(packed.copyOf(packed.size - 1) + 99, flate),
+		).forEach { (what, look) ->
+			withClue(what) { shown(look) shouldHaveSize 2 }
+		}
+	}
+
+	test("a drawing that not every program sees counts, though the same bytes seem to paint nothing") {
+		val drawing = "%\n0 0 200 50 re f"
+		val differences = drawing.encodeToByteArray().let { bytes ->
+			bytes.mapIndexed { index, byte -> (byte - if (index == 0) 0 else bytes[index - 1].toInt()).toByte() }
+		}.toByteArray()
+		val predicted =
+			dictionary("Predictor" to COSInteger.TWO, "Columns" to COSInteger.get(drawing.length.toLong()))
+		val looks = listOf(
+			COSStream().apply {
+				createOutputStream(COSName.FLATE_DECODE).use { it.write(differences) }
+				setItem(COSName.DECODE_PARMS, predicted)
+			},
+			packedLook(unpackedBySome(drawing), flate),
+		)
+
+		differences.none { it == '\n'.code.toByte() || it == '\r'.code.toByte() } shouldBe true
+		looks.forEach { look ->
+			look.createInputStream().use { it.readBytes().decodeToString() } shouldBe drawing
+			shown(look) shouldHaveSize 2
+		}
 	}
 
 	test("an annotation with several looks is told apart by the one it shows") {
