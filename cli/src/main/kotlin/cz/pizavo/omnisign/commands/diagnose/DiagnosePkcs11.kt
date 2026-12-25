@@ -6,6 +6,7 @@ import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import cz.pizavo.omnisign.data.service.Pkcs11DiagnosticsReport
 import cz.pizavo.omnisign.data.service.Pkcs11DiagnosticsService
+import cz.pizavo.omnisign.domain.model.text.shownInReport
 import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -166,13 +167,18 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 		appendIndentedBlock(truth.listTokensOutput, "    ", emptyMessage = "(unavailable)")
 	}
 
-	/** Append each line of [text] after [indent], or [emptyMessage] when [text] is `null` or blank. */
+	/**
+	 * Append each line of [text] after [indent], or [emptyMessage] when [text] is `null` or blank. Another program
+	 * wrote it and may repeat the names a token gives, so each line is written with [shownInReport], save its tabs.
+	 */
 	private fun StringBuilder.appendIndentedBlock(text: String?, indent: String, emptyMessage: String) {
 		if (text.isNullOrBlank()) {
 			appendLine("$indent$emptyMessage")
 			return
 		}
-		text.lineSequence().forEach { line -> appendLine("$indent$line") }
+		text.lineSequence().forEach { line ->
+			appendLine(indent + line.split('\t').joinToString("\t", transform = ::shownInReport))
+		}
 	}
 
 	/** Append the PC/SC readers section, one line per reader with its card state. */
@@ -184,7 +190,7 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 			appendLine("  (no readers detected — pcscd/winscard unreachable, or no readers connected)")
 			return
 		}
-		for (name in readers) appendLine("  - $name")
+		for (name in readers) appendLine("  - ${shownInReport(name)}")
 	}
 
 	/** Append the section of the identity probes, one per merged candidate library. */
@@ -208,8 +214,9 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 		appendLine("    identities (${probe.identities.size}):")
 		for (identity in probe.identities) {
 			val slotHex = "0x%X".format(identity.slotId)
-			val label = identity.label.ifBlank { "(blank label)" }
-			appendLine("      - $label / serial ${identity.serialNumber} / slot ${identity.slotId} ($slotHex)")
+			val label = shownInReport(identity.label.ifBlank { "(blank label)" })
+			val serial = shownInReport(identity.serialNumber)
+			appendLine("      - $label / serial $serial / slot ${identity.slotId} ($slotHex)")
 		}
 	}
 
@@ -251,7 +258,8 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 		}
 		for (token in tokens) {
 			val pinTag = if (token.requiresPin) "requires PIN" else "no PIN"
-			appendLine("  ● ${token.id}  \"${token.name}\"  [${token.type}, $pinTag]")
+			val name = shownInReport(token.name)
+			appendLine("  ● ${shownInReport(token.id)}  \"$name\"  [${token.type}, $pinTag]")
 			token.path?.let { appendLine("    Path: $it") }
 		}
 	}
@@ -281,10 +289,10 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 	private fun StringBuilder.appendNoLoginResult(result: Pkcs11DiagnosticsReport.NoLoginEnumeration) {
 		val slotTag = result.slotId?.let { " slot $it (0x%X)".format(it) } ?: " (default slot)"
 		appendLine()
-		appendLine("  ● ${result.tokenName}$slotTag")
+		appendLine("  ● ${shownInReport(result.tokenName)}$slotTag")
 		appendLine("    ${result.libraryPath}")
 		if (!result.loaded) {
-			appendLine("    ⚠️  no-login enumeration NOT viable — ${result.error}")
+			appendLine("    ⚠️  no-login enumeration NOT viable — ${result.error?.let(::shownInReport)}")
 			return
 		}
 		if (result.entries.isEmpty()) {
@@ -301,9 +309,9 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 				entry.isCertificateEntry -> "cert-only"
 				else -> "other"
 			}
-			appendLine("      - ${entry.alias}  [$kind]")
-			entry.subjectDN?.let { appendLine("        subject: $it") }
-			entry.issuerDN?.let { appendLine("        issuer:  $it") }
+			appendLine("      - ${shownInReport(entry.alias)}  [$kind]")
+			entry.subjectDN?.let { appendLine("        subject: ${shownInReport(it)}") }
+			entry.issuerDN?.let { appendLine("        issuer:  ${shownInReport(it)}") }
 			entry.serialNumber?.let { appendLine("        serial:  $it") }
 		}
 	}
@@ -351,11 +359,11 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 		val plural = if (scan.certificates.size == 1) "certificate" else "certificates"
 		appendLine("    ✅ ${scan.certificates.size} $plural readable WITHOUT a PIN:")
 		for (cert in scan.certificates) {
-			appendLine("      - subject: ${cert.subjectDN}")
-			appendLine("        issuer:  ${cert.issuerDN}")
+			appendLine("      - subject: ${shownInReport(cert.subjectDN)}")
+			appendLine("        issuer:  ${shownInReport(cert.issuerDN)}")
 			appendLine("        serial:  ${cert.serialNumber}   slot ${cert.slotId}")
 			appendLine("        CKA_ID:  ${cert.ckaId.ifBlank { "(none)" }}")
-			appendLine("        label:   ${cert.label.ifBlank { "(none)" }}")
+			appendLine("        label:   ${shownInReport(cert.label.ifBlank { "(none)" })}")
 		}
 	}
 

@@ -67,6 +67,11 @@ from the environment, and then, for a protected file, from a prompt that `--no-p
 
 ## Listing output
 
+A name is what whoever issued the certificate wrote into it. A line break, a terminal escape sequence or
+another control or formatting character in one is printed as a `\u` escape, a line break as `\u000a`, so
+that it cannot start a line of its own or change what your terminal shows. `sign --certificate` takes an
+alias in that form as well as in its own, which `--json` gives.
+
 Each certificate entry shows its **alias**, **subject**, **issuer**, **validity window**,
 **token type**, and **key usages**. The subject and the issuer are distinguished names as RFC 2253
 writes them, as [`config trust list`](../configuration/trust) does: no space after a comma, a comma,

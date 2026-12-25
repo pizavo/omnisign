@@ -44,6 +44,7 @@ import cz.pizavo.omnisign.domain.model.signature.CertificateChainLink
 import cz.pizavo.omnisign.domain.model.signature.CertificateTrustSource
 import cz.pizavo.omnisign.domain.model.signature.displayLabel
 import cz.pizavo.omnisign.domain.model.signature.roleLabel
+import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.lumo.components.Dialog
 import cz.pizavo.omnisign.lumo.components.HorizontalDivider
@@ -258,7 +259,7 @@ private fun CertificateChainNav(
                 }
             }
             CertificateChainNavItem(
-                title = link.commonName ?: link.subjectDN,
+                title = shownInReport(link.commonName ?: link.subjectDN),
                 role = role,
                 icon = icon,
                 iconTint = iconTint,
@@ -389,7 +390,7 @@ private fun CertificateChainNavItem(
                             Tooltip {
                                 val sources = mutableListOf<String>()
                                 for (source in trustedVia) {
-                                    sources.add(source.displayLabel().localized())
+                                    sources.add(shownInReport(source.displayLabel().localized()))
                                 }
                                 Text(
                                     text = stringResource(

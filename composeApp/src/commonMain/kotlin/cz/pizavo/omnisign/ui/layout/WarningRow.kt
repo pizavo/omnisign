@@ -11,6 +11,7 @@ import androidx.compose.ui.text.*
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
+import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.lumo.components.*
 import cz.pizavo.omnisign.ui.model.localizedCountPhrase
@@ -132,7 +133,8 @@ private fun AnnotatedWarningText(
  * Small dialog listing affected certificate or timestamp identifiers.
  *
  * When a human-readable name is available in [idNames] for a given ID, it is displayed
- * as the primary label with the raw DSS identifier shown underneath in secondary style.
+ * as the primary label, written with [shownInReport], with the raw DSS identifier shown
+ * underneath in secondary style.
  * The identifiers are wrapped in a [SelectableContent] so the user can select and copy
  * them for searching or troubleshooting purposes.
  *
@@ -176,7 +178,7 @@ private fun AffectedEntitiesDialog(
 								if (name != null) {
 									Column {
 										Text(
-											text = name,
+											text = shownInReport(name),
 											style = LumoTheme.typography.body2,
 											color = LumoTheme.colors.text,
 										)

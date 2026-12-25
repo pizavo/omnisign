@@ -29,6 +29,7 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.dp
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.lumo.components.Icon
@@ -195,13 +196,14 @@ private fun TrustedCertificateRow(
     markedForRemoval: Boolean = false,
     onAction: (() -> Unit)? = null,
 ) {
+    val subject = shownInReport(certificate.subjectDN)
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = certificate.subjectDN, style = LumoTheme.typography.label1)
+            Text(text = subject, style = LumoTheme.typography.label1)
             Spacer(modifier = Modifier.height(2.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -233,9 +235,9 @@ private fun TrustedCertificateRow(
                         if (markedForRemoval) Res.drawable.icon_arrow_left else Res.drawable.icon_x,
                     ),
                     contentDescription = if (markedForRemoval) {
-                        stringResource(Res.string.trustedcerts_cd_undo_removal, certificate.subjectDN)
+                        stringResource(Res.string.trustedcerts_cd_undo_removal, subject)
                     } else {
-                        stringResource(Res.string.trustedcerts_cd_remove, certificate.subjectDN)
+                        stringResource(Res.string.trustedcerts_cd_remove, subject)
                     },
                     modifier = Modifier.size(16.dp),
                 )
@@ -259,13 +261,14 @@ private fun PendingTrustedCertRow(
     pending: PendingTrustedCert,
     onRemove: () -> Unit,
 ) {
+    val subject = shownInReport(pending.subjectDN)
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = pending.subjectDN, style = LumoTheme.typography.label1)
+            Text(text = subject, style = LumoTheme.typography.label1)
             Spacer(modifier = Modifier.height(2.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -291,7 +294,7 @@ private fun PendingTrustedCertRow(
         ) {
             Icon(
                 painter = painterResource(Res.drawable.icon_x),
-                contentDescription = stringResource(Res.string.trustedcerts_cd_drop_staged, pending.subjectDN),
+                contentDescription = stringResource(Res.string.trustedcerts_cd_drop_staged, subject),
                 modifier = Modifier.size(16.dp),
             )
         }

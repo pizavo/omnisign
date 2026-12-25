@@ -9,6 +9,7 @@ import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.fileExistsAt
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
+import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
@@ -121,7 +122,7 @@ class ConfigShow : CliktCommand(name = "show"), KoinComponent {
 						if (profileCerts.isNotEmpty()) {
 							echo("    Trusted certs  :")
 							profileCerts.forEach { c ->
-								echo("      ${c.subjectDN}  [${c.type}]  ${c.fingerprint}")
+								echo("      ${shownInReport(c.subjectDN)}  [${c.type}]  ${c.fingerprint}")
 							}
 						}
 					}
@@ -142,7 +143,7 @@ class ConfigShow : CliktCommand(name = "show"), KoinComponent {
 				} else {
 					echo("\n[Trusted Certificates]")
 					trustedCerts.forEach { c ->
-						echo("  ● ${c.subjectDN}  [${c.type}]")
+						echo("  ● ${shownInReport(c.subjectDN)}  [${c.type}]")
 						echo("    Fingerprint: ${c.fingerprint}")
 					}
 				}

@@ -6,6 +6,7 @@ import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.parameters.options.option
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.data.preferences.loadFormatPreferences
+import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.value.formatDate
 import cz.pizavo.omnisign.domain.repository.TrustStore
@@ -45,7 +46,7 @@ class TrustCertLister : CliktCommand(name = "list"), KoinComponent {
 					echo("Trusted certificates ($scopeLabel):")
 					val dateFormat = loadFormatPreferences().dateFormat
 					certs.forEach { c ->
-						echo("● ${c.subjectDN} [${c.type}]")
+						echo("● ${shownInReport(c.subjectDN)} [${c.type}]")
 						echo("  expires ${c.notAfter.formatDate(dateFormat = dateFormat)}")
 						echo("  ${c.fingerprint}")
 					}

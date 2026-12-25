@@ -5,6 +5,7 @@ import cz.pizavo.omnisign.domain.model.config.ConfigLayer
 import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.text.shownInReport
 import omnisign.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.PluralStringResource
 import org.jetbrains.compose.resources.StringResource
@@ -375,7 +376,8 @@ private val LAYER_RES: Map<ConfigLayer, StringResource> = mapOf(
  * warning is shown. Any further arguments (e.g. a locale-independent due time) pass through.
  *
  * An error that names configuration layers (see [LAYER_NAMING_KEYS]) carries their English names, which
- * [localizedLayers] replaces by those of the active locale in the same way.
+ * [localizedLayers] replaces by those of the active locale in the same way. Every argument is shown as
+ * [shownArgs] writes it.
  */
 @Composable
 fun LocalizableText.localized(): String = when (this) {
@@ -385,12 +387,12 @@ fun LocalizableText.localized(): String = when (this) {
 		val plural = WARNING_COUNT_PLURAL[key]
 		when {
 			res == null -> english()
-			key in LAYER_NAMING_KEYS -> stringResource(res, *args.map { localizedLayers(it) }.toTypedArray())
-			plural == null -> stringResource(res, *args.toTypedArray())
+			key in LAYER_NAMING_KEYS -> stringResource(res, *shownArgs().map { localizedLayers(it) }.toTypedArray())
+			plural == null -> stringResource(res, *shownArgs().toTypedArray())
 			else -> {
 				val count = affectedCount()
 				val phrase = pluralStringResource(plural, count, count)
-				stringResource(res, phrase, *args.drop(1).toTypedArray())
+				stringResource(res, phrase, *shownArgs().drop(1).toTypedArray())
 			}
 		}
 	}
@@ -406,16 +408,23 @@ private suspend fun LocalizableText.resolve(): String = when (this) {
 		val plural = WARNING_COUNT_PLURAL[key]
 		when {
 			res == null -> english()
-			key in LAYER_NAMING_KEYS -> getString(res, *args.map { resolveLayers(it) }.toTypedArray())
-			plural == null -> getString(res, *args.toTypedArray())
+			key in LAYER_NAMING_KEYS -> getString(res, *shownArgs().map { resolveLayers(it) }.toTypedArray())
+			plural == null -> getString(res, *shownArgs().toTypedArray())
 			else -> {
 				val count = affectedCount()
 				val phrase = getPluralString(plural, count, count)
-				getString(res, phrase, *args.drop(1).toTypedArray())
+				getString(res, phrase, *shownArgs().drop(1).toTypedArray())
 			}
 		}
 	}
 }
+
+/**
+ * The arguments of this message as [EnglishMessages][cz.pizavo.omnisign.domain.model.text.EnglishMessages] writes them
+ * too: a name from a certificate or a token may hold a line break or a mark that reverses the text after it, which
+ * [shownInReport] shows as an escape.
+ */
+private fun LocalizableText.Keyed.shownArgs(): List<String> = args.map(::shownInReport)
 
 /**
  * The configuration layers the English argument [text] names, in the active locale, or [text] itself when it names

@@ -77,7 +77,9 @@ language.
 
 Every signature's certificate chain can be opened from the report. The **full certificate view** shows
 the subject, issuer, validity, key usage, extensions, and fingerprints, and a download button writes
-the certificate to a `.cer` file through the browser.
+the certificate to a `.cer` file through the browser. A line break or another control character in a
+name shows as a `\u` escape there, in the report and wherever else the app shows a name, so that no name
+reads like a line of the app's own.
 
 What is missing here is **Add to trusted certificates**. On the desktop that action writes into your
 own trust store; in the browser, trust belongs to the server and is

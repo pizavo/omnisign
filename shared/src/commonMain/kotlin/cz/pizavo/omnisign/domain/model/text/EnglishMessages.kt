@@ -21,9 +21,14 @@ internal object EnglishMessages {
 	 * desktop and the web, so a placeholder that an argument itself contains, such as a profile named
 	 * `a%2$s`, is shown as written rather than replaced by a later argument. A placeholder without an
 	 * argument stays as it is.
+	 *
+	 * An argument may be a name from a certificate or a token, so each is written with [shownInReport]: a
+	 * line break in it does not start a line of its own, and a terminal acts on no escape sequence in it.
 	 */
 	fun render(key: MessageKey, args: List<String>): String =
-		PLACEHOLDER.replace(template(key)) { match -> args.getOrNull(match.groupValues[1].toInt() - 1) ?: match.value }
+		PLACEHOLDER.replace(template(key)) { match ->
+			args.getOrNull(match.groupValues[1].toInt() - 1)?.let(::shownInReport) ?: match.value
+		}
 
 	/**
 	 * The raw English template for [key], before argument substitution.

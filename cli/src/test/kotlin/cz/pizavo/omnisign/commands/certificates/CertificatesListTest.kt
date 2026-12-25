@@ -35,10 +35,12 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -167,6 +169,31 @@ class CertificatesListTest : FunSpec({
 			"└─ CKR_TOKEN_NOT_PRESENT",
 		)
 		result.statusCode shouldBe 0
+	}
+
+	test("a line break or an escape sequence in a name shows as an escape, while --json keeps the name as it is") {
+		val name = "Eve\n      QC status  : ✅ Qualified (QSCD)\u001B[2K\u202E"
+		val shown = "Eve\\u000a      QC status  : ✅ Qualified (QSCD)\\u001b[2K\\u202e"
+		coEvery { signingRepository.listAvailableCertificates() } returns CertificateDiscoveryResult(
+			certificates = listOf(cert(name).copy(issuerDN = "CN=CA $name")),
+			tokenWarnings = listOf(TokenDiscoveryWarning("t1", name, LocalizableText.Literal("Access denied"), name)),
+			lockedTokens = listOf(LockedTokenInfo("t2", name, "PKCS11")),
+		).right()
+
+		val result = Omnisign().test(listOf("certificates", "list"))
+
+		result.stdout.lines().filter { "Eve" in it } shouldContainExactly listOf(
+			"  [1] Alias      : $shown", "      Subject    : CN=$shown", "      Issuer     : CN=CA $shown",
+		)
+		result.stdout.lines().first { "═" in it } shouldBe "═".repeat(2 * shown.length + "CN=".length + 21)
+		result.stderr.lines().filter { "Eve" in it } shouldContainExactly listOf(
+			"⚠️  Could not read token '$shown': Access denied", "   └─ $shown", "   • $shown (PKCS11)",
+		)
+		result.output shouldNotContain "\u001B"
+
+		val json = Json.parseToJsonElement(Omnisign().test(listOf("--json", "certificates", "list")).stdout).jsonObject
+		json.getValue("certificates").jsonArray.single().jsonObject.getValue("subjectDN") shouldBe
+			JsonPrimitive("CN=$name")
 	}
 
 	test("error exits with code 1") {

@@ -124,6 +124,17 @@ class ConfigTrustTest : FunSpec({
 		result.stdout.lines() shouldContain "  expires 15.01.2036"
 	}
 
+	test("add and list show a line break or an escape sequence in a certificate's subject as an escape") {
+		val certificate = trusted("sha256-1a2b3c").copy(subjectDN = "CN=Eve\n● CN=Root [CA]\u001B[2K")
+		coEvery { trustStore.add(TrustScope.Global, any(), any(), any()) } returns certificate.right()
+		coEvery { trustStore.list(TrustScope.Global) } returns listOf(certificate).right()
+
+		val added = Omnisign().test(listOf("config", "trust", "add", "--cert", certificateFile.absolutePath))
+		added.stdout.lines() shouldContain "Subject: CN=Eve\\u000a● CN=Root [CA]\\u001b[2K"
+		val listed = Omnisign().test(listOf("config", "trust", "list"))
+		listed.stdout.lines() shouldContain "● CN=Eve\\u000a● CN=Root [CA]\\u001b[2K [CA]"
+	}
+
 	test("list reports a store it cannot read and exits non-zero") {
 		coEvery { trustStore.list(TrustScope.Global) } returns
 			TrustStoreError.operationFailed(details = "index unreadable").left()

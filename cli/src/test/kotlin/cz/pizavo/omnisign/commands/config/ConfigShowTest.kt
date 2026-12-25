@@ -11,6 +11,7 @@ import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.CustomPkcs11Library
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
+import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
@@ -32,6 +33,7 @@ import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.mockk
 import org.koin.dsl.module
+import kotlin.time.Instant
 
 /**
  * Behavioral tests for the [ConfigShow] command's rendering of the global configuration and its profiles.
@@ -316,6 +318,26 @@ class ConfigShowTest : FunSpec({
 		output shouldContain "● empty  ⚠️  (file not found)"
 		output shouldContain "● invalid  ⚠️  (file not found)"
 		output shouldContain "    Path: bad"
+	}
+
+	test("shows a line break or an escape sequence in the subject of a trusted certificate as an escape") {
+		val certificate = TrustedCertificate(
+			fingerprint = "sha256-1a2b3c",
+			subjectDN = "CN=Eve\n  ● CN=Root\u001B[2K",
+			notBefore = Instant.parse("2026-01-01T00:00:00Z"),
+			notAfter = Instant.parse("2036-01-01T00:00:00Z"),
+			type = TrustedCertificateType.CA,
+		)
+		coEvery { trustStore.list(any()) } returns listOf(certificate).right()
+		coEvery { getConfig() } returns AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work"))).right()
+
+		val output = Omnisign().test(listOf("config", "show")).stdout
+
+		output.lines().filter { "Eve" in it } shouldBe listOf(
+			"      CN=Eve\\u000a  ● CN=Root\\u001b[2K  [CA]  sha256-1a2b3c",
+			"  ● CN=Eve\\u000a  ● CN=Root\\u001b[2K  [CA]",
+		)
+		output shouldNotContain "\u001B"
 	}
 
 	test("reports a load failure and exits non-zero") {

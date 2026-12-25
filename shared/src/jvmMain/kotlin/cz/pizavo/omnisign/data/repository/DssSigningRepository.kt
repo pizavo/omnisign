@@ -32,6 +32,7 @@ import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.SigningResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.value.Sensitive
@@ -1734,15 +1735,16 @@ class DssSigningRepository(
 	/**
 	 * The refusal to sign under a chain that [revocation] shows a certificate of revoked or
 	 * suspended: [SigningError.CertificateRevoked], naming the certificate by its common name, with
-	 * its subject, serial number and issuer and the revocation's date and reason as the details.
+	 * its subject, serial number and issuer and the revocation's date and reason as the details,
+	 * where the names are written with [shownInReport].
 	 */
 	private fun certificateRevokedError(revocation: RevocationToken<*>): SigningError.CertificateRevoked {
 		val certificate = revocation.relatedCertificate.certificate
 		return SigningError.certificateRevoked(
 			certificate = extractSubjectCN(certificate.subjectX500Principal),
-			details = "Subject: ${certificate.subjectX500Principal.name}; " +
+			details = "Subject: ${shownInReport(certificate.subjectX500Principal.name)}; " +
 					"serial number: ${certificate.serialNumber}; " +
-					"issuer: ${certificate.issuerX500Principal.name}; " +
+					"issuer: ${shownInReport(certificate.issuerX500Principal.name)}; " +
 					"revoked on: ${revocation.revocationDate?.toKotlinInstant() ?: "unknown"}; " +
 					"reason: ${revocation.reason?.shortName ?: "unspecified"}",
 		)
