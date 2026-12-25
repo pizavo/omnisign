@@ -526,15 +526,27 @@ of a form field or an annotation, but DSS draws both states of every page for it
 whatever memory a page asks for, which a few kilobytes can bring to gigabytes. Nothing except a
 validation report says what it finds, so `DssValidationRepository` alone sets a `PageComparison`
 instead. It hashes what each state of a page is drawn from (`PageFingerprints`): size, contents,
-resources, layers, and the look of its annotations, with streams as they lie in the file, packed. The
-value of a form field counts like its look, since a program may draw the field from it, and DSS's
-default policy has no check that tells of a changed one. No page is ever drawn, and no stream unpacked
-but for the few bytes that show that an empty signature field had no look. A look counts as none only if
-every program would read it that way: one with odd filters, damaged data or a comment that is not known
-counts like any other. So documents of any number of pages are compared, where DSS stops at ten. In
-return a page that was written anew and looks the same counts as changed, and so does one that cannot be
-read. Annotations can share what takes long to go through, so the comparison asks the `DocumentWork`
-too, for each object, piece of a stream and field above another. `CostlyPagesTest` checks that.
+resources, layers and annotations, with streams as they lie in the file, packed. No page is ever drawn,
+and no stream unpacked but for the few bytes that show that an empty signature field had no look. A look
+counts as none only if every program would read it that way: one with odd filters, damaged data or a
+comment that is not known counts like any other. So documents of any number of pages are compared, where
+DSS stops at ten. In return a page that was written anew and looks the same counts as changed, and so
+does one that cannot be read. Annotations can share what takes long to go through, so the comparison
+asks the `DocumentWork` too, for each object, piece of a stream and field above another.
+`CostlyPagesTest` checks that.
+
+An annotation counts with everything it holds, and so do the form field it shows (`FormField`), the
+fields above that, and the font and style the form gives its text (`TextStyles`). So do the looks it
+shows only at times (`otherLooks`): the ones for the mouse and for the states it is not in. DSS's
+default policy has no check that tells of a change in any of these, programs differ in what they draw
+from them, and some of it shows only on paper or when somebody opens a comment. What does not count is
+named in `PageFingerprints`, and nothing else is left out: what a program changes that only signs the
+document, such as the flags that lock a field and the date of the last change, and the signature itself.
+A program that signs also adds fonts to the form, so a font counts only for the fields that are drawn
+with it, and the two that PDFBox and Acrobat add to every form count as if they had been there
+(`isStandardFormFont`). A page, field or annotation that an action or a comment names counts by its
+object number, as it would lead through the whole document otherwise. An empty signature field that
+showed nothing is left out once somebody has signed in it.
 
 DSS takes the number of pages from what the document gives, and PDFBox fails to find a page that is
 named there but does not exist. `PageListReader` therefore reads the page tree once and goes by the

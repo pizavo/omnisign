@@ -83,6 +83,14 @@ class CostlyPagesTest : FunSpec({
 		).plain()
 	}
 
+	/** A document in which each of [annotations] has the same looks for [states] states, all of which are blank. */
+	fun sharedStates(annotations: Int, states: Int): ByteArray = HandwrittenPdf(
+		page(sharing(annotations)),
+		5 to "<</Type/Annot/Subtype/Widget/Rect[10 10 60 30]/AP<</N 6 0 R>>>>",
+		6 to "<<${(1..states).joinToString("") { "/S$it 7 0 R" }}>>",
+		7 to "<</Type/XObject/Subtype/Form/Length 0>>stream\n\nendstream",
+	).plain()
+
 	/** Compare [document] with itself within [work]. */
 	fun compare(document: ByteArray, work: DocumentWork) = work.run {
 		val (signed, final) = List(2) { PdfBoxDocumentReader(InMemoryDocument(document)) }
@@ -100,7 +108,8 @@ class CostlyPagesTest : FunSpec({
 			(sharedLook(annotations = 2, references = 1_000) to "Fingerprints.add"),
 		"streams that share their data" to (sharedData(streams = 3, size = 1_500_000) to "Fingerprints.contentsOf"),
 		"fields above many annotations" to
-			(sharedFields(annotations = 2, fields = 1_000) to "FormFieldEntryKt.fieldEntry"),
+			(sharedFields(annotations = 2, fields = 1_000) to "FormField.levels"),
+		"looks that show nothing" to (sharedStates(annotations = 2, states = 1_000) to "ShownLookKt.otherLooks"),
 	).forEach { (what, case) ->
 		val (document, step) = case
 		test("$what end the comparison in $step") {

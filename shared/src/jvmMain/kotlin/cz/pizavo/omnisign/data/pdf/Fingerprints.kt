@@ -41,31 +41,49 @@ internal class Fingerprints(private val isEnabled: (PDOptionalContentGroup) -> B
 	 *
 	 * @throws java.io.IOException When a stream cannot be read.
 	 */
-	fun of(vararg items: COSBase?): String = fingerprint(items.toList(), ofPages = true)
+	fun of(vararg items: COSBase?): String = fingerprint(items.toList(), Role.DRAWN)
 
-	/** The fingerprint of [items], which are what pages are drawn from or, unless [ofPages], a resource of them. */
-	private fun fingerprint(items: List<COSBase?>, ofPages: Boolean): String {
+	/**
+	 * The fingerprint of [part], which is the entries of an annotation or a form field. It can lead to pages, fields
+	 * and other annotations, and through them to the whole document. The number of such an object counts and not what
+	 * is in it, since that is compared by itself.
+	 *
+	 * @throws java.io.IOException When a stream cannot be read.
+	 */
+	fun ofPart(part: COSDictionary): String = fingerprint(listOf(part), Role.PART)
+
+	/**
+	 * The fingerprint of [resource], such as a font, which is worked out only once.
+	 *
+	 * @throws java.io.IOException When a stream cannot be read.
+	 */
+	fun ofResource(resource: COSBase?): String =
+		resources.getOrPut(resource) { fingerprint(listOf(resource), Role.OTHER) }
+
+	/** The fingerprint of [items], each of which has the role [role]. */
+	private fun fingerprint(items: List<COSBase?>, role: Role): String {
 		val digest = MessageDigest.getInstance(ALGORITHM)
 		val seen = IdentityHashMap<COSBase, Int>()
-		items.forEach { digest.add(it, seen, ofPages) }
+		items.forEach { digest.add(it, seen, role) }
 		return digest.digest().toHexString()
 	}
 
 	/**
 	 * Add [item] and what it refers to. Every object that is read passes here. What has been added before is in [seen],
 	 * numbered in the order it was met, and only its number is added, which tells it from everything else that was met.
-	 *
-	 * @param isDrawn Whether [item] is a page or the look of an annotation, whose resources others may share.
 	 */
-	private fun MessageDigest.add(item: COSBase?, seen: MutableMap<COSBase, Int>, isDrawn: Boolean = false) {
+	private fun MessageDigest.add(item: COSBase?, seen: MutableMap<COSBase, Int>, role: Role) {
 		val value = item.resolved()
+		if (role == Role.NAMED && value is COSDictionary && value !is COSStream) {
+			(item as? COSObject)?.key?.let { return add("at $it") }
+		}
 		seen[value]?.let { return add("seen $it") }
 		if (value is COSDictionary || value is COSArray) seen[value] = seen.size
 		when (value) {
-			is COSDictionary -> addEntries(value, seen, isDrawn)
+			is COSDictionary -> addEntries(value, seen, role)
 			is COSArray -> {
 				add("[")
-				value.forEach { add(it, seen) }
+				value.forEach { add(it, seen, if (role == Role.DRAWN) Role.OTHER else role) }
 				add("]")
 			}
 			is COSName -> add(value)
@@ -80,11 +98,16 @@ internal class Fingerprints(private val isEnabled: (PDOptionalContentGroup) -> B
 	}
 
 	/** Add the entries of [dictionary], the data if it is a stream, and the state if it is a layer. */
-	private fun MessageDigest.addEntries(dictionary: COSDictionary, seen: MutableMap<COSBase, Int>, isDrawn: Boolean) {
+	private fun MessageDigest.addEntries(dictionary: COSDictionary, seen: MutableMap<COSBase, Int>, role: Role) {
+		val isPart = (role == Role.PART || role == Role.NAMED) && dictionary !is COSStream
 		add("<<")
 		dictionary.sorted().forEach { (key, value) ->
 			add(key)
-			if (isDrawn && key == COSName.RESOURCES) addResources(value) else add(value, seen)
+			when {
+				role == Role.DRAWN && key == COSName.RESOURCES -> addResources(value)
+				isPart -> add(value, seen, if (key in NAMES_ANOTHER) Role.NAMED else Role.PART)
+				else -> add(value, seen, Role.OTHER)
+			}
 		}
 		if (dictionary is COSStream && dictionary.hasData()) add(contentsOf(dictionary))
 		(PDPropertyList.create(dictionary) as? PDOptionalContentGroup)?.let { add("${isEnabled(it)}") }
@@ -100,15 +123,11 @@ internal class Fingerprints(private val isEnabled: (PDOptionalContentGroup) -> B
 			add(kind)
 			(named.resolved() as? COSDictionary)?.sorted()?.forEach { (name, resource) ->
 				add(name)
-				add(fingerprintOf(resource.resolved()))
+				add(ofResource(resource.resolved()))
 			}
 			add(">>")
 		}
 	}
-
-	/** The fingerprint of [resource], which is worked out only once. */
-	private fun fingerprintOf(resource: COSBase?): String =
-		resources.getOrPut(resource) { fingerprint(listOf(resource), ofPages = false) }
 
 	/**
 	 * This number as the document has it, unless it is written as numbers are in a PDF. PDFBox reads one with an
@@ -149,7 +168,31 @@ internal class Fingerprints(private val isEnabled: (PDOptionalContentGroup) -> B
 		digest.digest()
 	}
 
+	/** What an object is to the document, which decides how it counts. */
+	private enum class Role {
+		/** A page or the look of an annotation, whose resources others may share. */
+		DRAWN,
+
+		/** What an annotation or a form field has in it. */
+		PART,
+
+		/** What an annotation or a form field names, but does not have in it. */
+		NAMED,
+
+		/** Anything else. */
+		OTHER,
+	}
+
 	private companion object {
+		/**
+		 * The entries of an annotation, of a form field and of an action through which they name a page, an annotation,
+		 * a field or an element of the structure.
+		 */
+		val NAMES_ANOTHER = setOf(
+			COSName.P, COSName.PARENT, COSName.KIDS, COSName.POPUP, COSName.IRT, COSName.DEST, COSName.D, COSName.PG,
+			COSName.FIELDS, COSName.getPDFName("SD"), COSName.getPDFName("AN"),
+		)
+
 		const val ALGORITHM = "SHA-256"
 		const val BUFFER_SIZE = 8192
 

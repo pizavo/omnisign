@@ -402,9 +402,10 @@ is preserved), since there is no LOTL to check membership against. This alert ne
   `nonRepudiation`. Common for S/MIME certificates.
 - *"Visual difference is detected on page(s) …"* — the pages named are not as they were when the
   document was signed. Someone filled in a form field or changed a comment, for example, which leaves
-  the signature intact. A page is also named when a form field holds another value now but still shows
-  the old one, because some programs show the value, or when a program saved it in another way without
-  changing how it looks. So compare the page with the document you signed or received.
+  the signature intact. The change can be one you don't see at once: a form field that holds another
+  value now but still shows the old one, whose text another program shows in white, or that is no
+  longer printed. A page is also named when a program saved it in another way without changing how it
+  looks. So compare the page with the document you signed or received.
 - *"OmniSign could not compare the document with what was signed or timestamped, so it cannot tell
   whether the document was changed afterwards."* — something was added to the file after this
   signature or timestamp, and OmniSign could not find out what it does, for example because it is

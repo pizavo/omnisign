@@ -1,33 +1,38 @@
 package cz.pizavo.omnisign.data.pdf
 
-import org.apache.pdfbox.cos.COSArray
+import org.apache.pdfbox.cos.COSBase
 import org.apache.pdfbox.cos.COSBoolean
 import org.apache.pdfbox.cos.COSDictionary
 import org.apache.pdfbox.cos.COSInteger
 import org.apache.pdfbox.cos.COSName
+import org.apache.pdfbox.cos.COSNumber
 import org.apache.pdfbox.cos.COSStream
+import org.apache.pdfbox.cos.COSString
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationFreeText
-import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationLine
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationWidget
-import java.util.zip.DataFormatException
-import java.util.zip.Inflater
+import java.util.IdentityHashMap
 
 /**
- * Tells what the pages of one state of a document, [document], are drawn from. Where that is the same in two states, a
- * page looks the same in both, so neither has to be drawn to know it.
+ * Tells two states of a page of [document] apart by what the page is drawn from. A page with the same fingerprints as
+ * another looks the same, so neither has to be drawn to know it.
+ *
+ * An annotation counts with everything it has, and so does the form field it shows, since programs differ in what they
+ * draw from it, and much of it shows only when somebody opens a comment, prints the page or types into the field. The
+ * exceptions are what a program changes that only signs the document, and what leads elsewhere.
  */
 internal class PageFingerprints(document: PDDocument) {
 
-	private val form = document.documentCatalog.cosObject.getCOSDictionary(COSName.ACRO_FORM)
 	private val layers = document.documentCatalog.ocProperties
 	private val fingerprints = Fingerprints { layers == null || layers.isGroupEnabled(it) }
+	private val styles =
+		TextStyles(document.documentCatalog.cosObject.getCOSDictionary(COSName.ACRO_FORM), fingerprints)
+	private val fieldsAbove = IdentityHashMap<COSDictionary, COSString>()
 
 	/**
-	 * The fingerprint of [page] without its annotations, and those of the ones among [annotations] that are drawn, in
-	 * the order they are drawn in.
+	 * The fingerprint of [page] without its annotations, and those of [annotations], in the order they are drawn in.
 	 *
 	 * @throws java.io.IOException When what the page is drawn from cannot be read.
 	 */
@@ -37,106 +42,54 @@ internal class PageFingerprints(document: PDDocument) {
 			setItem(COSName.RESOURCES, page.resources?.cosObject)
 		}
 		val own = fingerprints.of(page.cropBox.cosArray, COSInteger.get(page.rotation.toLong()), drawn)
-		return listOf(own) + annotations.mapNotNull(::of)
+		return listOf(own) + annotations.map(::of)
 	}
 
-	/**
-	 * The fingerprint of all that decides how [annotation] looks, or `null` when nothing is drawn for it. A text
-	 * without a look takes its font from the form of the document, and its style too when it has none of its own.
-	 *
-	 * The value of a form field counts like its look, as some programs draw the field from it.
-	 */
-	private fun of(annotation: PDAnnotation): String? {
-		if (annotation.isHidden || annotation.isNoView) return null
-		val box = annotation.rectangle
-		val hasRoom = box != null && box.width > 0 && box.height > 0
-		val look = if (hasRoom) annotation.normalAppearanceStream?.cosObject?.takeUnless { it.isBlank() } else null
-		val hasNoLook = annotation.appearance?.normalAppearance == null
-		val source = if (hasNoLook || annotation.isNoRotate) madeUpFrom(annotation) else null
-		val values = if (hasRoom && annotation.isFillable()) annotation.fieldValues() else emptyList()
-		if (look == null && source == null && values.all { it == null }) return null
-		val style = if (source != null && annotation is PDAnnotationFreeText) form else null
+	/** The fingerprint of [annotation], of the form field it shows, and of what its text is drawn with. */
+	private fun of(annotation: PDAnnotation): String {
+		val field = FormField(annotation)
+		val isWidget = annotation is PDAnnotationWidget
+		val hasText = isWidget && !field.isSignature || annotation is PDAnnotationFreeText
+		val fieldFlags = (field.entry(COSName.FF) as? COSNumber)?.intValue() ?: 0
 		return fingerprints.of(
-			box?.cosArray,
-			COSBoolean.getBoolean(annotation.isNoRotate),
-			COSBoolean.getBoolean(annotation.isInvisible),
-			annotation.cosObject.getItem(COSName.OC),
-			look,
-			source,
-			style?.getItem(COSName.DR),
-			style?.getItem(COSName.DA),
-			*values.toTypedArray(),
+			annotation.shownLook(),
+			COSString(fingerprints.of(*annotation.otherLooks().toTypedArray())),
+			annotation.rectangle?.cosArray,
+			COSInteger.get((annotation.annotationFlags and ONLY_FOR_EDITING.inv()).toLong()),
+			COSInteger.get((fieldFlags and READ_ONLY.inv()).toLong()),
+			COSBoolean.getBoolean(isWidget || annotation.appearance?.normalAppearance != null),
+			entriesOf(annotation.cosObject),
+			*(if (hasText) styles.of(field) else emptyList()).toTypedArray(),
+			*field.levels.drop(1).map { fieldsAbove.getOrPut(it) { entriesOf(it) } }.toTypedArray(),
 		)
 	}
 
 	/**
-	 * What PDFBox makes up a look for [annotation] from, or `null` when it makes up none, as for a form field. It does
-	 * that for an annotation without a look, even one without any room, and for some that do not turn with the page.
+	 * The fingerprint of what [part], an annotation or a form field, has, without what counts otherwise or not at all.
+	 * A signature is such a thing, as it is validated by itself.
 	 */
-	private fun madeUpFrom(annotation: PDAnnotation): COSDictionary? {
-		if (annotation is PDAnnotationWidget) return null
-		return COSDictionary(annotation.cosObject).apply {
-			NOT_DRAWN.forEach(::removeItem)
-			if (annotation !is PDAnnotationFreeText && annotation !is PDAnnotationLine) removeItem(COSName.CONTENTS)
+	private fun entriesOf(part: COSDictionary): COSString {
+		val counted = COSDictionary(part).apply {
+			(COMPARED_OTHERWISE + LEADS_ELSEWHERE + HARMLESS).forEach(::removeItem)
+			if (getDictionaryObject(COSName.V).let { it is COSDictionary && it !is COSStream }) removeItem(COSName.V)
 		}
-	}
-
-	/**
-	 * Whether this look paints nothing in any program, as that of a signature field often does until someone signs
-	 * there. Only a few bytes are read to find that out.
-	 *
-	 * Programs differ in how they read a stream that is damaged or odd: what one takes for a comment, or cannot unpack
-	 * at all, may be a drawing for the next. So a look is blank only if it can be read in one way, and all that is in
-	 * it is known to paint nothing.
-	 */
-	private fun COSStream.isBlank(): Boolean {
-		if (READ_IN_OTHER_WAYS.any(::containsKey)) return false
-		val packed = if (hasData()) createRawInputStream().use { it.readNBytes(BLANK_SIZE) } else ByteArray(0)
-		if (packed.size == BLANK_SIZE) return false
-		val steps = filters.let { if (it is COSArray) it.toList() else listOfNotNull(it) }
-		val content = when {
-			packed.isEmpty() || steps.isEmpty() -> packed
-			steps == listOf(COSName.FLATE_DECODE) -> inflated(packed) ?: return false
-			else -> return false
-		}
-		return content.decodeToString().split(' ', '\t', '\r', '\n').all { it in PAINTS_NOTHING }
-	}
-
-	/** What [packed] unpacks to, or `null` when that is not all there is in it, too much, or in doubt. */
-	private fun inflated(packed: ByteArray): ByteArray? {
-		val inflater = Inflater()
-		val content = ByteArray(BLANK_SIZE)
-		return try {
-			inflater.setInput(packed)
-			val size = inflater.inflate(content)
-			content.copyOf(size).takeIf { size < BLANK_SIZE && inflater.finished() && inflater.remaining == 0 }
-		} catch (_: DataFormatException) {
-			null
-		} finally {
-			inflater.end()
-		}
+		return COSString(fingerprints.ofPart(counted) + fingerprints.of(part.getItem(COSName.DR)))
 	}
 
 	private companion object {
-		/** Fewer bytes than this a look has to have, packed and unpacked, to be taken for one that paints nothing. */
-		const val BLANK_SIZE = 64
+		/** What [of] looks at for itself. */
+		val COMPARED_OTHERWISE = listOf(COSName.AP, COSName.RECT, COSName.F, COSName.FF, COSName.DR)
 
-		/**
-		 * What the look of a field that shows nothing is made of: marks around its text, which is missing, and the
-		 * comment that some programs leave in a signature field. The comment is known word by word, as programs do not
-		 * agree where one ends.
-		 */
-		val PAINTS_NOTHING = setOf("", "q", "Q", "/Tx", "BMC", "EMC", "%", "DSBlank", "%DSBlank")
+		/** The page, the fields and the window of an annotation. */
+		val LEADS_ELSEWHERE = listOf(COSName.P, COSName.PARENT, COSName.KIDS, COSName.POPUP)
 
-		/** The entries of a stream that make its data something else than its filter alone would. */
-		val READ_IN_OTHER_WAYS = listOf(
-			COSName.DECODE_PARMS, COSName.DP, COSName.F, COSName.getPDFName("FFilter"), COSName.F_DECODE_PARMS,
-		)
+		/** When something was changed last, two ways to refer to it, and whether its window is open at first. */
+		val HARMLESS = listOf(COSName.M, COSName.NM, COSName.STRUCT_PARENT, COSName.getPDFName("Open"))
 
-		/** The entries of an annotation that do not show in the look PDFBox makes up for it. */
-		val NOT_DRAWN = listOf(
-			COSName.P, COSName.PARENT, COSName.POPUP, COSName.A, COSName.AA, COSName.PA, COSName.DEST, COSName.M,
-			COSName.NM, COSName.T, COSName.CREATION_DATE, COSName.STRUCT_PARENT, COSName.IRT, COSName.RC,
-		)
+		/** The flags of an annotation that keep people from changing it: that it is read-only or locked. */
+		const val ONLY_FOR_EDITING = 64 or 128 or 512
+
+		/** The flag of a field that nobody can fill in, which a program sets when a new signature locks the field. */
+		const val READ_ONLY = 1
 	}
 }

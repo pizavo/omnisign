@@ -65,7 +65,7 @@ class PageComparison : PdfDifferencesFinder by DefaultPdfDifferencesFinder() {
 		return (1..minOf(signed.numberOfPages, final.numberOfPages)).filter { number ->
 			DocumentWork.current()?.check()
 			try {
-				before.of(signed.getPDPage(number), signed.getPDPage(number).annotations) !=
+				before.of(signed.getPDPage(number), annotationsBefore(number, signed, final)) !=
 					now.of(final.getPDPage(number), annotationsKept(number, signed, final))
 			} catch (e: Exception) {
 				unreadable(number, e)
@@ -86,6 +86,26 @@ class PageComparison : PdfDifferencesFinder by DefaultPdfDifferencesFinder() {
 	}
 
 	/**
+	 * The annotations on the page with [number] of [signed], in their order, without the signature fields that showed
+	 * nothing and that somebody has signed in by the state of [final]. Such a field is another annotation now.
+	 */
+	private fun annotationsBefore(
+		number: Int,
+		signed: PdfBoxDocumentReader,
+		final: PdfBoxDocumentReader,
+	): List<PDAnnotation> {
+		val annotations = signed.getPDPage(number).annotations
+		if (annotations.none { it.isOpenPlace() }) return annotations
+		val signedNow =
+			final.getPDPage(number).annotations.map(::FormField).filter { it.isSigned }.map { it.name }.toSet()
+		return annotations.filterNot { FormField(it).name in signedNow && it.isOpenPlace() }
+	}
+
+	/** Whether this is a field that nobody has signed in yet, and that does not show it. */
+	private fun PDAnnotation.isOpenPlace(): Boolean =
+		FormField(this).run { isSignature && !isSigned } && (isHidden || isNoView || shownLook() == null)
+
+	/**
 	 * The annotations on the page with [number] of [final], in their order, without those that are not in [signed], by
 	 * the place, the name and the state that DSS tells them apart by.
 	 */
@@ -99,14 +119,15 @@ class PageComparison : PdfDifferencesFinder by DefaultPdfDifferencesFinder() {
 	}
 
 	/**
-	 * The annotations on the page with [number], each with what DSS tells it apart by if it has a place. DSS takes a
-	 * field that has a value for a signed one, which would make another annotation of a field that was filled in.
+	 * The annotations on the page with [number], each with what DSS tells it apart by if it has a place. DSS takes any
+	 * field that has a value itself for a signed one, which would make another annotation of a field that was filled
+	 * in, and none of a signature field that has its signature in a field above it.
 	 */
 	private fun PdfBoxDocumentReader.annotationsOn(number: Int): List<Pair<PDAnnotation, PdfAnnotation?>> {
 		val places = getPdfAnnotations(number).iterator()
 		return getPDPage(number).annotations.map { annotation ->
 			val place = if (annotation.rectangle == null) null else places.next()
-			annotation to place?.apply { if (annotation.isFillable()) isSigned = false }
+			annotation to place?.apply { isSigned = FormField(annotation).isSigned }
 		}
 	}
 }

@@ -17,6 +17,7 @@ import org.apache.pdfbox.cos.COSName
 import org.apache.pdfbox.cos.COSNull
 import org.apache.pdfbox.cos.COSNumber
 import org.apache.pdfbox.cos.COSObject
+import org.apache.pdfbox.cos.COSObjectKey
 import org.apache.pdfbox.cos.COSStream
 import org.apache.pdfbox.cos.COSString
 import org.apache.pdfbox.filter.DecodeOptions
@@ -65,6 +66,21 @@ class FingerprintsTest : FunSpec({
 		pairs.forEach { (first, second) ->
 			withClue(first) { fingerprint(first) shouldBe fingerprint(second) }
 		}
+	}
+
+	test("a page or a field that is named counts by its number only in what belongs to an annotation") {
+		/** Something that names the object with [number], which holds [content], where an action has its target. */
+		fun naming(content: String, number: Long = 7) =
+			dictionary("D" to COSObject(dictionary("X" to name(content)), COSObjectKey(number, 0)))
+
+		/** The fingerprint of [part] as an annotation. */
+		fun part(part: COSDictionary) = Fingerprints { true }.ofPart(part)
+
+		part(naming("a")) shouldBe part(naming("b"))
+		part(naming("a")) shouldNotBe part(naming("a", number = 8))
+		fingerprint(naming("a")) shouldNotBe fingerprint(naming("b"))
+		fingerprint(dictionary("X" to naming("a"))) shouldNotBe fingerprint(dictionary("X" to naming("b")))
+		Fingerprints { true }.ofResource(naming("a")) shouldNotBe Fingerprints { true }.ofResource(naming("b"))
 	}
 
 	test("objects that differ in anything have different fingerprints") {

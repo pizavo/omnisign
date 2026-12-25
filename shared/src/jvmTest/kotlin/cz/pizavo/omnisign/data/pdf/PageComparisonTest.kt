@@ -242,6 +242,44 @@ class PageComparisonTest : FunSpec({
 		expect("a field that said to sign here", field("0.9 g 0 0 9 9 re f", false), signed, changed = true)
 	}
 
+	test("a signature in an empty field that is above its annotation changes nothing, unlike a change of the field") {
+		/** The annotation at [y] with [entries], below the field [name] with a signature that has [look], if any. */
+		fun PDDocument.place(
+			name: String,
+			y: Float,
+			look: String?,
+			vararg entries: Pair<String, String>,
+		): PDAnnotation {
+			val field = COSDictionary().apply {
+				setItem(COSName.FT, COSName.SIG)
+				setString(COSName.T, name)
+				if (look != null) setItem(COSName.V, COSDictionary().apply { setItem(COSName.TYPE, COSName.SIG) })
+			}
+			return PDAnnotationWidget().apply {
+				if (look != null) appearance = stamp(10f, look).appearance
+				rectangle = PDRectangle(100f, y, 60f, 20f)
+				cosObject.setItem(COSName.PARENT, field)
+				entries.forEach { (key, value) -> cosObject.setString(key, value) }
+			}
+		}
+
+		/** A document with a stamp and one such place. */
+		fun below(look: String?, vararg entries: Pair<String, String>) =
+			document { listOf(stamp(60f, "0.2"), place("Signature", 10f, look, *entries)) }
+
+		/** A document with two such places, of which the second is there if [isWhole]. */
+		fun two(look: String?, isWhole: Boolean = true) = document {
+			listOfNotNull(place("Seller", 10f, look), if (isWhole) place("Buyer", 40f, null) else null)
+		}
+
+		expect("a signature", below(null), below("0.3"), changed = false, seen = true)
+		expect("the same signature", below("0.3"), below("0.3"), changed = false)
+		expect("another look of it", below("0.3"), below("0.4"), changed = true)
+		expect("a field that is still empty", below(null), below(null, "TU" to "Buyer"), changed = true, seen = false)
+		expect("a signature in one of two", two(null), two("0.3"), changed = false, seen = true)
+		expect("the other one is gone", two(null), two("0.3", isWhole = false), changed = true)
+	}
+
 	test("another value in a form field changes a page, even if DSS draws nothing for it") {
 		/** A document with a text field that has no look, and that has the value [value] if there is one. */
 		fun field(value: String?) = document {

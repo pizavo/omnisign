@@ -2,9 +2,14 @@ package cz.pizavo.omnisign.data.repository
 
 import cz.pizavo.omnisign.data.pdf.unpackedBySome
 import cz.pizavo.omnisign.data.trust.FileTrustStore
+import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
+import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel as Level
+import cz.pizavo.omnisign.domain.model.parameters.VisibleSignatureParameters
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.validation.ValidationReport
 import cz.pizavo.omnisign.domain.service.CredentialStore
+import cz.pizavo.omnisign.e2e.LocalTestTsa
 import eu.europa.esig.dss.enumerations.SignatureLevel
 import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
@@ -27,7 +32,10 @@ import io.kotest.matchers.shouldBe
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.apache.pdfbox.Loader
+import org.apache.pdfbox.cos.COSArray
+import org.apache.pdfbox.cos.COSBase
 import org.apache.pdfbox.cos.COSDictionary
+import org.apache.pdfbox.cos.COSInteger
 import org.apache.pdfbox.cos.COSName
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
@@ -66,7 +74,13 @@ class ChangedLookTest : FunSpec({
 	val timestamps =
 		pki.issue("timestamps", root, LoopbackPki.Purpose.TIMESTAMPS, addresses = setOf(LoopbackPki.Address.CRL))
 	val factory = DssServiceFactory(mockk<CredentialStore>(relaxed = true))
-	val operations = DocumentOperations(factory, FileTrustStore(tempdir().toPath()), tempdir())
+	val tsa = LocalTestTsa.start(timestamps.p12(), LoopbackPki.PASSWORD)
+	afterSpec { tsa.close() }
+	val trusted = FileTrustStore(tempdir().toPath())
+	beforeSpec {
+		trusted.add(TrustScope.Global, root.certificate.encoded, TrustedCertificateType.ANY).shouldBeRight()
+	}
+	val operations = DocumentOperations(factory, trusted, tempdir(), tsa.url)
 
 	/** The look of a field of 100 by 20 points that [adjust] changes and that draws [content]. */
 	fun PDDocument.look(content: String, adjust: PDAppearanceStream.() -> Unit = {}) =
@@ -222,6 +236,165 @@ class ChangedLookTest : FunSpec({
 
 		operations.validate(signed.filled("Amount", "900").repainted()).allWarnings().single() - before.toSet() shouldBe
 			warning(3)
+	}
+
+	/** A font that is called [base], as in the resources of a form. */
+	fun font(base: String, vararg entries: Pair<COSName, COSBase>) = COSDictionary().apply {
+		setItem(COSName.TYPE, COSName.FONT)
+		setItem(COSName.SUBTYPE, COSName.TYPE1)
+		setName(COSName.BASE_FONT, base)
+		entries.forEach { (key, value) -> setItem(key, value) }
+	}
+
+	/** The form of this document. */
+	fun PDDocument.form(): COSDictionary = documentCatalog.cosObject.getCOSDictionary(COSName.ACRO_FORM)
+
+	/** The entry [key] of this dictionary, a dictionary that is new if there is none. */
+	fun COSDictionary.under(key: COSName): COSDictionary =
+		getCOSDictionary(key) ?: COSDictionary().also { setItem(key, it) }
+
+	/**
+	 * The document [unsigned] makes, where the form has fonts and a style, the field "Amount" has a style of its own,
+	 * room for ten characters, and is printed, and a comment on the last page speaks of 100 EUR.
+	 */
+	fun withStyles(): ByteArray = unsigned {
+		form().setString(COSName.DA, "/Body 10 Tf 0 g")
+		form().setBoolean(COSName.NEED_APPEARANCES, true)
+		form().under(COSName.DR).under(COSName.FONT).run {
+			setItem(COSName.HELV, font("Helvetica"))
+			setItem("Body", font("Courier"))
+		}
+		amount().cosObject.run {
+			setString(COSName.DA, "/Body 12 Tf 0 g")
+			setInt(COSName.MAX_LEN, 10)
+			setInt(COSName.F, 4)
+		}
+		val page = getPage(2)
+		page.annotations = page.annotations + PDAnnotationText().apply {
+			rectangle = PDRectangle(400f, 700f, 20f, 20f)
+			contents = "100 EUR"
+			appearance = look("0.5 g 0 0 100 20 re f")
+		}
+	}
+
+	test("a change that shows only in some programs, on paper or in the window of a comment is a changed look") {
+		val signed = pki.signedPdf(signer, document = withStyles())
+
+		operations.validate(signed).warnings() shouldBe listOf(emptyList())
+		mapOf<String, PDDocument.() -> COSDictionary>(
+			"white text" to { amount().cosObject.apply { setString(COSName.DA, "/Body 1 Tf 1 g") } },
+			"room for one character" to { amount().cosObject.apply { setInt(COSName.MAX_LEN, 1) } },
+			"a password" to { amount().cosObject.apply { setInt(COSName.FF, 1 shl 13) } },
+			"not on paper" to { amount().cosObject.apply { setInt(COSName.F, 0) } },
+			"white text in all fields" to { form().apply { setString(COSName.DA, "/Body 1 Tf 1 g") } },
+			"another font" to {
+				form().apply { under(COSName.DR).under(COSName.FONT).setItem("Body", font("ZapfDingbats")) }
+			},
+			"another comment" to { getPage(2).annotations.last().apply { contents = "900 EUR" }.cosObject },
+		).forEach { (what, change) ->
+			withClue(what) {
+				operations.validate(signed.changed { listOf(change()) }).warnings() shouldBe listOf(warning(3))
+			}
+		}
+	}
+
+	test("another look for the mouse or for a state that a field is not in is a changed look, and a signature is not") {
+		/** A look that is filled with [gray]. */
+		fun PDDocument.filledWith(gray: String): PDAppearanceStream =
+			look("$gray g 0 0 100 20 re f").normalAppearance.appearanceStream
+
+		val signed = pki.signedPdf(signer, document = unsigned {
+			amount().appearance = look("0.2 g 0 0 100 20 re f").apply {
+				setRolloverAppearance(filledWith("0.3"))
+				setDownAppearance(filledWith("0.4"))
+			}
+			field("Note").cosObject.setName(COSName.AS, "Off")
+			field("Note").appearance.cosObject.setItem(COSName.N, COSDictionary().apply {
+				setItem("Yes", filledWith("0.3"))
+				setItem("Off", filledWith("0.8"))
+			})
+			field("Later").appearance = look("").apply {
+				setRolloverAppearance(look("/Tx BMC EMC").normalAppearance.appearanceStream)
+				setDownAppearance(look("q Q").normalAppearance.appearanceStream)
+			}
+		})
+
+		operations.validate(signed).warnings() shouldBe listOf(emptyList())
+		mapOf<String, PDDocument.() -> COSDictionary>(
+			"under the mouse" to { amount().appearance.apply { setRolloverAppearance(filledWith("0.9")) }.cosObject },
+			"pressed" to { amount().appearance.apply { setDownAppearance(filledWith("0.9")) }.cosObject },
+			"another state" to {
+				field("Note").appearance.cosObject.getCOSDictionary(COSName.N)
+					.apply { setItem("Yes", filledWith("0.9")) }
+			},
+			"new under the mouse" to {
+				field("Note").appearance.apply { setRolloverAppearance(filledWith("0.9")) }.cosObject
+			},
+		).forEach { (what, change) ->
+			withClue(what) {
+				val changed = signed.changed { listOf(change(), amount().cosObject, field("Note").cosObject) }
+				operations.validate(changed).warnings() shouldBe listOf(warning(3))
+			}
+		}
+		val both = pki.signedPdf(second, document = signed) { imageParameters.fieldParameters.fieldId = "Later" }
+		operations.validate(both).warnings() shouldBe listOf(emptyList(), emptyList())
+	}
+
+	test("what Acrobat changes besides when somebody signs gives no warning") {
+		val usual = COSDictionary().apply {
+			val quote = COSName.getPDFName("quotesingle")
+			setItem(COSName.DIFFERENCES, COSArray(listOf(COSInteger.get(39), quote)))
+		}
+
+		listOf(unsigned(), withStyles()).forEachIndexed { index, document ->
+			val signed = pki.signedPdf(signer, document = document)
+			val prepared = signed.changed {
+				val form = form()
+				if (!form.containsKey(COSName.DA)) form.setString(COSName.DA, "/Helv 0 Tf 0 g ")
+				form.removeItem(COSName.NEED_APPEARANCES)
+				form.setInt(COSName.SIG_FLAGS, 3)
+				form.under(COSName.DR).under(COSName.FONT).run {
+					setItem(COSName.HELV, font("Helvetica", COSName.NAME to COSName.HELV, COSName.ENCODING to usual))
+					setItem(COSName.ZA_DB, font("ZapfDingbats", COSName.NAME to COSName.ZA_DB))
+					setItem("T1_0", font("Mine"))
+				}
+				val field = PDSignatureField(documentCatalog.getAcroForm(null)).apply {
+					partialName = "Buyer"
+					widgets.single().rectangle = PDRectangle(50f, 100f, 100f, 40f)
+					cosObject.setString(COSName.DA, "/T1_0 0 Tf 0 g")
+				}
+				form.getCOSArray(COSName.FIELDS).add(field.cosObject)
+				val page = getPage(2)
+				page.annotations.forEach { it.setModifiedDate("D:20260101120000Z") }
+				listOf("Amount", "Note").forEach { name ->
+					field(name).cosObject.run { setInt(COSName.FF, getInt(COSName.FF, 0) or 1) }
+				}
+				page.annotations = page.annotations + field.widgets
+				page.annotations.map { it.cosObject } + form + page.cosObject
+			}
+			val both = pki.signedPdf(second, document = prepared) {
+				imageParameters.fieldParameters.fieldId = "Buyer"
+			}
+
+			withClue(index) {
+				operations.validate(both).warnings() shouldBe listOf(emptyList(), emptyList())
+			}
+		}
+	}
+
+	test("a document that OmniSign signs again, timestamps or extends gives no warning") {
+		val signed = pki.signedPdf(signer, document = withStyles(), timestamps = timestamps)
+		val look = VisibleSignatureParameters(page = 3, x = 200f, y = 200f, width = 120f, height = 40f, text = "Signed")
+
+		mapOf(
+			"signed again" to operations.sign(signer, signed),
+			"signed again with a look" to operations.sign(signer, signed, look = look),
+			"signed again with an archive timestamp" to operations.sign(signer, signed, Level.PADES_BASELINE_LTA),
+		).mapValues { it.value.shouldBeRight().outputBytes }
+			.plus("extended" to operations.extend(signed).shouldBeRight().outputBytes)
+			.forEach { (what, later) ->
+				withClue(what) { operations.validate(later).warnings().flatten().shouldBeEmpty() }
+			}
 	}
 
 	test("a form that asks for new looks of its fields after signing is told of by DSS") {
