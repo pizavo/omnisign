@@ -61,6 +61,9 @@ access flags) and `:composeApp:jvmTest` adds the first and the last, so MockK's 
 calls, is applied as a Gradle plugin in `shared` and `composeApp`, while `cli` and `server` pull the
 `stacktrace-decoroutinator-jvm` runtime artifact instead.
 
+All four pass `-XX:+ExitOnOutOfMemoryError` as well. A test JVM that runs out of memory then ends at
+once and fails the task, where it would otherwise hang until the CI job's time limit.
+
 ### Running a single spec
 
 On the four JVM test tasks, Gradle's `--tests` filter selects specs by fully qualified class name,

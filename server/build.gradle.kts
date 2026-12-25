@@ -91,6 +91,7 @@ tasks.withType<Test> {
     useJUnitPlatform()
     jvmArgs(
         "-XX:+EnableDynamicAgentLoading",
+        "-XX:+ExitOnOutOfMemoryError",
         "-Xshare:off",
         "--enable-native-access=ALL-UNNAMED",
         "--add-opens=java.smartcardio/sun.security.smartcardio=ALL-UNNAMED",

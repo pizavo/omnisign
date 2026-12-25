@@ -132,7 +132,11 @@ kotlin {
 		testRuns.configureEach {
 			executionTask.configure {
 				useJUnitPlatform()
-				jvmArgs("-XX:+EnableDynamicAgentLoading", "--enable-native-access=ALL-UNNAMED")
+				jvmArgs(
+					"-XX:+EnableDynamicAgentLoading",
+					"-XX:+ExitOnOutOfMemoryError",
+					"--enable-native-access=ALL-UNNAMED",
+				)
 			}
 		}
 	}

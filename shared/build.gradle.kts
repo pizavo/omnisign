@@ -40,6 +40,7 @@ kotlin {
 				setForkEvery(100)
 				jvmArgs(
 					"-XX:+EnableDynamicAgentLoading",
+					"-XX:+ExitOnOutOfMemoryError",
 					"-Xshare:off",
 					"--enable-native-access=ALL-UNNAMED",
 					"--add-modules=java.smartcardio",
