@@ -5,6 +5,7 @@ import eu.europa.esig.dss.model.DSSDocument
 import eu.europa.esig.dss.model.policy.ValidationPolicy
 import eu.europa.esig.dss.pades.validation.PDFDocumentValidator
 import eu.europa.esig.dss.pdfa.validation.PDFADocumentValidator
+import eu.europa.esig.dss.spi.DSSUtils
 import eu.europa.esig.dss.validation.SignedDocumentValidator
 
 /**
@@ -16,12 +17,16 @@ import eu.europa.esig.dss.validation.SignedDocumentValidator
  * memory there is, while no part of OmniSign's own report comes from it. So a PDF gets that validator only when
  * [policy] asks for the check, which the default policy does not.
  *
+ * DSS also knows signatures that stand in a file of their own. It reads such a file as it is, so what works with its
+ * parts is checked here, as [WorkCheckingPdfReader] does for the signatures in a PDF.
+ *
  * @throws UnsupportedOperationException When [document] is of no kind DSS knows.
  */
 internal fun validatorFor(document: DSSDocument, policy: ValidationPolicy): SignedDocumentValidator {
 	val recognized = SignedDocumentValidator.fromDocument(document)
 	return when {
-		recognized !is PDFDocumentValidator -> recognized
+		recognized !is PDFDocumentValidator ->
+			recognized.also { DocumentWork.current()?.checkBeforeReading(DSSUtils.toByteArray(document)) }
 		policy.checksPdfa() -> PDFADocumentValidator(document)
 		else -> PDFDocumentValidator(document)
 	}

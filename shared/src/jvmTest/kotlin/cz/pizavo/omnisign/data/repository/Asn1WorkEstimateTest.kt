@@ -1,14 +1,17 @@
 package cz.pizavo.omnisign.data.repository
 
+import eu.europa.esig.dss.cades.CAdESUtils
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import org.bouncycastle.asn1.ASN1Encodable
 import org.bouncycastle.asn1.ASN1Encoding
+import org.bouncycastle.asn1.ASN1GeneralizedTime
 import org.bouncycastle.asn1.ASN1Integer
 import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.BEROctetString
 import org.bouncycastle.asn1.BERSequence
+import org.bouncycastle.asn1.BERSet
 import org.bouncycastle.asn1.BERTaggedObject
 import org.bouncycastle.asn1.DERBitString
 import org.bouncycastle.asn1.DEROctetString
@@ -17,9 +20,17 @@ import org.bouncycastle.asn1.DERSet
 import org.bouncycastle.asn1.DERTaggedObject
 import org.bouncycastle.asn1.DERUTF8String
 import org.bouncycastle.asn1.DLSequence
+import org.bouncycastle.asn1.esf.CrlOcspRef
+import org.bouncycastle.asn1.esf.OcspIdentifier
+import org.bouncycastle.asn1.esf.OcspListID
+import org.bouncycastle.asn1.esf.OcspResponsesID
+import org.bouncycastle.asn1.ocsp.ResponderID
+import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers
+import org.bouncycastle.asn1.x500.X500Name
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
 
 /**
  * Verifies which parts of an ASN.1 object [Asn1WorkEstimate] counts, wherever and however they are written, and
@@ -50,6 +61,7 @@ class Asn1WorkEstimateTest : FunSpec({
 			Asn1WorkEstimate(root.certificate.encoded).time shouldBe Duration.ZERO
 			Asn1WorkEstimate(signer.certificate.encoded).time shouldBe Duration.ZERO
 			Asn1WorkEstimate(costly.trustAnchor).time shouldBe Duration.ZERO
+			Asn1WorkEstimate(costly.signatureFile(timestamps = 1)).time shouldBe Duration.ZERO
 		}
 		time(DERUTF8String("Nguye\u0302\u0303n Thi\u0323 Minh Khai")) shouldBe Duration.ZERO
 		time(DERUTF8String("Příliš žluťoučký kůň ".repeat(1_000))) shouldBe Duration.ZERO
@@ -103,6 +115,100 @@ class Asn1WorkEstimateTest : FunSpec({
 		Asn1WorkEstimate(
 			BERSequence(Array<ASN1Encodable>(100) { BERSequence(BEROctetString(ByteArray(32), 16)) }).encoded
 		).time shouldBe 10.milliseconds
+	}
+
+	/** An attribute of a signature, of this [type] and with these [values]. */
+	fun attribute(type: ASN1ObjectIdentifier, vararg values: ASN1Encodable) =
+		DERSequence(arrayOf(type, DERSet(arrayOf(*values))))
+
+	/** [count] references to OCSP answers without a digest, in lists of [length] each. */
+	fun answers(count: Int, length: Int): DERSequence {
+		val answer = OcspIdentifier(ResponderID(X500Name("CN=responder")), ASN1GeneralizedTime("20260101120000Z"))
+		return DERSequence(
+			List(count) { OcspResponsesID(answer) }.chunked(length)
+				.map { CrlOcspRef(null, OcspListID(it.toTypedArray()), null) }.toTypedArray<ASN1Encodable>()
+		)
+	}
+
+	/** The attributes that refer to certificates or revocation data, signed or not. */
+	val referring = listOf("2.12", "2.47", "2.21", "2.22", "2.44", "2.45")
+		.map { ASN1ObjectIdentifier("1.2.840.113549.1.9.16.$it") }
+
+	test("the references of a signature count together, however it spreads them over lists and attributes") {
+		val (first, second) = referring
+
+		time(attribute(first, answers(32, length = 1))) shouldBe Duration.ZERO
+		time(attribute(first, answers(33, length = 1))) shouldBe 359.37.microseconds
+		time(attribute(first, answers(100, length = 1))) shouldBe 10.milliseconds
+		time(attribute(first, answers(100, length = 10))) shouldBe 10.milliseconds
+		time(attribute(first, answers(100, length = 100))) shouldBe 20.milliseconds
+		time(DERSet(arrayOf(attribute(first, answers(60, 1)), attribute(first, answers(40, 1))))) shouldBe
+			10.milliseconds
+		time(DERSet(arrayOf(attribute(first, answers(60, 1)), attribute(second, answers(40, 1))))) shouldBe
+			10.milliseconds
+	}
+
+	test("references count in every attribute that refers to certificates or revocation data, and in no other") {
+		referring.forEach { type ->
+			withClue(type) { time(attribute(type, answers(100, length = 1))) shouldBe 10.milliseconds }
+		}
+		time(attribute(ASN1ObjectIdentifier("1.2.3"), answers(100, length = 1))) shouldBe Duration.ZERO
+	}
+
+	test("a reference by a digest counts once, also when its digest is cut into pieces") {
+		/** The attribute with [count] references by [digest], each in a list of its own. */
+		fun digests(count: Int, digest: ASN1Encodable) = attribute(
+			referring.first(),
+			DERSequence(Array<ASN1Encodable>(count) { sequence(DERTaggedObject(true, 0, sequence(sequence(digest)))) }),
+		)
+
+		time(digests(100, DEROctetString(ByteArray(20)))) shouldBe 10.milliseconds
+		time(digests(100, BEROctetString(ByteArray(20), 10)), ASN1Encoding.BER) shouldBe 10.milliseconds
+		time(digests(1, BEROctetString(ByteArray(40), 1)), ASN1Encoding.BER) shouldBe Duration.ZERO
+	}
+
+	test("the parts of a name count like things that an identifier tells apart, and those of an honest name do not") {
+		time(CostlyDocuments.nameOf(32)) shouldBe Duration.ZERO
+		time(CostlyDocuments.nameOf(33)) shouldBe 359.37.microseconds
+		time(CostlyDocuments.nameOf(100)) shouldBe 10.milliseconds
+		time(ResponderID(CostlyDocuments.nameOf(100))) shouldBe 10.milliseconds
+		time(X500Name("CN=Joe+SERIALNUMBER=1,OU=one,OU=two,O=three,L=four,ST=five,C=CZ")) shouldBe Duration.ZERO
+	}
+
+	/** Stands for a timestamp in an attribute of its own. */
+	val timestamp = attribute(PKCSObjectIdentifiers.id_aa_signatureTimeStampToken, DEROctetString(ByteArray(10_000)))
+
+	/** [count] such attributes and [others] of other kinds, as a signature holds them. */
+	fun attributes(count: Int, others: Int = 0) =
+		DERSet(Array<ASN1Encodable>(count) { timestamp } + identified(others))
+
+	test("the time for timestamps among the attributes grows with their number, their size and all attributes") {
+		/** What it takes to read the [bytes] of [count] timestamps so often that all attributes are in order. */
+		fun sorting(count: Int, attributes: Int, bytes: Int = count * timestamp.encoded.size) =
+			(2 * count * attributes * 12L * (count - 1) * bytes).nanoseconds
+
+		time(attributes(1)) shouldBe Duration.ZERO
+		time(attributes(2)) shouldBe sorting(2, attributes = 2)
+		time(attributes(4)) shouldBe sorting(4, attributes = 4)
+		time(attributes(2, others = 6)) shouldBe sorting(2, attributes = 8)
+		val open = BERSequence(arrayOf(PKCSObjectIdentifiers.id_aa_signatureTimeStampToken, BERSet(DERSequence())))
+		time(BERSet(arrayOf(open, open)), ASN1Encoding.BER) shouldBe
+			sorting(2, attributes = 2, bytes = 2 * open.encoded.size)
+	}
+
+	test("a timestamp among many other attributes counts as well") {
+		time(attributes(0, others = 100)) shouldBe 10.milliseconds
+		time(attributes(1, others = 31)) shouldBe Duration.ZERO
+		time(attributes(1, others = 99)) shouldBe 10.milliseconds + (2 * 100 * 30 * 100 * 100).nanoseconds
+	}
+
+	test("every kind of timestamp counts") {
+		CAdESUtils.getTimestampOids().forEach { type ->
+			val kind = attribute(type, DEROctetString(ByteArray(10_000)))
+			withClue(type) {
+				time(DERSet(arrayOf(kind, kind))) shouldBe (2 * 2 * 2 * 12 * 2 * kind.encoded.size).nanoseconds
+			}
+		}
 	}
 
 	test("certificates that lie side by side in a signature are no references") {

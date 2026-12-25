@@ -20,11 +20,11 @@ private val logger = KotlinLogging.logger {}
  * DSS compares each certificate with every other. So OmniSign puts objects of its own where DSS calls back in the
  * middle of its work, and each of them asks [current] whether to go on: [WorkCheckingCertificateSource],
  * [WorkCheckingRevocationDataVerifier], [WorkCheckingCrlReader], [WorkCheckingPdfSignatureService] with the reader
- * it returns, [WorkCheckingCertificateFactory] with the certificates it returns, [WorkCheckingNameStyle],
- * [LimitedKeyConverter], [VerificationWorkCheck] and [WorkCheckingProcessExecutor]. OmniSign's own loops over what
- * a document holds ask as well. Once the time is used up, [check] throws a [DocumentTooCostlyError]. They find the
- * work through the thread, since DSS, when it extends a document, builds the objects that would have to pass it on
- * itself.
+ * it returns and [RevisionWorkCheck], [WorkCheckingCertificateFactory] with the certificates it returns,
+ * [WorkCheckingNameStyle], [LimitedKeyConverter], [VerificationWorkCheck] and [WorkCheckingProcessExecutor] with
+ * its [WorkCheckingDiagnosticData]. OmniSign's own loops over what a document holds ask as well. Once the time is
+ * used up, [check] throws a [DocumentTooCostlyError]. They find the work through the thread, since DSS, when it
+ * extends a document, builds the objects that would have to pass it on itself.
  *
  * Everything counts that is done with the document from the first byte read to the report, on whatever threads the
  * operation runs, but only their CPU time while they run it, not the clock on the wall: a wait for a timestamp

@@ -11,6 +11,7 @@ import eu.europa.esig.dss.model.DSSMessageDigest
 import eu.europa.esig.dss.pades.PAdESCommonParameters
 import eu.europa.esig.dss.pades.PAdESUtils
 import eu.europa.esig.dss.pades.validation.PAdESSignature
+import eu.europa.esig.dss.pades.validation.PdfRevision
 import eu.europa.esig.dss.pades.validation.timestamp.PdfTimestampToken
 import eu.europa.esig.dss.pdf.PDFServiceMode
 import eu.europa.esig.dss.pdf.PdfCMSRevision
@@ -113,4 +114,10 @@ class WorkCheckingPdfSignatureService(
 		revision.modificationDetection = changesOfPages(maxOf(1, pages))
 		(pdfDifferencesFinder as? PageComparison)?.uncompared?.add(id)
 	}
+
+	/** The revisions of [document], unless what DSS does with them next takes too long (see [RevisionWorkCheck]). */
+	override fun getRevisions(document: DSSDocument, pwd: CharArray?): List<PdfRevision> =
+		super.getRevisions(document, pwd).also { revisions ->
+			DocumentWork.current()?.let { RevisionWorkCheck(it).check(revisions) }
+		}
 }

@@ -10,8 +10,9 @@ import kotlin.time.Duration.Companion.nanoseconds
  * DSS's default [DefaultSignatureProcessExecutor], which checks the current [DocumentWork] before it judges what
  * DSS found in the document and writes the reports.
  *
- * That last stage calls nothing back, and the certificates of the document decide how long two of its checks take,
- * which it makes for each certificate of each chain that reaches a trusted one:
+ * That last stage calls back only for the lists of [WorkCheckingDiagnosticData], and the certificates of the
+ * document decide how long two of its checks take, which it makes for each certificate of each chain that reaches a
+ * trusted one:
  * - A tree of the policies that the chain allows. A certificate that allows any policy, and says so twice, doubles
  *   the tree of those above it. One that names another policy twice doubles the ways that lead down the tree, and
  *   DSS goes all of them.
@@ -21,8 +22,9 @@ import kotlin.time.Duration.Companion.nanoseconds
  */
 open class WorkCheckingProcessExecutor : DefaultSignatureProcessExecutor() {
 
-	override fun getDiagnosticData(): DiagnosticData = super.getDiagnosticData().also { data ->
-		DocumentWork.current()?.let { checkChains(data, it) }
+	override fun getDiagnosticData(): DiagnosticData {
+		val work = DocumentWork.current() ?: return super.getDiagnosticData()
+		return WorkCheckingDiagnosticData(jaxbDiagnosticData, work).also { checkChains(it, work) }
 	}
 
 	/** [DocumentWork.check] on [work] that it has the time for the chains of all signatures and what goes with them. */

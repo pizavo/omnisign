@@ -4,6 +4,7 @@ import cz.pizavo.omnisign.ades.policy.AdESPolicy
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.parameters.RawReportFormat
 import cz.pizavo.omnisign.domain.model.parameters.ValidationParameters
+import eu.europa.esig.dss.cades.validation.CMSDocumentValidator
 import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.model.policy.ValidationPolicy
 import eu.europa.esig.dss.pades.validation.PDFDocumentValidator
@@ -24,12 +25,14 @@ import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
 import java.io.ByteArrayOutputStream
 import java.io.File
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Verifies [validatorFor]: a PDF is checked against PDF/A only when the policy asks for it, by naming the
  * profiles it accepts or by wanting the document to comply, and not when it sets the check's level to ignore it.
- * A document that is no PDF is refused as DSS refuses it. [DssValidationRepository] goes by it, so that the
- * diagnostic data speaks of PDF/A under such a policy alone.
+ * A document of no kind DSS knows is refused as DSS refuses it, and a signature file that takes too long to work
+ * with by its [DocumentWork]. [DssValidationRepository] goes by it, so that the diagnostic data speaks of PDF/A
+ * under such a policy alone.
  */
 class ValidatorForTest : FunSpec({
 
@@ -76,6 +79,18 @@ class ValidatorForTest : FunSpec({
 		val ignored = policyWith("""<PDFACompliant Level="IGNORE" />""")
 
 		validatorFor(InMemoryDocument(pdf), ignored).shouldNotBeInstanceOf<PDFADocumentValidator>()
+	}
+
+	test("a signature in a file of its own is refused before DSS works with parts that take too long") {
+		val costly = CostlyDocuments()
+		val policy = AdESPolicy().load(null)
+
+		/** The validator for a signature file with [timestamps], within a second for what lies ahead. */
+		fun validator(timestamps: Int) = DocumentWork(DocumentWorkLimits(1.seconds), WorkClock())
+			.run { validatorFor(InMemoryDocument(costly.signatureFile(timestamps)), policy) }
+
+		validator(timestamps = 2).shouldBeInstanceOf<CMSDocumentValidator>()
+		shouldThrow<DocumentTooCostlyError> { validator(timestamps = 20) }
 	}
 
 	test("a document of no kind DSS knows is refused as before") {

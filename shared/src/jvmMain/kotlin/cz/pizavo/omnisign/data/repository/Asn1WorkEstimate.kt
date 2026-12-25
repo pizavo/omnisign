@@ -1,6 +1,10 @@
 package cz.pizavo.omnisign.data.repository
 
+import eu.europa.esig.dss.cades.CAdESUtils
+import eu.europa.esig.dss.spi.OID
+import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.ASN1OctetString
+import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers
 import kotlin.math.pow
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.nanoseconds
@@ -10,19 +14,24 @@ import kotlin.time.DurationUnit
  * About how long the steps take that DSS makes with one ASN.1 object, such as a certificate, a revocation list or
  * a signature, and that need far more time than its size suggests while they call nothing back.
  *
- * There are four kinds of them:
+ * There are six kinds of them:
  * - Java brings the accents that follow one another in a name into a fixed order, for which it compares each with
  *   those before it.
  * - Things that an identifier tells apart, such as the extensions of a certificate or the attributes of a signature,
  *   stand in a list that DSS searches for each of them, and for each of them again.
- * - A signature can hold a list of references to certificates or revocation data, most of them by a digest. DSS
- *   compares each with everything it has of that kind, in several places, and here it counts as if a document had
- *   as much of it as references.
+ * - DSS sorts the attributes of a signature for each look at one of them, and reads two timestamps each time it
+ *   compares the attributes that carry them.
+ * - A name is a list of parts. Java and DSS compare names part by part, each time after they have written both
+ *   anew, and nothing limits how many names a document compares.
+ * - The attributes of a signature can hold references to certificates or revocation data, most of them by a digest.
+ *   DSS compares each with everything it has of that kind, in several places, and here it counts as if a document
+ *   had as much of it as references. How a document spreads them over attributes and lists makes no difference.
  * - DSS writes some numbers in decimal, such as the serial number of a certificate or the number of a revocation
  *   list, and that takes the longer for each digit the more of them there are.
  *
- * An honest object has two or three accents in a row, a dozen extensions, a reference or two and serial numbers of
- * 20 bytes. So few count for nothing here, while a number that no honest object needs counts as if it took for ever.
+ * An honest object has two or three accents in a row, a dozen extensions, a timestamp, names with less than ten
+ * parts, a reference or two and serial numbers of 20 bytes. So few count for nothing here, while a number that no
+ * honest object needs counts as if it took for ever.
  * An object that is not well-formed is estimated up to the place where that shows, since nothing reads it further.
  *
  * @param encoded The object, in DER or BER.
@@ -32,10 +41,13 @@ import kotlin.time.DurationUnit
 class Asn1WorkEstimate(private val encoded: ByteArray, private val maxJoins: Int = 2) {
 
 	private var nanoseconds = 0.0
+	private var marks = 0
+	private var references = 0
 
 	/** The time that all such steps take together. */
 	val time: Duration by lazy {
 		walk(0, encoded.size, MAX_DEPTH, parent = SEQUENCE)
+		addList(references)
 		nanoseconds.nanoseconds
 	}
 
@@ -46,17 +58,44 @@ class Asn1WorkEstimate(private val encoded: ByteArray, private val maxJoins: Int
 	private fun walk(from: Int, until: Int, depth: Int, parent: Int): Int {
 		var position = from
 		var members = 0
+		var timestamps = 0
+		var timestampBytes = 0.0
 		while (position < until) {
 			val element = elementAt(position, until) ?: return until
 			if (element.tag == END_OF_CONTENTS) {
 				position = element.from
 				break
 			}
-			if (parent == SET || element.tag == SEQUENCE && isListed(element, parent)) members++
-			position = walkInto(element, position, depth, parent) ?: return until
+			if (parent == SET || element.tag == SET || element.tag == SEQUENCE && isListed(element, parent)) members++
+			if (element.tag in MARKS_OF_REFERENCES && parent != OCTETS_IN_PIECES) marks++
+			val identifier = if (element.tag == SEQUENCE) identifierIn(element) else null
+			val marksBefore = marks
+			val next = walkInto(element, position, depth, parent) ?: return until
+			if (identifier in ATTRIBUTES_OF_REFERENCES) references += marks - marksBefore
+			if (identifier in ATTRIBUTES_OF_TIMESTAMPS) {
+				timestamps++
+				timestampBytes += next - position
+			}
+			position = next
 		}
-		if (members > ORDINARY) nanoseconds += NANOSECONDS_PER_MEMBER * members.toDouble().pow(3)
+		addList(members)
+		addTimestamps(timestamps, timestampBytes, members)
 		return position
+	}
+
+	/** Add up what a list of [members] takes that DSS searches for each of them, and for each of them again. */
+	private fun addList(members: Int) {
+		if (members > ORDINARY) nanoseconds += NANOSECONDS_PER_MEMBER * members.toDouble().pow(3)
+	}
+
+	/**
+	 * Add up what it takes to sort [attributes] once for each look at one of them, and to look for each of the
+	 * [timestamps] among them, which have [bytes] together.
+	 */
+	private fun addTimestamps(timestamps: Int, bytes: Double, attributes: Int) {
+		val looks = 2.0 * timestamps * attributes
+		if (timestamps > 1) nanoseconds += looks * NANOSECONDS_PER_BYTE * (timestamps - 1) * bytes
+		if (attributes > ORDINARY) nanoseconds += looks * NANOSECONDS_PER_PAIR * attributes.toDouble().pow(2)
 	}
 
 	/**
@@ -124,6 +163,15 @@ class Asn1WorkEstimate(private val encoded: ByteArray, private val maxJoins: Int
 		return Element(tag, content, content + size.toInt())
 	}
 
+	/** The identifier that [element] holds first, or `null` when it holds something else there. */
+	private fun identifierIn(element: Element): ASN1ObjectIdentifier? {
+		if (!element.holdsFirst(IDENTIFIER)) return null
+		val identifier = elementAt(element.from, element.until ?: encoded.size) ?: return null
+		return identifier.until?.let { until ->
+			runCatching { ASN1ObjectIdentifier.fromContents(encoded.copyOfRange(identifier.from, until)) }.getOrNull()
+		}
+	}
+
 	/** Whether a [parent] that holds [element], a sequence, is a list that DSS searches for each of its members. */
 	private fun isListed(element: Element, parent: Int): Boolean =
 		element.holdsFirst(IDENTIFIER) || parent == SEQUENCE && REFERENCES.any { element.holdsFirst(it) }
@@ -155,6 +203,7 @@ class Asn1WorkEstimate(private val encoded: ByteArray, private val maxJoins: Int
 		private const val OCTETS = 0x04
 		private const val IDENTIFIER = 0x06
 		private const val TEXT = 0x0C
+		private const val TIME = 0x18
 		private const val LONG_TAG = 0x1F
 		private const val CONSTRUCTED = 0x20
 		private const val OCTETS_IN_PIECES = 0x24
@@ -171,6 +220,22 @@ class Asn1WorkEstimate(private val encoded: ByteArray, private val maxJoins: Int
 		/** What a reference begins with: a digest, or first the algorithm that made it. */
 		private val REFERENCES = listOf(OCTETS, OCTETS_IN_PIECES, SEQUENCE)
 
+		/** What each reference holds once: a digest, or the time of an OCSP answer. Some hold both. */
+		private val MARKS_OF_REFERENCES = listOf(OCTETS, OCTETS_IN_PIECES, TIME)
+
+		/** The attributes that refer to certificates or revocation data. */
+		private val ATTRIBUTES_OF_REFERENCES = setOf(
+			PKCSObjectIdentifiers.id_aa_signingCertificate,
+			PKCSObjectIdentifiers.id_aa_signingCertificateV2,
+			PKCSObjectIdentifiers.id_aa_ets_certificateRefs,
+			PKCSObjectIdentifiers.id_aa_ets_revocationRefs,
+			OID.attributeCertificateRefsOid,
+			OID.attributeRevocationRefsOid,
+		)
+
+		/** The attributes that carry timestamps. */
+		private val ATTRIBUTES_OF_TIMESTAMPS = CAdESUtils.getTimestampOids().toSet()
+
 		/** The most accents in a row, and the most members of a list, that count for nothing. */
 		private const val ORDINARY = 32
 
@@ -179,6 +244,12 @@ class Asn1WorkEstimate(private val encoded: ByteArray, private val maxJoins: Int
 
 		/** About how long it takes to look at one member of a list, in all the places that do so. */
 		private const val NANOSECONDS_PER_MEMBER = 10.0
+
+		/** About how long it takes to read one byte of a timestamp for each comparison with another. */
+		private const val NANOSECONDS_PER_BYTE = 12.0
+
+		/** About how long it takes to compare two attributes, one of which carries no timestamp. */
+		private const val NANOSECONDS_PER_PAIR = 30.0
 
 		/** The sound marks of the narrow Japanese letters, which Java turns into accents. */
 		private val NARROW_SOUND_MARKS = 0xFF9E..0xFF9F

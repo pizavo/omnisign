@@ -1,5 +1,7 @@
 package cz.pizavo.omnisign.data.repository
 
+import eu.europa.esig.dss.pades.validation.RevocationInfoArchival
+import eu.europa.esig.dss.spi.OID
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.cos.COSArray
 import org.apache.pdfbox.cos.COSDictionary
@@ -13,15 +15,29 @@ import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationSquare
 import org.apache.pdfbox.pdmodel.interactive.digitalsignature.PDSignature
 import org.apache.pdfbox.pdmodel.interactive.digitalsignature.SignatureOptions
 import org.bouncycastle.asn1.ASN1Encodable
+import org.bouncycastle.asn1.ASN1GeneralizedTime
 import org.bouncycastle.asn1.ASN1Integer
 import org.bouncycastle.asn1.ASN1ObjectIdentifier
+import org.bouncycastle.asn1.ASN1Primitive
+import org.bouncycastle.asn1.ASN1UTCTime
+import org.bouncycastle.asn1.DEROctetString
 import org.bouncycastle.asn1.DERSequence
 import org.bouncycastle.asn1.DERSet
 import org.bouncycastle.asn1.DERUTF8String
 import org.bouncycastle.asn1.cms.Attribute
 import org.bouncycastle.asn1.cms.AttributeTable
+import org.bouncycastle.asn1.esf.CrlIdentifier
+import org.bouncycastle.asn1.esf.CrlListID
+import org.bouncycastle.asn1.esf.CrlOcspRef
+import org.bouncycastle.asn1.esf.CrlValidatedID
+import org.bouncycastle.asn1.esf.OcspIdentifier
+import org.bouncycastle.asn1.esf.OcspListID
+import org.bouncycastle.asn1.esf.OcspResponsesID
+import org.bouncycastle.asn1.esf.OtherHash
+import org.bouncycastle.asn1.esf.OtherHashAlgAndValue
 import org.bouncycastle.asn1.ess.OtherCertID
 import org.bouncycastle.asn1.nist.NISTObjectIdentifiers
+import org.bouncycastle.asn1.ocsp.ResponderID
 import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers
 import org.bouncycastle.asn1.pkcs.RSASSAPSSparams
 import org.bouncycastle.asn1.x500.RDN
@@ -29,6 +45,7 @@ import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x500.style.BCStyle
 import org.bouncycastle.asn1.x509.AlgorithmIdentifier
 import org.bouncycastle.asn1.x509.BasicConstraints
+import org.bouncycastle.asn1.x509.CertificateList
 import org.bouncycastle.asn1.x509.CRLNumber
 import org.bouncycastle.asn1.x509.ExtendedKeyUsage
 import org.bouncycastle.asn1.x509.Extension
@@ -51,6 +68,7 @@ import org.bouncycastle.cert.ocsp.OCSPRespBuilder
 import org.bouncycastle.cert.ocsp.RespID
 import org.bouncycastle.cms.CMSProcessableByteArray
 import org.bouncycastle.cms.CMSSignedDataGenerator
+import org.bouncycastle.cms.DefaultSignedAttributeTableGenerator
 import org.bouncycastle.cms.SignerInfoGeneratorBuilder
 import org.bouncycastle.cms.SimpleAttributeTableGenerator
 import org.bouncycastle.operator.ContentSigner
@@ -77,9 +95,9 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaInstant
 
 /**
- * PDFs for specs that hold much more of one thing than an honest document does, so that DSS takes far longer to
- * check them than their size suggests. Each is signed once, unless it says otherwise, with a certificate that an
- * authority in the document issued.
+ * Documents for specs that hold much more of one thing than an honest document does, so that DSS takes far longer
+ * to check them than their size suggests. Each is a PDF and signed once, unless it says otherwise, with a
+ * certificate that an authority in the document issued.
  *
  * The keys are on the curve P-256, which makes the documents quick to build. No certificate names an address.
  */
@@ -154,6 +172,31 @@ class CostlyDocuments {
 	/** [signed] with [count] document timestamps, one over the other. */
 	fun timestamps(count: Int): ByteArray = (1..count).fold(signed) { document, _ -> timestamp(document) }
 
+	/** A document whose signature carries [count] timestamps of something else in the attributes it does not cover. */
+	fun signatureTimestamps(count: Int): ByteArray =
+		sign(blank(), unsigned = List(count) { signatureTimestamp(token(byteArrayOf(it.toByte()))) })
+
+	/** A signature in a file of its own, which holds what it signs and carries [timestamps] timestamps. */
+	fun signatureFile(timestamps: Int): ByteArray = signature(
+		"signed".encodeToByteArray(), listOf(signer, authority), contentSigner(signerKey),
+		List(timestamps) { signatureTimestamp(token(byteArrayOf(it.toByte()))) }, encapsulated = true,
+	)
+
+	/** [signed] with certificates for [count] strangers, whom nobody asks for, and then [timestamps] timestamps. */
+	fun strangers(count: Int, timestamps: Int): ByteArray =
+		(1..timestamps).fold(withRevocationMaterial(strangers(count))) { document, _ -> timestamp(document) }
+
+	/**
+	 * A document with [signatures] signatures, each covered by a dictionary with [lists] revocation lists more than
+	 * the one before and by a document timestamp, as a document that several people sign for the archive.
+	 */
+	fun archived(signatures: Int, lists: Int): ByteArray {
+		val all = List(signatures * lists) { revocationList(it + 1L) }
+		return (1..signatures).fold(blank()) { document, count ->
+			timestamp(withRevocationMaterial(listOf(authority), all.take(count * lists), document = sign(document)))
+		}
+	}
+
 	/** A signed document whose catalog holds an array of [count] references to one object. */
 	fun references(count: Int): ByteArray = sign(blank { document ->
 		val target = COSObject(COSDictionary().apply { setInt(COSName.getPDFName("A"), 1) })
@@ -188,10 +231,10 @@ class CostlyDocuments {
 	 * these parts in the reverse order.
 	 */
 	fun reorderedIssuer(parts: Int): ByteArray {
-		val names = List(parts) { RDN(BCStyle.CN, DERUTF8String("part $it")) }
-		val (held, named) = listOf(names, names.reversed()).map { order ->
+		val names = nameOf(parts).rdNs
+		val (held, named) = listOf(names, names.reversedArray()).map { order ->
 			certificate(
-				X500Name("CN=timestamps"), timestampKey.info(), X500Name(order.toTypedArray()), authorityKey,
+				X500Name("CN=timestamps"), timestampKey.info(), X500Name(order), authorityKey,
 				purpose = KeyPurposeId.id_kp_timeStamping,
 			)
 		}
@@ -200,24 +243,174 @@ class CostlyDocuments {
 
 	/**
 	 * A document whose signature refers to [count] certificates that nobody has, by their digests and the issuer
-	 * CN=nobody, and which holds a certificate whose issuer's name has [parts] parts.
+	 * CN=nobody, and which holds a certificate whose issuer's name has [parts] parts, and those of [others] others.
 	 */
-	fun certificateReferences(count: Int, parts: Int): ByteArray {
+	fun certificateReferences(count: Int, parts: Int, others: Int = 0): ByteArray {
 		val sha256 = AlgorithmIdentifier(NISTObjectIdentifiers.id_sha256)
 		val nobody = GeneralNames(GeneralName(X500Name("CN=nobody")))
 		val references = List(count) {
 			val digest = MessageDigest.getInstance("SHA-256").digest(byteArrayOf(it.toByte(), (it shr 8).toByte()))
 			OtherCertID(sha256, digest, IssuerSerial(nobody, ASN1Integer(it.toLong())))
 		}
-		val named = certificate(
-			X500Name("CN=named"), signerKey.info(),
-			X500Name(Array(parts) { RDN(BCStyle.CN, DERUTF8String("part $it")) }), strangerKey,
-		)
+		val named = certificate(X500Name("CN=named"), signerKey.info(), nameOf(parts), strangerKey)
 		val attribute = Attribute(
 			PKCSObjectIdentifiers.id_aa_ets_certificateRefs, DERSet(DERSequence(references.toTypedArray())),
 		)
-		return withRevocationMaterial(listOf(named), document = sign(blank(), unsigned = listOf(attribute)))
+		return withRevocationMaterial(
+			strangers(others) + named, document = sign(blank(), unsigned = listOf(attribute)),
+		)
 	}
+
+	/** Where a document can hold a timestamp. */
+	enum class Place {
+		/** Over the document, as a timestamp for the archive does. */
+		DOCUMENT,
+
+		/** In the attributes of the signature, after another one that nobody can read. */
+		SIGNATURE,
+
+		/** Beside what the document holds for the revocation of one signature (VRI). */
+		DICTIONARY,
+	}
+
+	/**
+	 * A signed document with an OCSP answer of a responder whose name has [parts] parts, and with a timestamp at
+	 * [place] that refers to [count] answers of others from the same second, without their digests and in lists of
+	 * [length] each. After all this come [later] document timestamps.
+	 */
+	fun ocspReferences(
+		count: Int,
+		parts: Int,
+		length: Int = 1,
+		place: Place = Place.DOCUMENT,
+		later: Int = 0,
+	): ByteArray {
+		val references = List(count) {
+			OcspResponsesID(OcspIdentifier(ResponderID(X500Name("CN=responder $it")), ASN1GeneralizedTime(issuedAt(1))))
+		}.chunked(length) { CrlOcspRef(null, OcspListID(it.toTypedArray()), null) }
+		return (1..later).fold(
+			withReferences(references, place, answers = listOf(ocspAnswer(1, RespID(nameOf(parts)))))
+		) { document, _ -> timestamp(document) }
+	}
+
+	/**
+	 * A document with [lists] revocation lists of a stranger, which the signature itself holds when they are
+	 * [inSignature], with [dictionaries] dictionaries for the revocation of one signature each, and with a document
+	 * timestamp that refers to [count] other lists by their digests.
+	 */
+	fun listReferences(count: Int, lists: Int, dictionaries: Int = 0, inSignature: Boolean = false): ByteArray {
+		val references = List(count) {
+			val digest = MessageDigest.getInstance("SHA-1").digest(byteArrayOf(it.toByte(), (it shr 8).toByte()))
+			CrlOcspRef(CrlListID(arrayOf(CrlValidatedID(OtherHash(digest)))), null, null)
+		}
+		val held = List(lists) { revocationList(it + 1L, X500Name("CN=stranger")) }
+		if (!inSignature) return withReferences(references, Place.DOCUMENT, held, dictionaries = dictionaries)
+		val values = RevocationInfoArchival(held.map(CertificateList::getInstance).toTypedArray(), null, null)
+		val attribute = Attribute(OID.adbe_revocationInfoArchival, DERSet(values))
+		return withReferences(references, Place.DOCUMENT, document = sign(blank(), signed = listOf(attribute)))
+	}
+
+	/**
+	 * [signed] with a document timestamp that holds the certificates of [others] strangers and refers to [count]
+	 * certificates that nobody has, by their digests alone, and with [later] more document timestamps.
+	 */
+	fun timestampReferences(count: Int, others: Int, later: Int): ByteArray {
+		val sha256 = AlgorithmIdentifier(NISTObjectIdentifiers.id_sha256)
+		val references = List(count) {
+			val digest = MessageDigest.getInstance("SHA-256").digest(byteArrayOf(it.toByte(), (it shr 8).toByte()))
+			OtherCertID(sha256, digest)
+		}
+		val attribute = attribute(PKCSObjectIdentifiers.id_aa_ets_certificateRefs, references)
+		return (1..later).fold(
+			timestamp(signed, unsigned = listOf(attribute), others = strangers(others))
+		) { document, _ -> timestamp(document) }
+	}
+
+	/**
+	 * A document whose signer stands at the end of a chain of authorities, one of each of [names], the last of which
+	 * the first authority issued. It holds a revocation list and an OCSP answer of each, and a document timestamp
+	 * that refers to all of this and to each certificate of the chain, by its digest and by its issuer or its
+	 * responder, as a signature with complete references does (CAdES-C).
+	 */
+	fun completeReferences(names: List<X500Name>): ByteArray {
+		val issuers = names + authority.subject
+		val links = names.mapIndexed { index, name ->
+			certificate(name, authorityKey.info(), issuers[index + 1], authorityKey, authority = true)
+		}
+		val leaf = certificate(X500Name("CN=signer"), signerKey.info(), names.first(), authorityKey)
+		val lists = names.mapIndexed { index, name -> revocationList(index + 1L, name) }
+		val answers = names.mapIndexed { index, name -> ocspAnswer(index + 1, RespID(name)) }
+		val sha256 = AlgorithmIdentifier(NISTObjectIdentifiers.id_sha256)
+
+		/** The SHA-256 digest of [encoded]. */
+		fun digest(encoded: ByteArray) = MessageDigest.getInstance("SHA-256").digest(encoded)
+
+		/** The digest of [encoded] as a reference to revocation data holds it. */
+		fun hash(encoded: ByteArray) = OtherHash(OtherHashAlgAndValue(sha256, DEROctetString(digest(encoded))))
+
+		val certificates = (links + authority).map {
+			OtherCertID(
+				sha256, digest(it.encoded),
+				IssuerSerial(GeneralNames(GeneralName(it.issuer)), ASN1Integer(it.serialNumber)),
+			)
+		}
+		val revocations = names.mapIndexed { index, name ->
+			val issued = issuedAt(index + 1L)
+			val list = CrlIdentifier(name, ASN1UTCTime(issued), BigInteger.valueOf(index + 1L))
+			val answer = OcspIdentifier(ResponderID(name), ASN1GeneralizedTime(issued))
+			CrlOcspRef(
+				CrlListID(arrayOf(CrlValidatedID(hash(lists[index]), list))),
+				OcspListID(arrayOf(OcspResponsesID(answer, hash(answers[index])))),
+				null,
+			)
+		}
+		return timestamp(
+			withRevocationMaterial(links + authority, lists, answers, document = sign(blank(), listOf(leaf))),
+			unsigned = listOf(
+				attribute(PKCSObjectIdentifiers.id_aa_ets_certificateRefs, certificates),
+				attribute(PKCSObjectIdentifiers.id_aa_ets_revocationRefs, revocations),
+			),
+		)
+	}
+
+	/**
+	 * A signed document with revocation [lists], OCSP [answers] and [dictionaries], and with a timestamp at [place]
+	 * that has [references].
+	 */
+	private fun withReferences(
+		references: List<CrlOcspRef>,
+		place: Place,
+		lists: List<ByteArray> = emptyList(),
+		answers: List<ByteArray> = emptyList(),
+		dictionaries: Int = 0,
+		document: ByteArray = signed,
+	): ByteArray {
+		val attributes = listOf(attribute(PKCSObjectIdentifiers.id_aa_ets_revocationRefs, references))
+
+		/** What a dictionary adds to [document], with [timestamp] in it. */
+		fun with(document: ByteArray, timestamp: ByteArray? = null) =
+			withRevocationMaterial(listOf(authority), lists, answers, document, dictionaries, timestamp)
+		return when (place) {
+			Place.DOCUMENT -> timestamp(with(document), unsigned = attributes)
+			Place.SIGNATURE -> {
+				val timestamps = listOf(byteArrayOf(5, 0), token(byteArrayOf(1), unsigned = attributes))
+				with(sign(blank(), unsigned = timestamps.map(::signatureTimestamp)))
+			}
+			Place.DICTIONARY -> with(document, token(byteArrayOf(1), unsigned = attributes))
+		}
+	}
+
+	/** The attribute [type] with a list of [members]. */
+	private fun attribute(type: ASN1ObjectIdentifier, members: List<ASN1Encodable>) =
+		Attribute(type, DERSet(DERSequence(members.toTypedArray())))
+
+	/** The attribute of a signature that carries the timestamp [token]. */
+	private fun signatureTimestamp(token: ByteArray) =
+		Attribute(PKCSObjectIdentifiers.id_aa_signatureTimeStampToken, DERSet(ASN1Primitive.fromByteArray(token)))
+
+	/** Certificates for [count] others, which a stranger issued. */
+	private fun strangers(count: Int): List<X509CertificateHolder> =
+		List(count) { certificate("CN=holder $it", signerKey, "CN=stranger", strangerKey) }
 
 	/** [signed] with one more certificate, whose serial number has [bytes] bytes. */
 	fun serialNumber(bytes: Int): ByteArray = withRevocationMaterial(
@@ -352,17 +545,17 @@ class CostlyDocuments {
 				extensions.forEach(::addExtension)
 			}.build(signedBy)
 
-	/** The [number]th revocation list of [authority], which names no certificate. */
-	private fun revocationList(number: Long): ByteArray =
-		X509v2CRLBuilder(authority.subject, issuedAt(number)).setNextUpdate(until)
+	/** The [number]th revocation list of [issuer], which names no certificate. */
+	private fun revocationList(number: Long, issuer: X500Name = authority.subject): ByteArray =
+		X509v2CRLBuilder(issuer, issuedAt(number)).setNextUpdate(until)
 			.addExtension(Extension.cRLNumber, false, CRLNumber(BigInteger.valueOf(number)))
 			.build(contentSigner(authorityKey)).encoded
 
-	/** The [number]th OCSP answer of [authority], which calls [signer] good. */
-	private fun ocspAnswer(number: Int): ByteArray {
+	/** The [number]th OCSP answer of [authority], which calls [signer] good and names [responder]. */
+	private fun ocspAnswer(number: Int, responder: RespID = RespID(authority.subject)): ByteArray {
 		val at = issuedAt(number.toLong())
 		val id = CertificateID(digests.get(CertificateID.HASH_SHA1), authority, signer.serialNumber)
-		val answer = BasicOCSPRespBuilder(RespID(authority.subject))
+		val answer = BasicOCSPRespBuilder(responder)
 			.addResponse(id, CertificateStatus.GOOD, at, until, null)
 			.build(contentSigner(authorityKey), arrayOf(), at)
 		return OCSPRespBuilder().build(OCSPRespBuilder.SUCCESSFUL, answer).encoded
@@ -380,7 +573,7 @@ class CostlyDocuments {
 
 	/**
 	 * [document] signed with [key], or by [signedBy], in a signature with [certificates], the signer's first, and
-	 * the attributes [unsigned], which it does not cover.
+	 * the attributes [unsigned], which it does not cover, and [signed], which it does.
 	 */
 	private fun sign(
 		document: ByteArray,
@@ -388,42 +581,76 @@ class CostlyDocuments {
 		key: KeyPair = signerKey,
 		signedBy: ContentSigner = contentSigner(key),
 		unsigned: List<Attribute> = emptyList(),
+		signed: List<Attribute> = emptyList(),
 	): ByteArray {
-		val bytes = SIGNATURE_BYTES + certificates.sumOf { it.encoded.size } + unsigned.sumOf { it.encoded.size }
+		val bytes = SIGNATURE_BYTES + certificates.sumOf { it.encoded.size } +
+			(unsigned + signed).sumOf { it.encoded.size }
 		return withSignature(document, "ETSI.CAdES.detached", null, bytes) { content ->
-			CMSSignedDataGenerator().apply {
-				addSignerInfoGenerator(
-					SignerInfoGeneratorBuilder(digests)
-						.apply {
-							if (unsigned.isNotEmpty()) setUnsignedAttributeGenerator(
-								SimpleAttributeTableGenerator(AttributeTable(DERSet(unsigned.toTypedArray())))
-							)
-						}
-						.build(signedBy, certificates.first())
-				)
-				addCertificates(CollectionStore(certificates))
-			}.generate(CMSProcessableByteArray(content), false).encoded
+			signature(content, certificates, signedBy, unsigned, signed)
 		}
 	}
 
-	/** [document] with a document timestamp that carries the certificate [held] and names the one of [named]. */
+	/** The signature that [sign] makes, or one that holds [content] when it is to be [encapsulated]. */
+	private fun signature(
+		content: ByteArray,
+		certificates: List<X509CertificateHolder>,
+		signedBy: ContentSigner,
+		unsigned: List<Attribute>,
+		signed: List<Attribute> = emptyList(),
+		encapsulated: Boolean = false,
+	): ByteArray = CMSSignedDataGenerator().apply {
+		addSignerInfoGenerator(
+			SignerInfoGeneratorBuilder(digests).adding(unsigned)
+				.setSignedAttributeGenerator(
+					DefaultSignedAttributeTableGenerator(AttributeTable(DERSet(signed.toTypedArray())))
+				)
+				.build(signedBy, certificates.first())
+		)
+		addCertificates(CollectionStore(certificates))
+	}.generate(CMSProcessableByteArray(content), encapsulated).encoded
+
+	/**
+	 * [document] with a document timestamp that carries the certificate [held] and those of [others], names the one of
+	 * [named] and has the attributes [unsigned], which it does not cover.
+	 */
 	private fun timestamp(
 		document: ByteArray,
 		held: X509CertificateHolder = timestamps,
 		named: X509CertificateHolder = held,
 		bytes: Int = SIGNATURE_BYTES,
+		unsigned: List<Attribute> = emptyList(),
+		others: List<X509CertificateHolder> = emptyList(),
 	): ByteArray =
-		withSignature(document, "ETSI.RFC3161", "DocTimeStamp", bytes) { content ->
-			val sha256 = AlgorithmIdentifier(NISTObjectIdentifiers.id_sha256)
-			val generator = TimeStampTokenGenerator(
-				SignerInfoGeneratorBuilder(digests).build(contentSigner(timestampKey), named),
-				digests.get(sha256),
-				ASN1ObjectIdentifier("1.3.6.1.4.1.99999.1"),
-			).apply { addCertificates(CollectionStore(listOf(held, authority))) }
-			val request = TimeStampRequestGenerator().apply { setCertReq(true) }
-				.generate(sha256.algorithm, MessageDigest.getInstance("SHA-256").digest(content))
-			generator.generate(request, BigInteger.valueOf(serial++), Date()).encoded
-		}
+		withSignature(
+			document, "ETSI.RFC3161", "DocTimeStamp",
+			bytes + unsigned.sumOf { it.encoded.size } + others.sumOf { it.encoded.size },
+		) { content -> token(content, held, named, unsigned, others) }
+
+	/** A timestamp token for [content] with the certificates and the attributes that [timestamp] gives it. */
+	private fun token(
+		content: ByteArray,
+		held: X509CertificateHolder = timestamps,
+		named: X509CertificateHolder = held,
+		unsigned: List<Attribute> = emptyList(),
+		others: List<X509CertificateHolder> = emptyList(),
+	): ByteArray {
+		val sha256 = AlgorithmIdentifier(NISTObjectIdentifiers.id_sha256)
+		val generator = TimeStampTokenGenerator(
+			SignerInfoGeneratorBuilder(digests).adding(unsigned).build(contentSigner(timestampKey), named),
+			digests.get(sha256),
+			ASN1ObjectIdentifier("1.3.6.1.4.1.99999.1"),
+		).apply { addCertificates(CollectionStore(listOf(held, authority) + others)) }
+		val request = TimeStampRequestGenerator().apply { setCertReq(true) }
+			.generate(sha256.algorithm, MessageDigest.getInstance("SHA-256").digest(content))
+		return generator.generate(request, BigInteger.valueOf(serial++), Date()).encoded
+	}
+
+	/** This, for signatures with the attributes [unsigned], which they do not cover. */
+	private fun SignerInfoGeneratorBuilder.adding(unsigned: List<Attribute>) = apply {
+		if (unsigned.isNotEmpty()) setUnsignedAttributeGenerator(
+			SimpleAttributeTableGenerator(AttributeTable(DERSet(unsigned.toTypedArray())))
+		)
+	}
 
 	/** [document] with a signature dictionary whose contents, at most [bytes], [contents] makes of what it covers. */
 	private fun withSignature(
@@ -445,25 +672,39 @@ class CostlyDocuments {
 		out.toByteArray()
 	}
 
-	/** [document] with a DSS dictionary of [certificates], revocation [lists] and OCSP [answers]. */
+	/**
+	 * [document] with a DSS dictionary of [certificates], revocation [lists] and OCSP [answers]. In it are
+	 * [dictionaries] for one signature each, which hold nothing, and one more with a [timestamp] unless that is
+	 * `null`.
+	 */
 	private fun withRevocationMaterial(
 		certificates: List<X509CertificateHolder>,
 		lists: List<ByteArray> = emptyList(),
 		answers: List<ByteArray> = emptyList(),
 		document: ByteArray = signed,
+		dictionaries: Int = 0,
+		timestamp: ByteArray? = null,
 	): ByteArray = Loader.loadPDF(document).use { pdf ->
+		/** A stream of the document that holds [item]. */
+		fun stream(item: ByteArray) = pdf.document.createCOSStream().also { stream ->
+			stream.createOutputStream(COSName.FLATE_DECODE).use { it.write(item) }
+		}
+
 		val material = COSDictionary()
 		mapOf("Certs" to certificates.map { it.encoded }, "CRLs" to lists, "OCSPs" to answers)
 			.filterValues { it.isNotEmpty() }
 			.forEach { (name, items) ->
-				val streams = COSArray()
-				items.forEach { item ->
-					streams.add(pdf.document.createCOSStream().also { stream ->
-						stream.createOutputStream(COSName.FLATE_DECODE).use { it.write(item) }
-					})
-				}
-				material.setItem(COSName.getPDFName(name), streams)
+				material.setItem(COSName.getPDFName(name), COSArray().apply { items.forEach { add(stream(it)) } })
 			}
+		val forSignatures = List(dictionaries) { COSDictionary() } +
+			listOfNotNull(timestamp).map { COSDictionary().apply { setItem(COSName.getPDFName("TS"), stream(it)) } }
+		if (forSignatures.isNotEmpty()) {
+			material.setItem(COSName.getPDFName("VRI"), COSDictionary().apply {
+				forSignatures.forEachIndexed { index, dictionary ->
+					setItem(COSName.getPDFName("%040X".format(index)), dictionary)
+				}
+			})
+		}
 		val catalog = pdf.documentCatalog.cosObject
 		catalog.setItem(COSName.getPDFName("DSS"), material)
 		catalog.isNeedToBeUpdated = true
@@ -491,6 +732,9 @@ class CostlyDocuments {
 	}
 
 	companion object {
+		/** A name of [parts] parts. */
+		fun nameOf(parts: Int) = X500Name(Array(parts) { RDN(BCStyle.CN, DERUTF8String("part $it")) })
+
 		/** The longest salt for which an RSA key of 2048 bits has room beside a digest of 32 bytes. */
 		const val LONGEST_SALT = 222
 

@@ -430,11 +430,13 @@ whether to go on, in every place where a document can make DSS repeat a step ver
 | `WorkCheckingRevocationDataVerifier` | The search for revocation data for many certificates             |
 | `WorkCheckingCrlReader`              | The check of many revocation lists                               |
 | `WorkCheckingPdfObjectFactory`       | The comparison of each signed state of the PDF with the last one |
+| `RevisionWorkCheck`                  | The search for what the timestamps of a PDF cover and refer to   |
 | `LimitedKeyConverter`                | The reading of many public keys                                  |
 | `WorkCheckingNameStyle`              | The comparison of two names of very many parts                   |
 | `WorkCheckingCertificateFactory`     | The use of a certificate made to be slow                         |
 | `WorkCheckingCertificate`            | The search for the certificates that a signature names           |
 | `WorkCheckingProcessExecutor`        | The judgement of certificate chains and the writing of reports   |
+| `WorkCheckingDiagnosticData`         | The search in the lists of what no signature needs, for reports  |
 
 None of them changes an answer DSS gets, which `HonestReportTest` shows by comparing whole reports. A
 step that calls nothing back until it is done, such as the comparison of annotations, is refused
@@ -445,18 +447,28 @@ that removes the field makes every operation fail. Give every validator on which
 `validateDocument` a `WorkCheckingProcessExecutor`. A loop of OmniSign's own over what a document holds
 asks with `check()`, or with `step()` when one round takes next to nothing.
 
-Three properties of a single certificate, revocation list or signature make DSS slow in such steps. A
+Some properties of a single certificate, revocation list or signature make DSS slow in such steps. A
 name with thousands of accents in a row keeps Java busy putting them in order. A list of thousands of
-extensions or attributes is searched from its start for each of them, again and again. And DSS compares
-each reference to a certificate or to revocation data that a signature holds with everything it has of
-that kind. A number is slow by its length alone: DSS writes serial numbers and the numbers of revocation
-lists in decimal, so one above 2048 bytes is refused at once.
-`DocumentWork.checkBeforeReading` therefore looks at each object as the document or a download brings
-it, before DSS does, and an `Asn1WorkEstimate` says how long those steps would take. In the last stage,
-which writes the reports, two checks can take as long: the tree of the policies that a chain of
-certificates allows, down which DSS goes by every way there is, and the comparison of its names with the
-names that authorities above allow or exclude. `WorkCheckingProcessExecutor` estimates both before the
-stage begins.
+extensions, attributes or parts of a name is searched from its start for each of them, again and again.
+DSS sorts the attributes of a signature for each look at one of them, and reads two timestamps to
+compare the attributes that carry them. And it compares each reference to a certificate or to revocation
+data that a signature holds with everything it has of that kind. A number is slow by its length alone:
+DSS writes serial numbers and the numbers of revocation lists in decimal, so one above 2048 bytes is
+refused at once. `DocumentWork.checkBeforeReading` therefore looks at each object as the document or a
+download brings it, before DSS does, and an `Asn1WorkEstimate` says how long those steps would take.
+`validatorFor` has it look at a signature file, which DSS reads as it is, in the same way.
+
+Objects that are harmless by themselves can still take long together. For each signature and at each
+timestamp of a PDF, DSS compares everything that came before with one another, and it looks for what
+each reference in a timestamp refers to in all that the document holds. An OCSP answer that a reference
+names without a digest is found by the name of its responder, part by part. `RevisionWorkCheck` works
+out how long all this takes, as soon as DSS has read the revisions of the PDF and from the objects it
+has read.
+
+In the last stage, which writes the reports, two checks can take as long: the tree of the policies that
+a chain of certificates allows, down which DSS goes by every way there is, and the comparison of its
+names with the names that authorities above allow or exclude. `WorkCheckingProcessExecutor` estimates
+both before the stage begins.
 
 Reading one public key and verifying one signature with it cannot be interrupted at all, and a
 certificate can hold a key made to be slow. A `DocumentWork` therefore has BouncyCastle read the keys

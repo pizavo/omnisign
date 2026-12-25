@@ -16,13 +16,16 @@ import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
+import org.bouncycastle.asn1.x500.X500Name
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -132,6 +135,11 @@ class CostlyDocumentsTest : FunSpec({
 		Triple("a certificate with many extensions", costly.extensions(500), operations.keys),
 		Triple("a serial number longer than any key", costly.serialNumber(2_049), operations.keys),
 		Triple("a signature with many references", costly.certificateReferences(500, 1), operations.keys),
+		Triple("references without a digest, one in each list", costly.ocspReferences(500, 2), operations.keys),
+		Triple("a list of references without a digest", costly.ocspReferences(500, 2, 500), operations.keys),
+		Triple("a responder whose name has many parts", costly.ocspReferences(1, 500), operations.keys),
+		Triple("a signature with many timestamps", costly.signatureTimestamps(20), operations.keys),
+		Triple("timestamps over many certificates", costly.strangers(1_000, 14), operations.keys),
 		Triple("a chain that allows any policy twice each time", costly.policies(17, 2), operations.keys - "extension"),
 		Triple("a chain that repeats one policy", costly.policies(5, 30, "1.2.3"), operations.keys - "extension"),
 		Triple("as many names as excluded names", costly.nameConstraints(500), operations.keys - "extension"),
@@ -167,6 +175,45 @@ class CostlyDocumentsTest : FunSpec({
 				}
 			}
 		}
+	}
+
+	test("what no signature needs ends a validation when DSS lists it for the report") {
+		val document = costly.strangers(3, timestamps = 1)
+		listOf("POEExtraction.init", "ETSIValidationReportBuilder.getPOEProvisioningType").forEach { step ->
+			withClue(step) {
+				outcomeOf(operations.getValue("validation"), document, step)
+					.shouldBeInstanceOf<DocumentTooCostlyError>()
+			}
+		}
+	}
+
+	test("what is ahead of an honest document counts for next to nothing") {
+		val authorities = listOf(
+			"C=CZ,organizationIdentifier=NTRCZ-26439395,O=První certifikační autorita\\, a.s.," +
+				"CN=I.CA Qualified 2 CA/RSA 02/2016",
+			"C=HU,L=Budapest,O=NetLock Kft.,OU=Tanúsítványkiadók (Certification Services),CN=NetLock Minősített " +
+				"Közjegyzői (Class QA) Tanúsítványkiadó",
+			"C=ES,O=FNMT-RCM,OU=CERES,organizationIdentifier=VATES-Q2826004J,CN=AC FNMT Usuarios",
+		).map(::X500Name)
+		mapOf(
+			"complete references of ten certificates with names of twenty parts" to
+				costly.completeReferences(List(10) { CostlyDocuments.nameOf(20) }),
+			"long names of authorities" to costly.completeReferences(authorities),
+			"four signers, for the archive" to costly.archived(4, 10),
+			"three timestamps of one signature" to costly.signatureTimestamps(3),
+		).forEach { (name, document) ->
+			listOf("validation", "renewal check").forEach { operation ->
+				withClue("$name: $operation") {
+					val work = DocumentWork(DocumentWorkLimits(100.milliseconds), WorkClock())
+					outcomeOf(operations.getValue(operation), document, work) shouldBe null
+				}
+			}
+		}
+	}
+
+	test("a document with ten signatures and three hundred revocation lists passes with time to spare") {
+		val work = DocumentWork(DocumentWorkLimits(1.minutes))
+		outcomeOf(operations.getValue("validation"), costly.archived(10, 30), work) shouldBe null
 	}
 
 	test("the comparison of the pages ends a validation") {
