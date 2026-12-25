@@ -11,6 +11,7 @@ import cz.pizavo.omnisign.data.file.isJunction
 import cz.pizavo.omnisign.data.file.isSpecialFile
 import cz.pizavo.omnisign.data.file.moveOverRetrying
 import cz.pizavo.omnisign.data.file.replaceFileContentsIfUnchanged
+import cz.pizavo.omnisign.data.file.takeZoneIdentifierOf
 import cz.pizavo.omnisign.data.util.globRootAndTail
 import cz.pizavo.omnisign.data.util.isParseableGlob
 import cz.pizavo.omnisign.data.util.renewalGlobMatcher
@@ -1782,7 +1783,8 @@ class RenewBatchUseCase(
      * of the two open ([moveOverRetrying]). Both are removed again when a step fails.
      *
      * The copy belongs to the renewing account and is readable and writable by it alone, as a new temporary
-     * file is, which keeps a backup of a confidential document from reaching anyone else. A renewed document
+     * file is, which keeps a backup of a confidential document from reaching anyone else. Of a document from the
+     * internet it has the mark that Windows and PDF readers go by ([takeZoneIdentifierOf]). A renewed document
      * is written through [replaceFileContentsIfUnchanged] instead, which keeps the original's owner, group
      * and permissions.
      *
@@ -1803,6 +1805,7 @@ class RenewBatchUseCase(
                 }
                 channel.force(true)
             }
+            tempFile.takeZoneIdentifierOf(file.toPath())
             val backup = reserveBackupName(directory, file.name)
             try {
                 moveOverRetrying(tempFile, backup)

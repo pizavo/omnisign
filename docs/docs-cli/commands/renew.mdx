@@ -237,9 +237,9 @@ its hidden and system flags, so the people and programs that read the archive ca
 that moment the disk holds both files, so it needs room for the renewed one beside the original.
 
 On Windows, the new file also takes the mark of a document that came from the internet (its
-`Zone.Identifier` stream), by which some PDF readers open it in a protected view. Any other
-alternate data stream of the original is lost, unless the document is written in place, as described
-below.
+`Zone.Identifier` stream), by which some PDF readers open it in a protected view, and so does the copy
+of the original that `renew` keeps as a backup. Any other alternate data stream of the original is
+lost, unless the document is written in place, as described below.
 
 On Linux and macOS, the new file does not take the original's access control list entries, those
 that `setfacl` (or `chmod +a` on macOS) adds, nor its extended attributes, so a renewed document

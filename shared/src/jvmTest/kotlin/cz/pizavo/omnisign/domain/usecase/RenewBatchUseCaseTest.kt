@@ -88,6 +88,7 @@ import java.nio.file.attribute.DosFileAttributeView
 import java.nio.file.attribute.DosFileAttributes
 import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermissions
+import java.nio.file.attribute.UserDefinedFileAttributeView
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import kotlin.coroutines.cancellation.CancellationException
@@ -137,6 +138,14 @@ class RenewBatchUseCaseTest : FunSpec({
         false
     }
     val windows = System.getProperty("os.name", "").startsWith("Windows")
+
+    /** Whether files have alternate data streams, as on the usual file system of Windows. */
+    val streams = windows &&
+        tmpDir.toPath().fileStore().supportsFileAttributeView(UserDefinedFileAttributeView::class.java)
+
+    /** The alternate data stream of this file called [name], as Windows lets a program open one. */
+    fun File.stream(name: String): File = File("$path:$name")
+
     val archivingRepository: ArchivingRepository = mockk()
     val configRepository: ConfigRepository = mockk()
 
@@ -2157,6 +2166,47 @@ class RenewBatchUseCaseTest : FunSpec({
     /** What each backup in [dir] holds, by its file name. */
     fun backupsIn(dir: File): Map<String, String> =
         dir.listFiles { f -> f.name.endsWith(".bak") }!!.associate { it.name to it.readText() }
+
+    test("the backup of a document from the internet has its mark, and none of its other streams").config(
+        enabledIf = { streams },
+    ) {
+        val mark = "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://example.com/smlouva-č.pdf\r\n"
+        val dir = subDir("backup-mark")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        file.stream("Zone.Identifier").writeText(mark)
+        file.stream("summary").writeText("of the original")
+        dueForRenewal(file)
+
+        renewIn(dir, backups = 3).renewed shouldBe 1
+
+        listOf(file to "RENEWED", dir.listFiles()!!.single { it.extension == "bak" } to "ORIGINAL")
+            .forEach { (kept, contents) ->
+                withClue(kept.name) {
+                    kept.readText() shouldBe contents
+                    kept.stream("Zone.Identifier").readText() shouldBe mark
+                    kept.stream("summary").exists() shouldBe false
+                }
+            }
+    }
+
+    test("a document is backed up and renewed where it has no mark, or one that cannot be taken over").config(
+        enabledIf = { streams },
+    ) {
+        listOf(0, 64 * 1024 + 1).forEach { length ->
+            withClue("$length bytes") {
+                val dir = subDir("backup-mark-$length")
+                val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+                if (length > 0) file.stream("Zone.Identifier").writeText("z".repeat(length))
+                dueForRenewal(file)
+
+                renewIn(dir, backups = 3).renewed shouldBe 1
+
+                val backup = dir.listFiles()!!.single { it.extension == "bak" }
+                backup.readText() shouldBe "ORIGINAL"
+                backup.stream("Zone.Identifier").exists() shouldBe false
+            }
+        }
+    }
 
     test("backups of one document made within one second each keep a name of their own") {
         val dir = subDir("backup-one-second")
