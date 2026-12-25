@@ -151,6 +151,12 @@ internal object EnglishMessages {
 		MessageKey.SERVER_KEY_EXPIRED ->
 			"The server refuses to sign with this certificate, as the type and size of its key have expired per " +
 				"ETSI TS 119 312. Choose another certificate"
+		MessageKey.SERVER_CERTIFICATE_EXPIRED ->
+			"The server did not sign the document, as the signing certificate has expired. Choose another " +
+				"certificate, or ask the server's administrator to renew it or to allow expired certificates"
+		MessageKey.SERVER_CERTIFICATE_NOT_YET_VALID ->
+			"The server did not sign the document, as the signing certificate is not valid yet. Choose another " +
+				"certificate, or ask the server's administrator to check the server's clock"
 		MessageKey.SERVER_CERTIFICATE_REVOKED ->
 			"The server did not sign the document: the signing certificate, or a certificate above it in its chain, " +
 				"has been revoked or suspended. Choose another certificate, or ask the server's administrator to " +
@@ -186,6 +192,12 @@ internal object EnglishMessages {
 		MessageKey.SIGNING_CERTIFICATE_REVOKED ->
 			"The certificate issued to %1\$s has been revoked or suspended, so the document was not signed: " +
 					"the signature would not validate. Sign with another certificate"
+		MessageKey.SIGNING_CERTIFICATE_EXPIRED ->
+			"The certificate issued to %1\$s expired on %2\$s, so the document was not signed: " +
+					"the signature would not validate. Sign with another certificate"
+		MessageKey.SIGNING_CERTIFICATE_NOT_YET_VALID ->
+			"The certificate issued to %1\$s is not valid until %2\$s, so the document was not signed. " +
+					"Check the clock of the computer that signs, or sign with another certificate"
 		MessageKey.SIGNING_PDF_ENCRYPTED ->
 			"The PDF is encrypted or password-protected and cannot be signed"
 		MessageKey.SIGNING_PDF_LOCKED ->

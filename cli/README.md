@@ -343,7 +343,7 @@ omnisign sign -f <input> -o <output> (-c <alias> | --keystore <file>) [options]
 | `--location <text>`           | Location of signing (embedded in the signature)                                              |
 | `--contact <text>`            | Contact information of the signer (embedded in the signature)                                |
 | `--no-timestamp`              | Sign without an RFC 3161 timestamp, at `PADES_BASELINE_B` whatever level the configuration names; refused with a `--signature-level` above `PADES_BASELINE_B` |
-| `--allow-expired-certificate` | Allow signing with an expired certificate (such signatures fail validation)                  |
+| `--allow-expired-certificate` | Allow signing with an expired certificate, which is refused otherwise (such signatures fail validation) |
 | `--profile <name>`            | Use a named configuration profile for this operation; one that does not exist is refused     |
 | `--visible`                   | Add a visible signature appearance                                                           |
 | `--vis-page <n>`              | Page for the visible signature, from 1 to the number of pages (default: `1`)                 |

@@ -35,6 +35,7 @@ import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.value.Sensitive
+import cz.pizavo.omnisign.domain.model.value.commonNameOf
 import cz.pizavo.omnisign.domain.repository.*
 import cz.pizavo.omnisign.domain.service.*
 import eu.europa.esig.dss.enumerations.DigestAlgorithm
@@ -146,6 +147,9 @@ class DssSigningRepository(
 	 * under a WARN level ([SigningKeyExpirationChecker]). A key on a token that lists its certificates
 	 * without a login is refused before the PIN is asked for ([resolveFromLockedToken]). A key whose
 	 * algorithm the validation policy does not list, as EdDSA, signs with a warning.
+	 *
+	 * Fails with [SigningError.ExpiredCertificate] or [SigningError.CertificateNotYetValid] when the signing
+	 * certificate is not valid at this time ([certificateDateError]), also before the PIN where a token lists it.
 	 *
 	 * The level, requested or configured, alone decides whether the signature carries a timestamp:
 	 * a [SignatureLevel.PADES_BASELINE_B] signature carries none, needs no timestamp server and never
@@ -280,6 +284,14 @@ class DssSigningRepository(
 				}
 				
 				val privateKey = resolvedKey.privateKey
+				val certificate = privateKey.certificate.certificate
+				certificateDateError(
+					extractSubjectCN(certificate.subjectX500Principal),
+					certificate.notBefore.toKotlinInstant(),
+					certificate.notAfter.toKotlinInstant(),
+					resolvedConfig.validation,
+					Clock.System.now(),
+				)?.let { return it.left() }
 				val signatureAlgorithm = signatureAlgorithmFor(
 					privateKey, effectiveEncryption, effectiveHash,
 					resolvedKey.tokenType, resolvedConfig, expiryWarnings,
@@ -308,7 +320,7 @@ class DssSigningRepository(
 						document,
 						look,
 						signatureParams.bLevel().signingDate.toKotlinInstant(),
-						extractSubjectCN(privateKey.certificate.certificate.subjectX500Principal),
+						extractSubjectCN(certificate.subjectX500Principal),
 					).getOrElse { return it.left() }
 				}
 				if (resolvedConfig.validation.checkRevocation != false) {
@@ -1020,11 +1032,11 @@ class DssSigningRepository(
 	}
 
 	/**
-	 * The error that refuses the key of the certificate [parameters] name as expired under [config], or the one
-	 * that their alias names two certificates, or `null` when nothing refuses it or that certificate is not among
-	 * those the token [listed] without a login. The key is judged again once the token is open, which is also when a
-	 * warning about it is given, and so is the alias, which is left to that when [parameters] say which slot is
-	 * meant.
+	 * The error that refuses the certificate [parameters] name for its dates, or its key as expired under [config],
+	 * or the one that their alias names two certificates, or `null` when nothing refuses it or that certificate is
+	 * not among those the token [listed] without a login. Certificate and key are judged again once the token is
+	 * open, which is also when a warning about the key is given, and so is the alias, which is left to that when
+	 * [parameters] say which slot is meant.
 	 */
 	@Suppress("ReturnCount")
 	private fun refusalBeforePin(
@@ -1034,8 +1046,12 @@ class DssSigningRepository(
 	): OperationError? {
 		val named = listed.chosenBy(parameters)
 			.getOrElse { shared -> return shared.takeIf { parameters.certificateSlotId == null } }
-		val keyAlgorithm = DssEncryptionAlgorithm.forName(named?.keyAlgorithm, null) ?: return null
-		val keySize = named?.keySize ?: return null
+			?: return null
+		val holder = commonNameOf(named.subjectDN) ?: named.subjectDN
+		certificateDateError(holder, named.validFrom, named.validTo, config.validation, Clock.System.now())
+			?.let { return it }
+		val keyAlgorithm = DssEncryptionAlgorithm.forName(named.keyAlgorithm, null) ?: return null
+		val keySize = named.keySize ?: return null
 		val requested = (parameters.encryptionAlgorithm ?: config.encryptionAlgorithm)?.toDss()
 		val algorithm = requested?.takeIf { it.isEquivalent(keyAlgorithm) } ?: keyAlgorithm
 		return expiredKeyError(algorithm, keySize, config, mutableListOf())

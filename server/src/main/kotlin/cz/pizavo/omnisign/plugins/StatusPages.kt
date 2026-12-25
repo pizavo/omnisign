@@ -32,6 +32,13 @@ internal const val SERVER_POLICY_UNUSABLE =
 	"The server's validation policy cannot be used. The server's log says which file it is and why."
 
 /**
+ * The details that an error about an expired signing certificate is answered with, as its message names no setting.
+ */
+internal const val SERVER_EXPIRED_CERTIFICATE_SETTING =
+	"The server signs with an expired certificate only when its signing.yml sets validation.allowExpiredCertificate " +
+		"to true, globally or in the profile. Such a signature fails validation."
+
+/**
  * The message an error about a missing signing keystore is answered with, in place of its own, which
  * gives the path of the server's keystore.
  */
@@ -239,6 +246,8 @@ private suspend fun ApplicationCall.respondOperationError(error: OperationError,
 		is SigningError.TimestampError -> HttpStatusCode.BadGateway to "TIMESTAMP_ERROR"
 		is SigningError.ExpiredAlgorithm -> HttpStatusCode.UnprocessableEntity to "EXPIRED_ALGORITHM"
 		is SigningError.ExpiredKey -> HttpStatusCode.UnprocessableEntity to "EXPIRED_KEY"
+		is SigningError.ExpiredCertificate -> HttpStatusCode.UnprocessableEntity to "CERTIFICATE_EXPIRED"
+		is SigningError.CertificateNotYetValid -> HttpStatusCode.UnprocessableEntity to "CERTIFICATE_NOT_YET_VALID"
 		is SigningError.CertificateRevoked -> HttpStatusCode.UnprocessableEntity to "CERTIFICATE_REVOKED"
 		is SigningError.SigningFailed -> HttpStatusCode.InternalServerError to "SIGNING_FAILED"
 		is SigningError.EncryptedDocument -> HttpStatusCode.UnprocessableEntity to "ENCRYPTED_DOCUMENT"
@@ -290,10 +299,14 @@ private suspend fun ApplicationCall.respondOperationError(error: OperationError,
 		ApiError(
 			error = errorType,
 			message = error.messageForCaller() ?: error.message,
-			details = error.details.takeIf { development || !serverFault },
+			details = error.detailsForCaller().takeIf { development || !serverFault },
 		),
 	)
 }
+
+/** The details to answer with: this error's own, or for an expired certificate the server's setting that allows it. */
+private fun OperationError.detailsForCaller(): String? =
+	if (this is SigningError.ExpiredCertificate) SERVER_EXPIRED_CERTIFICATE_SETTING else details
 
 /**
  * The message to answer with in place of this error's own when that one gives the path of a file of the

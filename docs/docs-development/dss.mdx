@@ -80,7 +80,10 @@ not cosmetic — they barely overlap:
 Signing and extension share a body (`buildSigningCertificateVerifier` and
 `buildExtendCertificateVerifier` both delegate to one private builder); both set
 `isCheckRevocationForUntrustedChains = false` and honour `validation.allowExpiredCertificate` by
-clearing `alertOnExpiredCertificate`.
+clearing `alertOnExpiredCertificate`. When signing, neither date alert is left to fire: DSS raises them
+only once the token is open, and names no setting. `certificateDateError` judges the same dates first,
+before the PIN where the token lists the certificate, and gives `SigningError.ExpiredCertificate` or
+`SigningError.CertificateNotYetValid`.
 
 Both also give `augmentationAlertOnHigherSignatureLevel` an `EmbeddedEvidenceRecordAlert`. DSS sends
 two complaints to that alert, and by default throws for both. The first is that one signature of the

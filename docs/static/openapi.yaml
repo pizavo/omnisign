@@ -316,7 +316,9 @@ paths:
             document may (`OVERSIZED_DOCUMENT`), a level above `PADES_BASELINE_B`, which
             carries a timestamp, while TIMESTAMP is disabled, the hash
             algorithm is past its expiration date under a FAIL level, the signing key is of a type
-            and size past theirs under such a level (`EXPIRED_KEY`), the revocation data shows
+            and size past theirs under such a level (`EXPIRED_KEY`), the signing certificate has
+            expired and the server's configuration does not allow that (`CERTIFICATE_EXPIRED`), or is
+            not valid yet (`CERTIFICATE_NOT_YET_VALID`), the revocation data shows
             the signing certificate, or a certificate above it in its chain, revoked or suspended,
             or checking the signatures the document already has takes more than the minute of computing
             time that one document may (`DOCUMENT_TOO_COSTLY`).
@@ -337,6 +339,10 @@ paths:
                   value: { error: EXPIRED_ALGORITHM, message: "Algorithm RIPEMD160 expired on 2014-08-01 per ETSI TS 119 312. Signatures created with this algorithm may fail validation.", details: "Change the hash algorithm, or lower the algorithm expiration level to WARN to override." }
                 expiredKey:
                   value: { error: EXPIRED_KEY, message: "The signing key, RSA with 1024 bits, expired on 2019-10-01 per ETSI TS 119 312. Signatures created with a key of this type and size may fail validation.", details: "Sign with a certificate whose key is larger or of another type, or lower the algorithm expiration level to WARN to override." }
+                certificateExpired:
+                  value: { error: CERTIFICATE_EXPIRED, message: "The certificate issued to Example Seal expired on 2026-10-01, 10:00:00 (+02:00), so the document was not signed: the signature would not validate. Sign with another certificate", details: "The server signs with an expired certificate only when its signing.yml sets validation.allowExpiredCertificate to true, globally or in the profile. Such a signature fails validation." }
+                certificateNotYetValid:
+                  value: { error: CERTIFICATE_NOT_YET_VALID, message: "The certificate issued to Example Seal is not valid until 2027-10-01, 10:00:00 (+02:00), so the document was not signed. Check the clock of the computer that signs, or sign with another certificate" }
                 certificateRevoked:
                   value: { error: CERTIFICATE_REVOKED, message: "The certificate issued to Example Seal has been revoked or suspended, so the document was not signed: the signature would not validate. Sign with another certificate", details: "Subject: CN=Example Seal; serial number: 4660; issuer: CN=Example CA; revoked on: 2026-11-02T08:30:00Z; reason: keyCompromise" }
         '429':

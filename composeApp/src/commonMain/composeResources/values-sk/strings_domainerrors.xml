@@ -46,6 +46,8 @@
 	<string name="err_server_timestamp_failed">Serveru sa nepodarilo získať časovú pečiatku. Skúste to znova neskôr alebo požiadajte správcu servera o kontrolu servera časových pečiatok</string>
 	<string name="err_server_algorithm_expired">Server odmieta podpísať týmto hašovacím algoritmom, pretože jeho platnosť podľa ETSI TS 119 312 vypršala. Zvoľte iný hašovací algoritmus</string>
 	<string name="err_server_key_expired">Server odmieta podpísať týmto certifikátom, pretože platnosť typu a dĺžky jeho kľúča podľa ETSI TS 119 312 vypršala. Zvoľte iný certifikát</string>
+	<string name="err_server_certificate_expired">Server dokument nepodpísal, pretože platnosť podpisového certifikátu vypršala. Zvoľte iný certifikát alebo požiadajte správcu servera, aby certifikát obnovil alebo povolil podpis certifikátom s expirovanou platnosťou</string>
+	<string name="err_server_certificate_not_yet_valid">Server dokument nepodpísal, pretože podpisový certifikát ešte nie je platný. Zvoľte iný certifikát alebo požiadajte správcu servera o kontrolu hodín servera</string>
 	<string name="err_server_certificate_revoked">Server dokument nepodpísal: podpisový certifikát alebo niektorý certifikát nad ním v reťazci bol zrušený alebo pozastavený. Zvoľte iný certifikát alebo požiadajte správcu servera o jeho výmenu</string>
 	<string name="err_server_token_access_failed">Server nemá prístup k svojim podpisovým certifikátom alebo k ich kľúčom. Skúste to znova neskôr alebo požiadajte správcu servera o ich kontrolu</string>
 	<string name="err_server_invalid_parameters">Server nemôže podpísať touto kombináciou certifikátu a algoritmov. Zvoľte iný certifikát alebo hašovací algoritmus, alebo požiadajte správcu servera o kontrolu nastavení podpisovania</string>
@@ -60,6 +62,8 @@
 	<string name="err_signing_encryption_key_mismatch">Šifrovacím algoritmom %1$s nemožno podpísať vybraným kľúčom, ktorého algoritmus je %2$s. Zvoľte šifrovací algoritmus, ktorý sa ku kľúču hodí, alebo ho nenastavujte</string>
 	<string name="err_signing_encryption_not_supported_by_token">Kľúčom na tokene PKCS#11 ani kľúčom v úložisku certifikátov systému Windows nemožno podpísať algoritmom %1$s. Zvoľte iný šifrovací algoritmus alebo podpíšte kľúčom zo súboru PKCS#12</string>
 	<string name="err_signing_certificate_revoked">Certifikát vydaný pre %1$s bol zrušený alebo pozastavený, preto dokument nebol podpísaný: podpis by nebol platný. Podpíšte iným certifikátom</string>
+	<string name="err_signing_certificate_expired">Platnosť certifikátu vydaného pre %1$s vypršala %2$s, preto dokument nebol podpísaný: podpis by nebol platný. Podpíšte iným certifikátom. Ak musí byť použitý tento, zapnite „Povoliť podpis certifikátom s expirovanou platnosťou“ v časti Nastavenia → Podpisovanie → Predvolené hodnoty alebo v profile</string>
+	<string name="err_signing_certificate_not_yet_valid">Certifikát vydaný pre %1$s bude platný až od %2$s, preto dokument nebol podpísaný. Skontrolujte hodiny tohto počítača alebo podpíšte iným certifikátom</string>
 	<string name="err_signing_pdf_encrypted">Súbor PDF je šifrovaný alebo chránený heslom a nie je možné ho podpísať</string>
 	<string name="err_signing_pdf_locked">Súbor PDF neprijíma ďalšie podpisy: bol certifikovaný bez povolených zmien alebo ho uzamkol predchádzajúci podpis</string>
 	<string name="err_signing_malformed_pdf">Súbor nie je platný PDF alebo sa ho nepodarilo analyzovať</string>

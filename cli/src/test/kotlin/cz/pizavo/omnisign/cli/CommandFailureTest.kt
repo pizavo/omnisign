@@ -124,6 +124,26 @@ class CommandFailureTest : FunSpec({
 		lines.size shouldBe 3
 	}
 
+	test("ends an expired certificate with the option that signs with it all the same") {
+		val error = SigningError.certificateExpired("Jan Novák", "2026-10-01, 10:00:00 (+02:00)")
+
+		failingWith(error).errorLines() shouldBe listOf(
+			"❌ The certificate issued to Jan Novák expired on 2026-10-01, 10:00:00 (+02:00), so the document was not " +
+				"signed: the signature would not validate. Sign with another certificate",
+			"Hint: Add --allow-expired-certificate to sign with this certificate all the same. Such a signature " +
+				"fails validation.",
+		)
+	}
+
+	test("gives no hint for a certificate that is not valid yet, which no option lets sign") {
+		val error = SigningError.certificateNotYetValid("Jan Novák", "2027-10-01, 10:00:00 (+02:00)")
+
+		failingWith(error).errorLines() shouldBe listOf(
+			"❌ The certificate issued to Jan Novák is not valid until 2027-10-01, 10:00:00 (+02:00), so the document " +
+				"was not signed. Check the clock of the computer that signs, or sign with another certificate",
+		)
+	}
+
 	test("gives no hint for a failure the timestamp server reports, which no option remedies") {
 		val error = SigningError.TimestampError(LocalizableText.of(MessageKey.TIMESTAMP_NO_TOKEN, "http://tsa.example"))
 

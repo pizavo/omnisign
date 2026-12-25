@@ -49,6 +49,11 @@ The effective PAdES level is derived from the two timestamp checkboxes: neither 
 signature only → B-LT, both → B-LTA. A B-T default set with the CLI shows the signature timestamp
 ticked, like B-LT, and saving keeps it at B-T until you change one of the boxes.
 
+While **Allow signing with an expired certificate** is off, signing with one stops with an error that
+names the certificate and the date, before the app asks for a PIN where the token lists its
+certificates without one. A certificate that is not valid yet is refused too, whatever this setting
+says: check the clock of the computer, or sign with another certificate.
+
 #### Disabled Algorithms
 
 Algorithms disabled here cannot be selected at any level — profiles and individual

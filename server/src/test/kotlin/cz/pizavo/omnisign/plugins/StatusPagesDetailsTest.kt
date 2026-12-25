@@ -185,6 +185,22 @@ class StatusPagesDetailsTest : FunSpec({
 			ApiError(error = "EXPIRED_KEY", message = expired.message, details = "Sign with another certificate")
 	}
 
+	test("a certificate outside its dates cannot be signed with, and an expired one names the setting that allows it") {
+		val expired = SigningError.certificateExpired("Example Seal", "2026-10-01, 10:00:00 (+02:00)")
+		val notYetValid = SigningError.certificateNotYetValid("Example Seal", "2027-10-01, 10:00:00 (+02:00)")
+
+		val (response, logged) = answerTo(OperationException(expired))
+		val (tooEarly, _) = answerTo(OperationException(notYetValid))
+
+		response.status shouldBe HttpStatusCode.UnprocessableEntity
+		response.error() shouldBe ApiError(
+			error = "CERTIFICATE_EXPIRED", message = expired.message, details = SERVER_EXPIRED_CERTIFICATE_SETTING,
+		)
+		logged.single().formattedMessage shouldBe "CERTIFICATE_EXPIRED: ${expired.message}"
+		tooEarly.status shouldBe HttpStatusCode.UnprocessableEntity
+		tooEarly.error() shouldBe ApiError(error = "CERTIFICATE_NOT_YET_VALID", message = notYetValid.message)
+	}
+
 	test("a level that would add nothing to the document is refused as unprocessable, with a code of its own") {
 		listOf(ArchivingError.signaturesAboveTarget(), ArchivingError.targetLevelNotHigher()).forEach { refusal ->
 			val (response, _) = answerTo(OperationException(refusal))

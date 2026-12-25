@@ -172,6 +172,12 @@ enum class MessageKey {
 	/** Web target: the server refused to sign with a certificate whose key is of an expired type and size. */
 	SERVER_KEY_EXPIRED,
 
+	/** Web target: the server refused to sign with a certificate that has expired. */
+	SERVER_CERTIFICATE_EXPIRED,
+
+	/** Web target: the server refused to sign with a certificate that is not valid yet. */
+	SERVER_CERTIFICATE_NOT_YET_VALID,
+
 	/** Web target: the server refused to sign, as a certificate in the signing chain is revoked or suspended. */
 	SERVER_CERTIFICATE_REVOKED,
 
@@ -219,6 +225,12 @@ enum class MessageKey {
 	 * (arg: the revoked certificate's common name).
 	 */
 	SIGNING_CERTIFICATE_REVOKED,
+
+	/** The signing certificate has expired (args: its common name, when it expired). */
+	SIGNING_CERTIFICATE_EXPIRED,
+
+	/** The signing certificate is not valid yet (args: its common name, from when on it is valid). */
+	SIGNING_CERTIFICATE_NOT_YET_VALID,
 
 	/** The input PDF is encrypted or password-protected, so it cannot be signed without its password. */
 	SIGNING_PDF_ENCRYPTED,

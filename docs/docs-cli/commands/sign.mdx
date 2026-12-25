@@ -67,8 +67,9 @@ in process listings.
 
 ## Expired certificates
 
-By default, `sign` refuses to use a signing certificate that is past its `notAfter` date. Pass
-`--allow-expired-certificate` to sign anyway:
+By default, `sign` refuses to use a signing certificate that is past its `notAfter` date, with an error
+that names the certificate and the date. A token that lists its certificates without a login is
+refused before you are asked for its PIN. Pass `--allow-expired-certificate` to sign anyway:
 
 ```bash
 omnisign sign -f doc.pdf -o doc-signed.pdf -c "My Certificate" --allow-expired-certificate
@@ -82,6 +83,10 @@ Use this only for narrow cases such as testing or a tolerated grace window.
 
 The same behavior can also be enabled per-profile or globally in the configuration (it lives under
 `validation.allowExpiredCertificate`); the flag turns it on for a single run.
+
+A certificate that is not valid yet, by the clock of your computer, is refused in the same way, and no
+option signs with it. Check the clock first: a certificate that has just been issued is often valid
+from that minute on.
 
 ## Revoked certificates
 

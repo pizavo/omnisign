@@ -75,6 +75,24 @@ sealed interface SigningError : OperationError, LocalizableError {
 	) : SigningError
 
 	/**
+	 * The signing certificate has expired, and the configuration does not let an expired one sign.
+	 */
+	data class ExpiredCertificate(
+		override val text: LocalizableText,
+		override val details: String? = null,
+		override val cause: Throwable? = null,
+	) : SigningError
+
+	/**
+	 * The signing certificate is not valid yet, by the clock of the computer that signs. No setting lets it sign.
+	 */
+	data class CertificateNotYetValid(
+		override val text: LocalizableText,
+		override val details: String? = null,
+		override val cause: Throwable? = null,
+	) : SigningError
+
+	/**
 	 * The revocation data obtained for the signing certificate, or for a certificate above it in its
 	 * chain, shows it revoked or suspended, so the document is not signed: the signature would not
 	 * validate.
@@ -248,6 +266,20 @@ sealed interface SigningError : OperationError, LocalizableError {
 			ExpiredKey(LocalizableText.of(MessageKey.SERVER_KEY_EXPIRED), details, cause)
 
 		/**
+		 * The server refused a server-delegated signature because the signing certificate has expired (web
+		 * target), which names neither the certificate nor the date.
+		 */
+		fun remoteCertificateExpired(details: String? = null, cause: Throwable? = null): ExpiredCertificate =
+			ExpiredCertificate(LocalizableText.of(MessageKey.SERVER_CERTIFICATE_EXPIRED), details, cause)
+
+		/**
+		 * The server refused a server-delegated signature because the signing certificate is not valid yet (web
+		 * target), which names neither the certificate nor the date.
+		 */
+		fun remoteCertificateNotYetValid(details: String? = null, cause: Throwable? = null): CertificateNotYetValid =
+			CertificateNotYetValid(LocalizableText.of(MessageKey.SERVER_CERTIFICATE_NOT_YET_VALID), details, cause)
+
+		/**
 		 * The server refused a server-delegated signature because the signing certificate, or a certificate
 		 * above it in its chain, is revoked or suspended (web target), which does not name the certificate.
 		 */
@@ -323,6 +355,21 @@ sealed interface SigningError : OperationError, LocalizableError {
 			ExpiredKey(
 				LocalizableText.of(MessageKey.SIGNING_KEY_EXPIRED, keyType, keySize.toString(), expirationDate),
 				details,
+			)
+
+		/**
+		 * The certificate issued to [certificate], a common name, expired on [expirationDate]. The message names
+		 * no way to sign with it all the same, since each frontend has its own.
+		 */
+		fun certificateExpired(certificate: String, expirationDate: String): ExpiredCertificate =
+			ExpiredCertificate(
+				LocalizableText.of(MessageKey.SIGNING_CERTIFICATE_EXPIRED, certificate, expirationDate),
+			)
+
+		/** The certificate issued to [certificate], a common name, is valid from [startDate] on only. */
+		fun certificateNotYetValid(certificate: String, startDate: String): CertificateNotYetValid =
+			CertificateNotYetValid(
+				LocalizableText.of(MessageKey.SIGNING_CERTIFICATE_NOT_YET_VALID, certificate, startDate),
 			)
 
 		/** The input PDF is encrypted or password-protected. */

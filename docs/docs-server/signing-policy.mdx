@@ -198,6 +198,12 @@ without one. With the default settings a 2048-bit RSA key signs with a warning f
 This check goes by the dates of the default policy with your overrides, and does not read a custom
 policy file.
 
+A sign request with a certificate that has expired is refused with `422 CERTIFICATE_EXPIRED`, whose
+message names the certificate and the date and whose details name the setting that allows it:
+`allowExpiredCertificate: true` under `validation`, globally or in a profile. A signature made that way
+fails validation, so renew the certificate instead wherever you can. A certificate that is not valid
+yet by the server's clock is refused with `422 CERTIFICATE_NOT_YET_VALID`, which no setting changes.
+
 The default policy lists neither Ed25519 nor Ed448 keys, and validators that go by the ETSI rules do
 not accept a signature with one. The server signs with such a key, and the `X-OmniSign-Result` header
 then carries a warning, unless your `customPolicyPath` file lists EdDSA or sets a level weaker than
