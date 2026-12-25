@@ -330,6 +330,9 @@ a link, such as `/srv/archive` linked to a share mounted elsewhere, and an archi
 links are searched through them. A symbolic link or junction whose target is gone, or that leads back
 to a folder the search is already in, is logged and skipped like a folder that cannot be read.
 
+A document the globs of a job reach by several paths, directly and through a link for example, is
+checked and renewed once, and named by the path without the link.
+
 ## Documents kept in the cloud
 
 A document in a folder that OneDrive or another cloud store synchronises is renewed like any other,

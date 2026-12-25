@@ -1512,7 +1512,7 @@ class RenewBatchUseCase(
      *
      * The walk follows symbolic links, to folders and to files, so that a root that is a link, and an
      * archive put together from links, are searched through them, and a document reached by two paths
-     * is taken once where the file system tells files apart ([fileIdentity]). It follows each link
+     * is taken once, by the one without a link where there is one ([ReachedDocuments]). It follows each link
      * where it comes to one, and the links below it from there on, rather than following links
      * throughout: to find loops, Java then compares every folder with each folder above it, which on
      * Windows, where files have no key to compare, means opening both, a cost that a large archive on
@@ -1551,8 +1551,7 @@ class RenewBatchUseCase(
      *   pattern that could not be parsed.
      */
     internal fun resolveGlobs(globs: List<String>, logFile: String? = null): Either<String, ResolvedGlobs> {
-        val seen = LinkedHashSet<Any>()
-        val results = mutableListOf<File>()
+        val reached = ReachedDocuments()
         val unreachable = mutableListOf<RenewFileStatus>()
 
         for (glob in globs) {
@@ -1574,8 +1573,7 @@ class RenewBatchUseCase(
                     )
                     continue
                 }
-                val attributes = runCatching { file.toPath().readAttributes<BasicFileAttributes>() }.getOrNull()
-                if (seen.add(fileIdentity(file.toPath(), attributes))) results.add(file)
+                reached.add(file, runCatching { file.toPath().readAttributes<BasicFileAttributes>() }.getOrNull())
                 continue
             }
 
@@ -1604,7 +1602,7 @@ class RenewBatchUseCase(
                 return malformedGlob(glob, "'$tail' is not a valid glob pattern", e, logFile)
             }
 
-            val matched = mutableListOf<Pair<Path, Any>>()
+            val matched = mutableListOf<Pair<Path, BasicFileAttributes>>()
             var nonPdfCount = 0
             val targetGone = "what it points to does not exist or cannot be reached"
             try {
@@ -1626,7 +1624,7 @@ class RenewBatchUseCase(
                             followLink(file)
                         } else if (matcher.matches(rootPath.relativize(file)) && file.isDataFile(attrs)) {
                             if (file.fileName.toString().endsWith(".pdf", ignoreCase = true)) {
-                                matched.add(file to fileIdentity(file, attrs))
+                                matched.add(file to attrs)
                             } else {
                                 nonPdfCount++
                             }
@@ -1685,15 +1683,13 @@ class RenewBatchUseCase(
                     logFile,
                 )
             }
-            matched.sortedBy { it.first }.forEach { (path, identity) ->
-                if (seen.add(identity)) results.add(path.toFile())
-            }
+            matched.sortedBy { it.first }.forEach { (path, attributes) -> reached.add(path.toFile(), attributes) }
             if (nonPdfCount > 0) {
                 logger.info { "Renewal glob '$glob' matched $nonPdfCount non-PDF file(s); renewal handles PDFs only, ignoring them" }
                 appendLog(logFile, "[SKIP] $glob — ignored $nonPdfCount non-PDF file(s) (PDFs only)")
             }
         }
-        return ResolvedGlobs(results, unreachable).right()
+        return ResolvedGlobs(reached.files, unreachable).right()
     }
 
     /**
@@ -1740,18 +1736,6 @@ class RenewBatchUseCase(
         logger.warn(cause) { "Renewal skipped the link $link — $problem" }
         appendLog(logFile, "[WARN] skipped link: $link — $problem (${cause::class.simpleName})")
     }
-
-    /**
-     * What tells the file at [path] apart from every other file, so that a document a job reaches by
-     * two paths, through a symbolic link and directly, is checked once: the key the file system gives
-     * the file in [attributes], as Linux and macOS do, or else [path] made absolute, as on Windows,
-     * where files have no such key.
-     *
-     * @param path The path the glob reached the file by.
-     * @param attributes The file's attributes, read through any links, or `null` when they could not be.
-     */
-    private fun fileIdentity(path: Path, attributes: BasicFileAttributes?): Any =
-        attributes?.fileKey() ?: path.toAbsolutePath().normalize().toString()
 
     /**
      * Report [path], a folder or file a renewal glob names, as out of reach: log it to the

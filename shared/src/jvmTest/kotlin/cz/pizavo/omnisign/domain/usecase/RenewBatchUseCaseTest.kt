@@ -1463,17 +1463,61 @@ class RenewBatchUseCaseTest : FunSpec({
     }
 
     test("resolveGlobs takes a document it reaches both directly and through a symbolic link once").config(
-        enabledIf = { links && posix },
+        enabledIf = { links },
     ) {
         val root = subDir("linked-twice")
-        val doc = File(root, "a/doc.pdf").also { it.parentFile.mkdirs() }.also { it.createNewFile() }
-        File(root, "b").toPath().createSymbolicLinkPointingTo(File(root, "a").toPath())
-        val glob = root.absolutePath + "/**/*.pdf"
+        val doc = File(root, "m/doc.pdf").also { it.parentFile.mkdirs() }.also { it.createNewFile() }
+        val before = File(root, "a").toPath().createSymbolicLinkPointingTo(doc.parentFile.toPath()).toFile()
+        val after = File(root, "z").toPath().createSymbolicLinkPointingTo(doc.parentFile.toPath()).toFile()
+        val renamed = File(root, "0.pdf").toPath().createSymbolicLinkPointingTo(doc.toPath()).toFile()
+        val glob = root.absolutePath.replace('\\', '/') + "/**/*.pdf"
 
-        useCaseWith(baseConfig).resolveGlobs(listOf(glob)).shouldBeRight().files shouldContainExactly listOf(doc)
-        useCaseWith(baseConfig).resolveGlobs(listOf(doc.absolutePath, globDir(File(root, "b"))))
-            .shouldBeRight().files shouldContainExactly listOf(doc)
+        listOf(
+            listOf(glob),
+            listOf(doc.absolutePath, globDir(after)),
+            listOf(globDir(before), globDir(after), doc.absolutePath),
+            listOf(renamed.absolutePath, globDir(doc.parentFile)),
+        ).forEach { globs ->
+            withClue(globs) {
+                useCaseWith(baseConfig).resolveGlobs(globs).shouldBeRight().files shouldContainExactly listOf(doc)
+            }
+        }
     }
+
+    test("a document reached both directly and through a junction is listed, checked and renewed once")
+        .config(enabledIf = { windows }, timeout = 60.seconds) {
+            val root = subDir("junction-twice")
+            val archive = File(root, "m").also { it.mkdirs() }
+            val doc = File(archive, "doc.pdf").apply { writeText("ORIGINAL") }
+            val glob = root.absolutePath.replace('\\', '/') + "/**/*.pdf"
+            dueForRenewal(doc)
+
+            withJunction(File(root, "a").toPath(), archive.toPath()) { before ->
+                withJunction(File(root, "z").toPath(), archive.toPath()) { after ->
+                    val behind = before.resolve("doc.pdf").toFile()
+                    listOf(
+                        listOf(glob),
+                        listOf(globDir(before.toFile()), globDir(archive)),
+                        listOf(globDir(archive), globDir(after.toFile())),
+                        listOf(behind.absolutePath, doc.absolutePath),
+                    ).forEach { globs ->
+                        withClue(globs) {
+                            useCaseWith(baseConfig).resolveGlobs(globs).shouldBeRight().files shouldContainExactly
+                                listOf(doc)
+                        }
+                    }
+                    useCaseWith(baseConfig).resolveGlobs(listOf(globDir(before.toFile()), globDir(after.toFile())))
+                        .shouldBeRight().files shouldContainExactly listOf(behind)
+
+                    val job = RenewalJob(name = "j", globs = listOf(glob))
+                    val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+
+                    result.checked to result.renewed shouldBe (1 to 1)
+                    result.jobs.single().files.single().path shouldBe doc.absolutePath
+                    archive.list()!!.count { it.endsWith(".bak") } shouldBe 1
+                }
+            }
+        }
 
     test("resolveGlobs logs a symbolic link that leads back to a folder above it and searches that folder once")
         .config(enabledIf = { links && posix }) {
@@ -1509,7 +1553,7 @@ class RenewBatchUseCaseTest : FunSpec({
             "[WARN] skipped link: $link — what it points to does not exist or cannot be reached"
     }
 
-    test("resolveGlobs logs a junction that leads back to a folder above it and searches that folder once more")
+    test("resolveGlobs logs a junction that leads back to a folder above it and takes each document there once")
         .config(enabledIf = { windows }, timeout = 60.seconds) {
             val root = subDir("junction-loop")
             val doc = File(root, "doc.pdf").also { it.createNewFile() }
@@ -1519,7 +1563,7 @@ class RenewBatchUseCaseTest : FunSpec({
             withJunction(File(root, "sub").also { it.mkdirs() }.toPath().resolve("loop"), root.toPath()) { loop ->
                 val resolved = useCaseWith(baseConfig).resolveGlobs(listOf(glob), log.absolutePath).shouldBeRight()
 
-                resolved.files shouldContainExactly listOf(doc, loop.resolve("doc.pdf").toFile())
+                resolved.files shouldContainExactly listOf(doc)
                 resolved.unreachable.shouldBeEmpty()
                 val warning = log.readLines().single()
                 warning shouldContain "[WARN] skipped link: ${loop.resolve("sub").resolve("loop")} — it leads " +
