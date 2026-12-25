@@ -347,12 +347,16 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 		}
 	}.toByteArray()
 
-	/** [document] signed by [signer] [age] days ago, with a timestamp by [tsa] of that time when given. */
+	/**
+	 * [document] signed by [signer] [age] days ago, with a timestamp by [tsa] of that time when given, and with
+	 * whatever else [shape] asks of the signature, such as a place on a page or a certification.
+	 */
 	fun signed(
 		signer: TestPki.Leaf,
 		tsa: TestPki.Leaf? = null,
 		age: Int = 0,
 		document: ByteArray = blankPdf(),
+		shape: PAdESSignatureParameters.() -> Unit = {},
 	): ByteArray {
 		val level = if (tsa == null) SignatureLevel.PAdES_BASELINE_B else SignatureLevel.PAdES_BASELINE_T
 		val server = tsa?.let { LocalTestTsa.start(it.p12, password, genTime = { day(-age) }) }
@@ -365,6 +369,7 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 					signingCertificate = key.certificate
 					certificateChain = key.certificateChain.toList()
 					bLevel().signingDate = day(-age)
+					shape()
 				}
 				val service = PAdESService(lenientVerifier()).apply {
 					setPdfObjFactory(PdfBoxNativeObjectFactory())

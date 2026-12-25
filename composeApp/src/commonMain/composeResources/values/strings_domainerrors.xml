@@ -67,7 +67,7 @@
 	<string name="err_signing_certificate_expired">The certificate issued to %1$s expired on %2$s, so the document was not signed: the signature would not validate. Sign with another certificate. If it has to be this one, turn on “Allow signing with an expired certificate” in Settings → Signing → Defaults or in the profile</string>
 	<string name="err_signing_certificate_not_yet_valid">The certificate issued to %1$s is not valid until %2$s, so the document was not signed. Check the clock of this computer, or sign with another certificate</string>
 	<string name="err_signing_pdf_encrypted">The PDF is encrypted or password-protected and cannot be signed</string>
-	<string name="err_signing_pdf_locked">The PDF does not accept further signatures: it was certified with no changes allowed, or an earlier signature locked it</string>
+	<string name="err_signing_pdf_locked">The PDF does not accept further signatures: it was certified with no changes allowed, or an earlier signature locked it. Ask its author for a copy without this restriction</string>
 	<string name="err_signing_malformed_pdf">The file is not a valid PDF or could not be parsed</string>
 	<string name="err_signing_signature_too_large">The signature did not fit the space reserved for it in the document, so nothing was written and the original file is unchanged. The signing certificate chain, together with the timestamp token at levels above B-B, exceeds that reservation, which is fixed before signing starts and cannot grow afterwards. Report this document so the reserved size can be raised</string>
 	<string name="err_signing_tsa_required">A timestamp server (TSA) must be configured to sign at level %1$s.</string>
