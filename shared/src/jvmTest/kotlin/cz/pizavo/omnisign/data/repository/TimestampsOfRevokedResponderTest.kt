@@ -138,7 +138,7 @@ class TimestampsOfRevokedResponderTest : FunSpec({
 			judged(document).shouldRestOnTheList()
 		}
 
-	test("timestamps that depend on each other are judged from the last one, and the document only a few times")
+	test("timestamps that depend on each other are judged from the last one, and the document only once")
 		.config(timeout = 4.minutes, blockingTest = true) {
 			val times = listOf(100, 80, 60)
 			val revokedSince = listOf(90, 70, 12)
@@ -177,7 +177,7 @@ class TimestampsOfRevokedResponderTest : FunSpec({
 			lab.rounds shouldBe 1
 
 			judgedUntil(unlisted, cheat).shouldRestOnTheList()
-			lab.rounds shouldBe 3
+			lab.rounds shouldBe 1
 		}
 
 	test("extending, signing and the renewal check go by the same rule").config(

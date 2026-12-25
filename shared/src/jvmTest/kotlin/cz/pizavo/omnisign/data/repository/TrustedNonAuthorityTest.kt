@@ -235,7 +235,9 @@ class TrustedNonAuthorityTest : FunSpec({
 
 				unknown.verdict() shouldBe (ValidationIndication.INDETERMINATE to "REVOKED_NO_POE")
 				signature.verdict() shouldBe unknown.verdict()
-				signature.timestamps.single().indication shouldBe ValidationIndication.INDETERMINATE
+				val timestamp = signature.timestamps.single()
+				timestamp.policyUntrusted shouldBe (above == lateIssuer)
+				(timestamp.indication == ValidationIndication.TOTAL_PASSED) shouldBe timestamp.policyUntrusted
 			}
 	}
 

@@ -1,6 +1,5 @@
 package cz.pizavo.omnisign.data.repository
 
-import eu.europa.esig.dss.diagnostic.DiagnosticData
 import eu.europa.esig.dss.diagnostic.jaxb.XmlCertificate
 import eu.europa.esig.dss.diagnostic.jaxb.XmlCertificateRevocation
 import eu.europa.esig.dss.diagnostic.jaxb.XmlChainItem
@@ -16,48 +15,38 @@ import java.io.ObjectOutputStream
 import java.io.Serializable
 
 /**
- * DSS's validation process, run as if nobody trusted the authorities of what the trust policy rejects: the
- * timestamps whose authority is not trusted for timestamping, and the signatures, timestamps and revocation
- * data whose authority is none (see [vouchedForByNonAuthority]). A rejected timestamp then proves nothing
- * about the signatures and timestamps it covers, and rejected revocation data nothing about a certificate.
+ * DSS's validation process, which can judge a document once more as if nobody trusted the authorities of what the
+ * trust policy rejects: the timestamps whose authority is not trusted for timestamping, and the signatures,
+ * timestamps and revocation data whose authority is none (see [vouchedForByNonAuthority]). A rejected timestamp
+ * then proves nothing about the signatures and timestamps it covers, and rejected revocation data nothing about a
+ * certificate.
  *
- * It takes the trust away from the certificates of these tokens alone, in the diagnostic data it is given
- * and changes: the same certificate stays trusted where it vouches for another signer. DSS then judges the
- * tokens, and what they cover, by its own rules, and reaches the indication and sub-indication it reaches
- * for a document whose authorities it does not know. Deleting the timestamps instead would be too lenient:
+ * It takes the trust away from the certificates of these tokens alone, in the diagnostic data of the first
+ * judgement, which it changes: the same certificate stays trusted where it vouches for another signer. DSS then
+ * judges the tokens, and what they cover, by its own rules, and reaches the indication and sub-indication it
+ * reaches for a document whose authorities it does not know. Deleting the timestamps instead would be too lenient:
  * a policy file may demand that every timestamp is valid, and DSS would no longer see the one that is not.
  *
  * A custom policy may let a timestamp pass without a trusted chain. Under such a policy the timestamps are
  * taken out of the signatures as well, together with what they prove.
  *
- * This run may know more than the first one. Without the rejected timestamps DSS may have needed newer
- * revocation data and downloaded it, and the certificates that came with it may complete the chain of a
- * timestamp that proved nothing before. So the trust policy is applied to the data of this run as well.
- *
  * An OCSP answer whose signer may not answer for a certificate (see [refusedOcspAnswers]), or whose signer's
  * certificate was revoked (see [withAnswersOfRevokedResponders]), is taken out of the revocation data of that
  * certificate while DSS judges, so that it counts under no policy, and is put back for the report, which lists
  * it as not accepted.
- *
- * @param rejected The DSS identifiers of the tokens rejected in the first run.
- * @param rejectedIn The DSS identifiers of the tokens the trust policy rejects in the given data.
- * @param refusedIn The OCSP answers in the given data that do not count, by the certificate they report on.
  */
-internal class TrustPolicyExecutor(
-	private val rejected: Set<String>,
-	private val rejectedIn: (DiagnosticData) -> Set<String>,
-	private val refusedIn: (DiagnosticData) -> Map<String, Set<String>>,
-) : WorkCheckingProcessExecutor() {
+internal class TrustPolicyExecutor : WorkCheckingProcessExecutor() {
 
 	/**
-	 * Judge the diagnostic data without the trust in what is rejected, and without the OCSP answers that do
-	 * not count. The revocation data comes first, because the copy of a certificate that a signature or
-	 * timestamp gets includes the certificate's revocation data as it is then.
+	 * Judge the diagnostic data of the last judgement again, without the trust in the tokens that are [rejected], and
+	 * without the OCSP answers that are [refused], by the identifier of the certificate they report on. The
+	 * revocation data comes first, because the copy of a certificate that a signature or timestamp gets includes the
+	 * certificate's revocation data as it is then.
+	 *
+	 * The reports of the last judgement hold the same data, so they have to be read before this changes it.
 	 */
-	override fun execute(): Reports {
-		val data = DiagnosticData(jaxbDiagnosticData)
-		val rejected = this.rejected + rejectedIn(data)
-		val refused = takeOut(refusedIn(data))
+	fun judgeWithout(rejected: Set<String>, refused: Map<String, Set<String>>): Reports {
+		val takenOut = takeOut(refused)
 		jaxbDiagnosticData.usedRevocations.filter { it.id in rejected }.forEach { revocation ->
 			val chain = distrusted(revocation.signingCertificate, revocation.certificateChain)
 			revocation.signingCertificate = chain.signingCertificate
@@ -80,7 +69,8 @@ internal class TrustPolicyExecutor(
 				signature.foundTimestamps.removeAll { it.timestamp.id in rejected }
 			}
 		}
-		return super.execute().also { putBack(refused) }
+		setEnableEtsiValidationReport(false)
+		return execute().also { putBack(takenOut) }
 	}
 
 	/**

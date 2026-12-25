@@ -416,12 +416,12 @@ authority that DSS downloads today takes the place of the responder's answer. An
 document does not, because whoever has both keys could put one there that is from before the timestamp
 authority was revoked. `TimestampsOfRevokedResponderTest` checks this on documents.
 
-`DssValidationRepository` validates a document that holds any answer refused by one of the two rules a
-second time without it: `refusedOcspAnswers` and `withAnswersOfRevokedResponders` find those answers and
-`TrustPolicyExecutor` takes them out before DSS judges. A CRL needs no such rule, as DSS takes one only
-from the certificate's issuer.
+`DssValidationRepository` has DSS judge a document that holds any answer refused by one of the two rules
+a second time without it: `refusedOcspAnswers` and `withAnswersOfRevokedResponders` find those
+answers and `TrustPolicyExecutor` takes them out before DSS judges. A CRL needs no such rule, as DSS
+takes one only from the certificate's issuer.
 
-The second run would come too late for newer revocation data, though. DSS downloads none for a
+That would come too late for newer revocation data, though. DSS downloads none for a
 certificate when the document holds an answer it calls acceptable and fresh, and asks for no CRL when a
 responder gave it an acceptable answer. So every verifier the factory builds gets an
 `OcspResponderVerifier`, a `RevocationDataVerifier` that calls an answer neither unless its signer
@@ -461,6 +461,19 @@ without those that rest on a refused answer. If the verifier took another one fo
 nothing from then on and the document is validated again, which brings the data that the timestamp had
 spared. When the second verdict disagrees too, no timestamp proves anything any more, so the third one
 agrees in any case, however many timestamps depend on each other.
+
+The same rule covers the time since when DSS takes a signature to exist. DSS downloads no newer data
+for a signer while the document holds some from after the time that a timestamp proves. It decides that
+before any verdict, and is content with old data that calls the timestamp authority good. A revoked
+signer would pass by an old revocation list and a timestamp dated back with the stolen key of an
+authority, although the verdict refuses that timestamp. So `OcspResponderVerifier` calls the authority
+of a timestamp invalid once any data says that it was revoked before the timestamp is known to exist.
+Any other reason is for the verdict to tell: `CountingTimestampVerifier` notes which timestamps DSS
+relied on, and one that does not count, because its authority has expired, its algorithm is too weak or
+the trust policy rejects it, is left out when the document is validated again. An honest document keeps
+its verdict when nothing newer can be had, as DSS then judges by the same data. A document whose
+timestamps all pass is validated once and downloads nothing more. `DataBehindRefusedTimestampsTest`
+checks this on documents.
 
 An extension and a new signature have no verdict and go by the verifier alone. So it takes no timestamp
 for proof either when the newest data on its authority is an answer of a revoked responder, and looks at

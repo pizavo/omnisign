@@ -48,6 +48,8 @@ import org.bouncycastle.asn1.DERNull
 import org.bouncycastle.asn1.DERSet
 import org.bouncycastle.asn1.cms.Attribute
 import org.bouncycastle.asn1.cms.AttributeTable
+import org.bouncycastle.asn1.cms.CMSAttributes
+import org.bouncycastle.asn1.cms.Time
 import org.bouncycastle.asn1.ess.ESSCertIDv2
 import org.bouncycastle.asn1.ess.SigningCertificateV2
 import org.bouncycastle.asn1.ocsp.OCSPObjectIdentifiers
@@ -446,7 +448,10 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 			}
 		})
 
-	/** The timestamp token over [imprint] that says it was made at [made], signed with the key of [owner]. */
+	/**
+	 * The timestamp token over [imprint] that says it was made at [made], signed with the key of [owner] at that time,
+	 * since a token that was signed after the certificate of [owner] expired counts as broken.
+	 */
 	private fun tokenOf(owner: TestPki.Leaf, imprint: MessageImprint, made: Date): ByteArray {
 		val info = TSTInfo(
 			ASN1ObjectIdentifier("1.3.6.1.4.1.99999.1"), imprint, ASN1Integer(System.nanoTime()),
@@ -455,6 +460,7 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 		val hash = MessageDigest.getInstance("SHA-256").digest(owner.certificate.encoded)
 		val named = DERSet(SigningCertificateV2(ESSCertIDv2(hash)))
 		val attributes = AttributeTable(Attribute(PKCSObjectIdentifiers.id_aa_signingCertificateV2, named))
+			.add(CMSAttributes.signingTime, Time(made))
 		val chain = KeyStore.getInstance("PKCS12").apply { load(owner.p12.inputStream(), password.toCharArray()) }
 			.getCertificateChain("key").map { it as X509Certificate }
 		return CMSSignedDataGenerator().apply {

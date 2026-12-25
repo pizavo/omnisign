@@ -56,6 +56,7 @@ import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
+import io.mockk.verify
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
 import org.bouncycastle.asn1.x509.CRLReason
@@ -553,11 +554,14 @@ class RejectedTimestampVerdictTest : FunSpec({
 		dssIndications(report).values.single() shouldBe ValidationIndication.TOTAL_PASSED
 	}
 
-	test("a document without a rejected timestamp is judged once") {
-		val verifiers = mutableListOf<CertificateVerifierResult>()
+	test("a document is validated a second time only when it has a rejected timestamp") {
+		val checks = mutableListOf<OcspResponderVerifier>()
 		val watched = spyk(factory) {
 			every { buildValidationCertificateVerifier(any(), any(), any()) } answers {
-				callOriginal().also { verifiers += it }
+				callOriginal().also {
+					it.verifier.revocationDataVerifier =
+						spyk(it.verifier.revocationDataVerifier as OcspResponderVerifier).also(checks::add)
+				}
 			}
 		}
 		val pdf = signed(expiredSigner, firstTsa)
@@ -565,7 +569,9 @@ class RejectedTimestampVerdictTest : FunSpec({
 		validate(pdf, trusting(firstTsaCa to TrustedCertificateType.TSA), services = watched)
 		validate(pdf, trusting(firstTsaCa to TrustedCertificateType.CA), services = watched)
 
-		verifiers.map { it.verifier.timestampTokenVerifier != null } shouldBe listOf(false, true)
+		checks.zip(listOf(1, 2)).forEach { (check, times) ->
+			verify(exactly = times) { check.checkAllResponders(any()) }
+		}
 	}
 
 	test("judging a document twice downloads its revocation data once") {

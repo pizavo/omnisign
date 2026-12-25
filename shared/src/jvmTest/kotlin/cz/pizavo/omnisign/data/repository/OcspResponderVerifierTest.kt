@@ -496,6 +496,64 @@ class OcspResponderVerifierTest : FunSpec({
 			verifier.takeTheAnswer() shouldBe false
 		}
 
+		test("a verdict may refuse a timestamp that DSS took for proof, and may find that out in two steps") {
+			val (first, second) = List(2) { timestamp(identifier = "T-${it + 1}") }
+			val verifier = verifierWith(rule())
+
+			/** Whether each of the timestamps may still prove something. */
+			fun mayProve() = listOf(first, second).map(verifier::mayProve)
+
+			mayProve() shouldBe listOf(true, true)
+			verifier.noteProof(first)
+			verifier.agreesOnProofs(setOf("T-1", "T-2")) shouldBe true
+			verifier.agreesOnProofs(setOf("T-2")) shouldBe false
+			mayProve() shouldBe listOf(false, false)
+
+			val other = verifierWith(rule()).apply { noteProof(first) }
+			other.agreesOnProofs(setOf("T-2")) shouldBe false
+			listOf(first, second).map(other::mayProve) shouldBe listOf(false, true)
+			other.agreesOnProofs(setOf("T-2")) shouldBe true
+		}
+
+		test("what DSS takes for proof once the data is gathered matters to no verdict") {
+			val gathering = knowing(emptyList())
+			val verifier = verifierWith(rule(), gathering).apply { checkAllResponders(gathering) }
+
+			verifier.setValidationContext(knowing(emptyList()))
+			verifier.noteProof(timestamp(identifier = "T-1"))
+			verifier.agreesOnProofs(emptySet()) shouldBe true
+
+			verifier.noteProof(timestamp(identifier = "T-1"))
+			verifier.agreesOnProofs(emptySet()) shouldBe false
+		}
+
+		test("the authority of a timestamp is not valid any more once it was revoked, whatever older data says") {
+			val chain = listOf(stamper, tsa, tsaRoot).map { token(it) }
+
+			/** Whether it is for a timestamp that is known to exist since the day [known], by the data [ofStamper]. */
+			fun isValid(
+				vararg ofStamper: RevocationToken<*>,
+				known: Int = 0,
+				context: Context = Context.TIMESTAMP,
+				trusted: TestPki.Leaf = tsaRoot,
+			): Boolean {
+				val validation = knowing(emptyList(), revokedStamper = stamper, ofStamper = ofStamper.toList())
+				return verifierWith(rule(asking, responder), validation, trusted).apply {
+					setAcceptTimestampCertificatesWithoutRevocation(true)
+					setAcceptRevocationCertificatesWithoutRevocation(true)
+				}.isCertificateChainValid(chain, lab.day(known), context)
+			}
+
+			val old = statement(made = -8)
+			val telling = statement(made = 0, revoked = -5)
+			isValid(old) shouldBe true
+			isValid(old, telling) shouldBe false
+			isValid(old, telling, known = -4) shouldBe false
+			isValid(old, telling, known = -6) shouldBe true
+			isValid(old, telling, context = Context.REVOCATION) shouldBe true
+			isValid(old, telling, trusted = stamper) shouldBe true
+		}
+
 		test("a verdict disagrees only about the timestamps that were needed for proof") {
 			listOf(emptyList(), listOf(statement())).forEach { statements ->
 				val verifier = verifierWith(rule(asking, responder), knowing(statements, timestamp()), tsaRoot)

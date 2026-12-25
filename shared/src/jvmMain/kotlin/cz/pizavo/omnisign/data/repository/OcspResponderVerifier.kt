@@ -40,6 +40,11 @@ import java.util.Date
  * revocation data, so [authorities] decides from the certificates behind a timestamp. What only a verdict can tell,
  * such as that nobody knows whether they were revoked, it tells afterwards (see [agreesOnProofs]).
  *
+ * The same goes for the time since when DSS takes a signature to exist, on which depends whether the data in the
+ * document is new enough. DSS asks this check about the authority of the timestamp, and would be content with any
+ * data that calls it good, however old. Here an authority that was revoked says nothing any more (see
+ * [isCertificateChainValid]), and the rest again is for the verdict to tell.
+ *
  * Everything else is checked as a [WorkCheckingRevocationDataVerifier] does, which is how DSS checks it by
  * default, within the computing time a document may take.
  *
@@ -64,8 +69,14 @@ internal class OcspResponderVerifier(
 	/** The signers of answers, and the keys behind them, that newer data was asked for in this validation. */
 	private val askedAbout = mutableSetOf<CertificateToken>()
 
-	/** The timestamps that were taken for proof since the last verdict. */
+	/** The timestamps that were taken for proof since the last verdict that disagreed. */
 	private val takenForProof = mutableSetOf<String>()
+
+	/**
+	 * The validation that has gathered its data. After it DSS only looks whether the document itself holds all data, to
+	 * name the level of a signature, and does not ask then what a timestamp proves.
+	 */
+	private var gathered: ValidationContext? = null
 
 	/** The timestamps that may still prove something, or `null` before the first verdict, when any may. */
 	private var accepted: Set<String>? = null
@@ -87,24 +98,54 @@ internal class OcspResponderVerifier(
 			answers.forEach { mayCount(it, signerOf(it)) }
 			context.validate()
 		} while (context.processedRevocations.size > answers.size)
+		gathered = context
 	}
 
 	/**
-	 * Whether every timestamp that was taken for proof since the last verdict is among those that count in it, the
-	 * [accepted] ones. No other proves anything from here on, so once this said no, a new validation asks for what the
-	 * timestamps had spared. When that one's verdict disagrees as well, no timestamp proves anything any more, so that
-	 * a document is validated three times at most, however many timestamps depend on each other.
+	 * Whether every timestamp that was taken for proof in a validation, here or by DSS ([noteProof]), is among those
+	 * that count in its verdict, the [accepted] ones. No other proves anything from here on, so once this said no, a
+	 * new validation asks for what the timestamps had spared. When that one's verdict disagrees as well, no timestamp
+	 * proves anything any more, so that a document is validated three times at most, however many timestamps depend on
+	 * each other. It may be asked twice about one validation, when fewer timestamps turn out to count.
 	 */
 	fun agreesOnProofs(accepted: Set<String>): Boolean {
 		val before = this.accepted
 		val agrees = accepted.containsAll(takenForProof)
-		takenForProof.clear()
+		if (!agrees) takenForProof.clear()
+		gathered = null
 		this.accepted = when {
 			before == null -> accepted
 			agrees -> before.intersect(accepted)
 			else -> emptySet()
 		}
 		return agrees
+	}
+
+	/** Whether [timestamp] may still prove something by the verdicts so far. */
+	fun mayProve(timestamp: TimestampToken): Boolean = accepted?.contains(timestamp.dssIdAsString) != false
+
+	/** Note that [timestamp] is taken for proof of what it covers while the data is gathered. */
+	fun noteProof(timestamp: TimestampToken) {
+		if (gathered == null || gathered === validation) takenForProof += timestamp.dssIdAsString
+	}
+
+	/**
+	 * Whether [certificateTokenChain] was valid at the time [controlTime]. That of a timestamp's authority was not when
+	 * any of it is known to be revoked since before then, whatever older data says. DSS asks this before it takes the
+	 * timestamp for proof, with the time since when others prove that the timestamp itself exists, or with the current
+	 * one, as whoever has the key of the authority can date a timestamp back.
+	 */
+	override fun isCertificateChainValid(
+		certificateTokenChain: List<CertificateToken>,
+		controlTime: Date,
+		context: Context,
+	): Boolean = super.isCertificateChainValid(certificateTokenChain, controlTime, context) &&
+		(context != Context.TIMESTAMP || !wasRevoked(certificateTokenChain, controlTime))
+
+	/** Whether one of [chain] below the first trusted one was revoked by the time [then]. */
+	private fun wasRevoked(chain: List<CertificateToken>, then: Date): Boolean {
+		val context = validation ?: return false
+		return chain.takeWhile { !trusted().isKnown(it) }.any { revokedSince(it, context)?.after(then) == false }
 	}
 
 	/** Whether DSS may rely on [revocationToken]. DSS's other overloads end here too. */
@@ -192,7 +233,7 @@ internal class OcspResponderVerifier(
 		context.processedTimestamps
 			.filter { timestamp -> timestamp.timestampedReferences.any { it.objectId == answer.dssIdAsString } }
 			.filter { proves(it, context) }
-			.onEach { takenForProof += it.dssIdAsString }
+			.onEach { noteProof(it) }
 
 	/**
 	 * Have newer data on [certificate], that of the signer of an answer or of the key behind it, downloaded, unless
@@ -253,7 +294,7 @@ internal class OcspResponderVerifier(
 	 * the verdict finds that out (see [withAnswersOfRevokedResponders]), and asking for newer data does no harm.
 	 */
 	private fun proves(timestamp: TimestampToken, context: ValidationContext): Boolean {
-		if (accepted?.contains(timestamp.dssIdAsString) == false || !timestamp.isValid) return false
+		if (!mayProve(timestamp) || !timestamp.isValid) return false
 		val signer = TokenIssuerSelector(timestamp, processed()).issuer ?: return false
 		val chain = trustedChainOf(signer) ?: return false
 		return authorities.mayStateTime(chain) &&
