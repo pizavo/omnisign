@@ -5,6 +5,7 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.pizavo.omnisign.api.exception.OperationException
+import cz.pizavo.omnisign.api.exception.RequestTooSlowException
 import cz.pizavo.omnisign.api.exception.ServerBusyException
 import cz.pizavo.omnisign.api.exception.TooManyDocumentRequestsException
 import cz.pizavo.omnisign.api.exception.UploadTooSlowException
@@ -403,6 +404,19 @@ class StatusPagesTest : FunSpec({
 			val body = Json.decodeFromString<ApiError>(response.bodyAsText())
 			body.error shouldBe "UPLOAD_TOO_SLOW"
 			body.message shouldContain "send the document again"
+		}
+	}
+
+	test("a request without an upload that did not arrive in time returns 408 REQUEST_TOO_SLOW") {
+		testApplication {
+			configureTestApp { throw RequestTooSlowException() }
+
+			val response = client.get("/test")
+
+			response.status shouldBe HttpStatusCode.RequestTimeout
+			val body = Json.decodeFromString<ApiError>(response.bodyAsText())
+			body.error shouldBe "REQUEST_TOO_SLOW"
+			body.message shouldContain "send it again"
 		}
 	}
 })

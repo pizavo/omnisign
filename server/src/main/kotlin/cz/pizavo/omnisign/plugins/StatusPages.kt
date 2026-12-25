@@ -5,6 +5,7 @@ import cz.pizavo.omnisign.api.exception.FormFieldsTooLargeException
 import cz.pizavo.omnisign.api.exception.MalformedMultipartException
 import cz.pizavo.omnisign.api.exception.MultipleFilePartsException
 import cz.pizavo.omnisign.api.exception.OperationException
+import cz.pizavo.omnisign.api.exception.RequestTooSlowException
 import cz.pizavo.omnisign.api.exception.ServerBusyException
 import cz.pizavo.omnisign.api.exception.TooManyDocumentRequestsException
 import cz.pizavo.omnisign.api.exception.TooManyPartsException
@@ -168,6 +169,9 @@ fun Application.configureStatusPages(development: Boolean = false) {
 		}
 		exception<UploadTooSlowException> { call, cause ->
 			call.respondRequestError(HttpStatusCode.RequestTimeout, "UPLOAD_TOO_SLOW", cause)
+		}
+		exception<RequestTooSlowException> { call, cause ->
+			call.respondRequestError(HttpStatusCode.RequestTimeout, "REQUEST_TOO_SLOW", cause)
 		}
 		exception<BadRequestException> { call, cause ->
 			call.respondRequestError(HttpStatusCode.BadRequest, "BAD_REQUEST", cause)

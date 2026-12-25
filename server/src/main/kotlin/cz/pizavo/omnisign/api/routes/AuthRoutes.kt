@@ -7,6 +7,7 @@ import cz.pizavo.omnisign.api.model.responses.LoginOptionsResponse
 import cz.pizavo.omnisign.api.model.responses.LoginRefusal
 import cz.pizavo.omnisign.api.model.responses.SessionResponse
 import cz.pizavo.omnisign.api.model.responses.TokenResponse
+import cz.pizavo.omnisign.api.receiveJsonOrNull
 import cz.pizavo.omnisign.auth.*
 import cz.pizavo.omnisign.config.AuthConfig
 import cz.pizavo.omnisign.config.OidcProviderConfig
@@ -23,7 +24,6 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.http.*
 import io.ktor.server.application.install
 import io.ktor.server.auth.*
-import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import kotlinx.coroutines.CancellationException
@@ -148,6 +148,9 @@ private val logger = KotlinLogging.logger {}
  * no JWT secret and can issue no session, so no provider's redirect or callback is mounted, and
  * `/auth/login`, `/auth/refresh` and `/auth/exchange` answer `503 AUTH_NOT_CONFIGURED` before
  * reading the request, which leaves a refresh token or hand-off code sent to them unspent.
+ *
+ * A body that does not arrive in time is answered with `408 REQUEST_TOO_SLOW`, not as a missing one (see
+ * [receiveJsonOrNull]), and no refresh token or hand-off code is used up for it.
  *
  * Every answer of these routes, errors included, is sent with `Cache-Control: no-store` (see [NoStore]).
  *
@@ -415,8 +418,7 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
             }
 
             call.clearOutdatedRefreshCookie(secureCookies)
-            val bodyToken = runCatching { call.receive<RefreshTokenRequest>() }.getOrNull()
-                ?.refreshToken?.takeIf { it.isNotBlank() }
+            val bodyToken = call.receiveJsonOrNull<RefreshTokenRequest>()?.refreshToken?.takeIf { it.isNotBlank() }
             val cookieToken = call.refreshCookie(secureCookies)
             val presentedToken = bodyToken ?: cookieToken
             if (presentedToken == null) {
@@ -471,7 +473,7 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                 return@post
             }
 
-            val request = runCatching { call.receive<ExchangeCodeRequest>() }.getOrNull()
+            val request = call.receiveJsonOrNull<ExchangeCodeRequest>()
             if (request == null || request.code.isBlank() || request.codeVerifier.isBlank()) {
                 call.respond(
                     HttpStatusCode.BadRequest,
@@ -511,14 +513,16 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
  *
  * Accepts a [RefreshTokenRequest] body, deletes every refresh token of that token's login from the
  * store, and clears the refresh cookie. The token may be one that has been used, such as the copy a
- * browser tab holds after another tab has refreshed. Idempotent — always returns `204 No Content`.
- * Takes the token from the body, not the cookie: a browser sends the cookie here too, but
- * `/auth/refresh` is the one route that reads it (see [setRefreshCookie]). A client still holding its
- * refresh token — an API client, or a browser tab that has not been reloaded since its last
- * issue/refresh — revokes server-side and clears its cookie in one call. A browser reloaded since its
- * last refresh has lost the in-memory token and can only clear its own cookie; that login's refresh
- * tokens then linger until they expire. Closing that gap is a client concern (refresh first, then log
- * out with the fresh token), not a server one.
+ * browser tab holds after another tab has refreshed. Idempotent — returns `204 No Content` whether or
+ * not the body names such a token. Only a body that does not arrive in time is answered otherwise, with
+ * `408 REQUEST_TOO_SLOW`, since the client would take a `204` for the end of its session. Takes the
+ * token from the body, not the cookie: a browser sends the cookie here too, but `/auth/refresh` is the
+ * one route that reads it (see [setRefreshCookie]). A client still holding its refresh token — an API
+ * client, or a browser tab that has not been reloaded since its last issue/refresh — revokes
+ * server-side and clears its cookie in one call. A browser reloaded since its last refresh has lost the
+ * in-memory token and can only clear its own cookie; that login's refresh tokens then linger until they
+ * expire. Closing that gap is a client concern (refresh first, then log out with the fresh token), not
+ * a server one.
  *
  * No JWT is required, so that a client whose access token has expired can still end its session.
  * The `auth` zone's small quota is spent by sign-ins and refreshes, and is shared by everyone
@@ -539,7 +543,7 @@ fun Route.logoutRoute(authEnabled: Boolean, secureCookies: Boolean = false) {
         install(NoStore)
 
         post {
-            val request = runCatching { call.receive<RefreshTokenRequest>() }.getOrNull()
+            val request = call.receiveJsonOrNull<RefreshTokenRequest>()
             if (authEnabled && request != null && request.refreshToken.isNotBlank()) {
                 refreshTokenStore.deleteLogin(request.refreshToken)
             }

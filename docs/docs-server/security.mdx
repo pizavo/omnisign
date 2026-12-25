@@ -385,6 +385,9 @@ server shares the turns among its clients is described under [Other hardening](#
   client that does send, only slowly, keeps it. On a server that anyone can reach, let a reverse proxy
   take the uploads in first, as nginx does by default (`proxy_request_buffering on`), or require
   sign-in.
+- Any other request body, such as the JSON of the session endpoints, has to arrive whole within 30
+  seconds, or the server gives the request up with `408` and `REQUEST_TOO_SLOW`. Such a request changes
+  nothing: no token or code is used up, and `/auth/logout` has not ended the session.
 - An answer that its client does not take is given up too, so that it does not stay in memory: each
   64 KiB of it have to go out within a minute, or the client loses its HTTP/2 stream or its HTTP/1.1
   connection. A client that is only slow gets all of it, a large signed document included. A request

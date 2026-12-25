@@ -1153,6 +1153,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+        '408':
+          $ref: '#/components/responses/RequestTooSlow'
         '413':
           description: The form is longer than 16 KiB.
           content:
@@ -1237,6 +1239,8 @@ paths:
                   value: { error: INVALID_REFRESH_TOKEN, message: "Refresh token is unknown, expired, or has already been used. Re-authenticate via the identity provider." }
                 expired:
                   value: { error: SESSION_EXPIRED, message: "Session exceeded the maximum lifetime of 28800 seconds since the original authentication. Re-authenticate via the identity provider." }
+        '408':
+          $ref: '#/components/responses/RequestTooSlow'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -1289,6 +1293,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+        '408':
+          $ref: '#/components/responses/RequestTooSlow'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -1308,8 +1314,8 @@ paths:
         Revokes every refresh token of the login the presented one belongs to, even when that one has
         been used, and clears the refresh cookie. Idempotent.
         Counted against the `api` rate limit rather than `auth`, so that spent sign-in requests cannot
-        block it. Only a `204` means the tokens have been revoked and the cookie cleared: after a `429`,
-        any other answer, or none, they may still be valid, so a client should keep them and try again.
+        block it. Only a `204` means the tokens have been revoked and the cookie cleared: after a `408`, a
+        `429`, any other answer, or none, they may still be valid, so a client should keep them and try again.
         While authentication is off, the server accepts no refresh token, so it revokes none and answers
         with the same `204`.
       operationId: logout
@@ -1322,9 +1328,11 @@ paths:
               $ref: '#/components/schemas/RefreshTokenRequest'
       responses:
         '204':
-          description: Logged out (always, whether or not a valid token was supplied).
+          description: Logged out (whether or not a valid token was supplied).
         '400':
           $ref: '#/components/responses/MalformedUrl'
+        '408':
+          $ref: '#/components/responses/RequestTooSlow'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -1495,6 +1503,15 @@ components:
           schema:
             $ref: '#/components/schemas/ApiError'
           example: { error: UPLOAD_TOO_SLOW, message: "The upload stopped or was too slow, so the server gave it up. Check the connection and send the document again.", details: null }
+    RequestTooSlow:
+      description: >
+        The request body did not arrive whole within 30 seconds, and the server gave it up. The request
+        changed nothing: no refresh token, hand-off code or session has been used up or ended.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          example: { error: REQUEST_TOO_SLOW, message: "The request did not arrive whole in time, so the server gave it up. Check the connection and send it again.", details: null }
     InternalError:
       description: >
         A fault of the server. `INTERNAL_ERROR` is an unhandled one, and `TRUST_STORE_FAILED` says

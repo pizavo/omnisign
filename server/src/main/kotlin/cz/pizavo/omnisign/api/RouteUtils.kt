@@ -7,6 +7,7 @@ import cz.pizavo.omnisign.api.exception.FileTooLargeException
 import cz.pizavo.omnisign.api.exception.FormFieldsTooLargeException
 import cz.pizavo.omnisign.api.exception.MalformedMultipartException
 import cz.pizavo.omnisign.api.exception.MultipleFilePartsException
+import cz.pizavo.omnisign.api.exception.RequestTooSlowException
 import cz.pizavo.omnisign.api.exception.TooManyPartsException
 import cz.pizavo.omnisign.api.exception.UploadTooSlowException
 import cz.pizavo.omnisign.api.model.FilePartData
@@ -102,6 +103,26 @@ private fun RoutingCall.multipartBoundary(): String {
 	return contentType.parameter("boundary")
 		?: throw MalformedMultipartException("The multipart Content-Type names no boundary.")
 }
+
+/**
+ * Read the JSON object in the request's body, for a route that can also be called without one.
+ *
+ * A body that did not arrive in time is no missing one: nobody knows what it would have said, so the
+ * route must not answer as if the client had sent nothing. Ktor hides the reason in the cause of a
+ * [BadRequestException] once some of the body has arrived.
+ *
+ * @return The object, or `null` when the request has no body or one that holds no such object, that
+ *   is no JSON or that is larger than the server takes.
+ * @throws RequestTooSlowException If the body did not arrive whole in the time it has (see
+ *   [configureRequestBodyLimit][cz.pizavo.omnisign.plugins.configureRequestBodyLimit]).
+ */
+internal suspend inline fun <reified T : Any> RoutingCall.receiveJsonOrNull(): T? =
+	try {
+		receive<T>()
+	} catch (e: Exception) {
+		generateSequence<Throwable>(e) { it.cause }.firstOrNull { it is RequestTooSlowException }?.let { throw it }
+		null
+	}
 
 /**
  * Delete the temp files backing every [FilePartData] in [this] list, ignoring individual
