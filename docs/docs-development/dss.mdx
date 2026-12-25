@@ -548,6 +548,10 @@ with it, and the two that PDFBox and Acrobat add to every form count as if they 
 object number, as it would lead through the whole document otherwise. An empty signature field that
 showed nothing is left out once somebody has signed in it.
 
+Nothing tells of a change in the XFA part of a form (`/AcroForm /XFA`). It belongs to no page, a program
+may write it anew when it signs the form, and DSS takes every stream that was replaced for a part of
+filling in the form, which its default policy accepts.
+
 DSS takes the number of pages from what the document gives, and PDFBox fails to find a page that is
 named there but does not exist. `PageListReader` therefore reads the page tree once and goes by the
 pages it finds. Programs do not agree on what is a page when the type of a part of the tree says one

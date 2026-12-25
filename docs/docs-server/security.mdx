@@ -286,6 +286,11 @@ second signature or a timestamp. So a validation compares the document as it is 
 each signature and each document timestamp covers, and the report says when pages were added, or when
 anything of a page, a form field or a comment was changed.
 
+One part of some forms isn't compared: a second description of the form in the XFA format, which a few
+programs, Adobe's above all, show instead of the pages. A program that signs such a form may write this
+part anew, so the server can't tell a harmless change from another. If you accept forms, refuse those
+with an XFA part, or have them saved as plain PDFs before they are signed.
+
 When the server can't compare the two, for example because what was added is damaged, the report doesn't
 pass over it. The signature or timestamp is judged as if its pages had changed: under the default
 policy its `indication` is `TOTAL_FAILED`. The message `VALIDATION_STATE_NOT_COMPARED` among its
