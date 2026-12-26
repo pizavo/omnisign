@@ -5,6 +5,8 @@ import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.booleans.shouldBeFalse
+import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 
@@ -30,6 +32,22 @@ class ArchivingResultTest : FunSpec({
 			SignatureLevel.entries.filter { result(reached, other).fallsShortOf(it) } shouldBe
 				SignatureLevel.entries.drop(reached.ordinal + 1)
 		}
+	}
+
+	test("results that differ in one thing that the extension says of the revocation data are not equal") {
+		val variants = listOf<ArchivingResult.() -> ArchivingResult>(
+			{ this },
+			{ copy(revocationDataMissing = true) },
+			{ copy(revocationNotRefreshed = true) },
+			{ copy(missingDataUnobtainable = true) },
+			{ copy(hidesMissingData = true) },
+		)
+		val (results, again) = List(2) { variants.map { result(SignatureLevel.PADES_BASELINE_LTA).it() } }
+
+		results.forEach { one -> results.filter { it == one } shouldHaveSize 1 }
+		results.zip(again).forEach { (one, other) -> (one == other).shouldBeTrue() }
+		again.map { it.hashCode() } shouldBe results.map { it.hashCode() }
+		results.map { it.hashCode() }.toSet() shouldHaveSize variants.size
 	}
 
 	test("a document whose signatures have no baseline level falls short only when the extension says so") {

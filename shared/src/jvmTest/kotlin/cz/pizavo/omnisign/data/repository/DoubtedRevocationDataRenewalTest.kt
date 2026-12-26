@@ -188,10 +188,9 @@ class DoubtedRevocationDataRenewalTest : FunSpec({
 	)
 
 	listOf(
-		Triple("another authority", sealedElsewhere, lab.listPath(sealingRoot)) to "A First",
-		Triple("the authority of its signer", sealedAlike, rootList) to "C Third",
-	).forEach { (case, waiting) ->
-		val (authority, archived, list) = case
+		Triple("another authority", sealedElsewhere, lab.listPath(sealingRoot)),
+		Triple("the authority of its signer", sealedAlike, rootList),
+	).forEach { (authority, archived, list) ->
 		test("the data for an archive timestamp by $authority has to be had, as a new one seals it") {
 			takeDown(list)
 			val file = fileWith(lab.signed(third, stamper, document = archived))
@@ -199,7 +198,7 @@ class DoubtedRevocationDataRenewalTest : FunSpec({
 			val (row, asked) = renewalOf(file).once()
 
 			withClue(row) { row.status to asked shouldBe (Status.ERROR to 0) }
-			row.message.shouldNotBeNull() shouldContain "the signature of $waiting needs"
+			row.message.shouldNotBeNull() shouldContain "the signature of A First needs"
 			takeDown()
 			checkRenewedOnce(file, timestamps = 1)
 		}

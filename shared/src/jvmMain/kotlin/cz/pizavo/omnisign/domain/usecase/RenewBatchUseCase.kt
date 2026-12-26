@@ -1399,9 +1399,12 @@ class RenewBatchUseCase(
      * ([LostSignature]), and one whose revocation data cannot be had today has to wait. Neither may cost the
      * others their renewal, as long as two things hold. The step took no signature below B-LT that was not
      * there before. And data a later run may still obtain is not missing from a signature below B-LT that is
-     * sealed now, as no later run would look for it any more. One that was at B-LT already may be sealed with
-     * the data it has when an archive timestamp of another is due. [renewalShortfall] then judges whether the step moved the
-     * document on; where it was to obtain data, it did only when it no longer reports the same need.
+     * sealed now, as no later run would look for it any more, unless what a timestamp protects would be lost in the
+     * meantime ([ArchivingResult.hidesMissingData]). One that was at B-LT already may be sealed with the data it has
+     * when an archive timestamp of another is due, and one that stays below B-LT is looked at again. A step that was
+     * to obtain data has to obtain all of it.
+     * [renewalShortfall] then judges whether the step moved the document on; where it was to obtain data, it did only
+     * when it no longer reports the same need.
      */
     private fun helpsOtherSignatures(
         before: RenewalAssessment,
@@ -1415,7 +1418,7 @@ class RenewBatchUseCase(
             fallsShort && after.unpreserved.isEmpty() -> false
             !before.unpreserved.containsAll(after.unpreserved) -> false
             before.reason?.obtainsData == true -> !waitsForData && after.reason != before.reason
-            else -> !waitsForData || after.signaturesBelowLt.containsAll(before.signaturesBelowLt)
+            else -> !result.hidesMissingData
         }
     }
 

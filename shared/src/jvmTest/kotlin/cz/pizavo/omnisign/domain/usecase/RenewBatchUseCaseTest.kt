@@ -4025,6 +4025,7 @@ class RenewBatchUseCaseTest : FunSpec({
         output: String = "RENEWED",
         dataMissing: Boolean = false,
         unobtainable: Boolean = false,
+        hidden: Boolean = false,
     ) = ArchivingResult(
         outputBytes = output.toByteArray(),
         outputName = "doc.pdf",
@@ -4032,6 +4033,7 @@ class RenewBatchUseCaseTest : FunSpec({
         achievedLevel = achieved,
         revocationDataMissing = dataMissing,
         missingDataUnobtainable = unobtainable,
+        hidesMissingData = hidden,
     )
 
     /**
@@ -4113,7 +4115,7 @@ class RenewBatchUseCaseTest : FunSpec({
             listOf(aging.copy(lostSignatures = lost), short, current, fellShort),
             listOf(
                 aging.copy(signaturesBelowLt = setOf("b")),
-                extensionTo(SignatureLevel.PADES_BASELINE_LTA, dataMissing = true), current, noData,
+                extensionTo(SignatureLevel.PADES_BASELINE_LTA, dataMissing = true, hidden = true), current, noData,
             ),
             listOf(
                 belowLt.copy(signaturesBelowLt = setOf("a"), lostSignatures = lost), short,
@@ -4138,6 +4140,21 @@ class RenewBatchUseCaseTest : FunSpec({
                 row.message shouldContain message as String
                 written shouldBe false
             }
+        }
+    }
+
+    test("a seal that brought up one signature of two is kept unless data for that one is missing") {
+        val aging = RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING).copy(signaturesBelowLt = setOf("b", "h"))
+        val waiting = RenewalAssessment.needed(RenewalReason.BELOW_LT).copy(signaturesBelowLt = setOf("h"))
+
+        listOf(
+            false to (RenewFileStatus.Status.RENEWED to true),
+            true to (RenewFileStatus.Status.ERROR to false),
+        ).forEach { (hidden, expected) ->
+            val result = extensionTo(SignatureLevel.PADES_BASELINE_T, dataMissing = true, hidden = hidden)
+            val (row, written) = rowOf("one-of-two-$hidden", aging, result, waiting)
+
+            withClue(row) { row.status to written shouldBe expected }
         }
     }
 

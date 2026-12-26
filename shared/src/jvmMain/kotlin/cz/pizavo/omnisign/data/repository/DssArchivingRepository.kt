@@ -296,6 +296,7 @@ class DssArchivingRepository(
 					achievedLevel = achieved,
 					revocationNotRefreshed = sanitized.revocationNotRefreshed && extension.needsRevocationData,
 					missingDataUnobtainable = extension.isDataUnobtainable,
+					hidesMissingData = extension.hidesMissingData,
 				).right()
 			} finally {
 				logSession.stop()
@@ -375,10 +376,17 @@ class DssArchivingRepository(
 		/** The certificates in the document, which is read again for them only when one is asked for. */
 		private val held by lazy { certificatesIn(output, dssServiceFactory.buildPdfObjectFactory()) }
 
+		/** The certificates that the document uses, or `null` when it was not read. */
+		private val used: Set<String>? = finished?.usedCertificates?.mapTo(mutableSetOf()) { it.id }
+
 		/** The certificates that only [broken] signatures use. */
 		private val usedByBroken: Set<String> = finished?.signatures.orEmpty()
 			.partition { it.id in broken }
 			.let { (unsound, sound) -> certificatesOfNoneBut(unsound, sound) }
+
+		/** The certificates that need newer data ([certificatesWithStaleRevocation]), but none [usedByBroken]. */
+		private val outdated: Set<String> =
+			finished?.let { certificatesWithStaleRevocation(it, targetLevel, refused) }.orEmpty() - usedByBroken
 
 		/** What the warnings say of the whole document, apart from its [broken] signatures. */
 		val sanitized: SanitizedWarnings = sanitize { true }
@@ -393,64 +401,105 @@ class DssArchivingRepository(
 			}
 		}
 
-		/**
-		 * Whether some data is missing and no later renewal would look for it either ([certificatesPastHelp],
-		 * [certificatesSealedBefore]).
-		 */
-		val isDataUnobtainable: Boolean = isDataMissing && finished != null &&
-			(certificatesPastHelp(finished, levels, refused, Clock.System.now()) +
-				certificatesSealedBefore(finished, before, broken))
-				.let { pastHelp -> pastHelp.isNotEmpty() && !sanitize { it !in pastHelp }.longTermMaterialMissing }
+		/** The certificates no later run looks for data for ([certificatesPastHelp], [certificatesSealedBefore]). */
+		private val pastHelp: Set<String> by lazy {
+			finished?.let {
+				certificatesPastHelp(it, levels, refused, Clock.System.now()) +
+					certificatesSealedBefore(it, before, broken)
+			}.orEmpty()
+		}
+
+		/** Whether some data is missing and all of it is for certificates that are [pastHelp]. */
+		val isDataUnobtainable: Boolean = isDataMissing && pastHelp.isNotEmpty() && !isDataAwaited { true }
 
 		/** Whether the document lacks data that a later run may still obtain. */
 		val isIncomplete: Boolean = isDataMissing && !isDataUnobtainable
 
+		/** The signatures, apart from the [broken] ones, that were below B-LT before and no longer are. */
+		private val broughtUp: List<SignatureWrapper> by lazy {
+			levels.keys.filter {
+				it.id !in broken && levels.getValue(it) >= SignatureLevel.PADES_BASELINE_LT &&
+					levelBefore(it) < SignatureLevel.PADES_BASELINE_LT
+			}
+		}
+
 		/**
-		 * Whether the certificate of a signer or of a timestamp server in the document ends within the time that the
-		 * configured server stays in doubt ([serverRefusal]), so that a renewal cannot wait that long.
+		 * Whether a signature that this extension [broughtUp] lacks data that a later run may still obtain. No later
+		 * run would look for it, as the signature reads as complete.
+		 *
+		 * What is missing for a certificate that only the other signatures use says nothing against the document: one
+		 * that is still below B-LT is looked at again, and one that had data before keeps what it had. A certificate
+		 * that a signature brought up uses too counts, and so does one that no signature is known to use.
+		 *
+		 * When the certificate behind a timestamp that no other covered before [ends soon][endSoon], no data is worth
+		 * the wait: what that timestamp protects would be lost for good.
+		 */
+		val hidesMissingData: Boolean by lazy {
+			isIncomplete && broughtUp.isNotEmpty() && !endSoon(uncoveredBefore) &&
+				certificatesOfNoneBut(levels.keys.filterNot { it in broughtUp }, broughtUp)
+					.let { elsewhere -> isDataAwaited { it !in elsewhere } }
+		}
+
+		/**
+		 * The certificates behind the timestamps that nothing but the archive timestamp added last covers, apart from
+		 * those that protect none but [broken] signatures.
+		 */
+		private val uncoveredBefore: List<CertificateWrapper?>
+			get() {
+				val timestamps = finished?.timestampList.orEmpty()
+				val addedLast = relevantTimestamps(timestamps).map { it.id }
+				return relevantTimestamps(timestamps.filter { it.id !in addedLast })
+					.filter { timestamp -> timestamp.timestampedSignatures.any { it.id !in broken } }
+					.map { it.signingCertificate }
+			}
+
+		/**
+		 * Whether the certificate of a signer or of a timestamp server in the document [ends soon][endSoon], so that a
+		 * renewal cannot wait until the configured server is out of doubt ([serverRefusal]).
 		 */
 		val isUrgent: Boolean
 			get() {
-				val now = Clock.System.now()
 				val signers = finished?.signatures.orEmpty().filterNot { it.id in broken }.map { it.signingCertificate }
-				val servers = finished?.timestampList.orEmpty().map { it.signingCertificate }
-				return (signers + servers).mapNotNull { it?.notAfter?.toKotlinInstant() }
-					.any { it > now && it <= now + RenewalCheckCache.SERVER_DOUBT_LASTS }
+				return endSoon(signers + finished?.timestampList.orEmpty().map { it.signingCertificate })
 			}
+
+		/** Whether one of [certificates] ends within the time that a server stays in doubt, a week. */
+		private fun endSoon(certificates: List<CertificateWrapper?>): Boolean {
+			val now = Clock.System.now()
+			return certificates.mapNotNull { it?.notAfter?.toKotlinInstant() }
+				.any { it > now && it <= now + RenewalCheckCache.SERVER_DOUBT_LASTS }
+		}
 
 		/**
 		 * Why a renewal for [reason] does not keep the document, or `null` when it does, as far as the document tells.
 		 *
 		 * A step that is to obtain revocation data has to bring every signature up to B-LT with all the data that a
 		 * later run may still obtain. One that seals what there is may leave a signature below B-LT that was there
-		 * before, as long as it takes no other down there, and brings none up without all of its data, which no later
-		 * run would look for any more. The renewal run goes by the same rule when it decides about the document.
+		 * before, as long as it takes no other down there, and brings none up without all of its data
+		 * ([hidesMissingData]). The renewal run goes by the same rule when it decides about the document.
 		 */
 		fun refusalFor(reason: RenewalReason): ArchivingError? {
 			val (belowLt, others) = levels.keys.filterNot { it.id in broken }
 				.partition { levels.getValue(it) < SignatureLevel.PADES_BASELINE_LT }
 			val short = belowLt.filter { reason.obtainsData || levelBefore(it) >= SignatureLevel.PADES_BASELINE_LT }
-			val waits = isIncomplete &&
-				(reason.obtainsData || others.any { levelBefore(it) < SignatureLevel.PADES_BASELINE_LT })
 			val (untrusted, awaiting) = short.partition { leadsToNoTrust(it, verifier) }
 			return when {
 				awaiting.isNotEmpty() -> ArchivingError.revocationDataAwaited(namesOf(awaiting))
 				untrusted.isNotEmpty() -> ArchivingError.chainUntrusted(namesOf(untrusted))
-				waits -> ArchivingError.revocationDataAwaited(namesOf(waitingAmong(others)))
+				reason.obtainsData && isIncomplete ->
+					ArchivingError.revocationDataAwaited(namesOf(waitingAmong(others)))
+				hidesMissingData -> ArchivingError.revocationDataAwaited(namesOf(waitingAmong(broughtUp)))
 				else -> null
 			}
 		}
 
 		/**
-		 * Those of [signatures], all at B-LT or higher now, to name when data is missing for some certificate in the
-		 * document: the ones whose own certificates lack it, or else all that were not archived before.
+		 * Those of [signatures] to name when data is missing for some certificate in the document: the ones that use
+		 * such a certificate ([certificatesOf]). When none is known to, all that were not archived before are named.
 		 */
-		private fun waitingAmong(signatures: List<SignatureWrapper>): List<SignatureWrapper> {
-			val unsealed = signatures.filter { levelBefore(it) < SignatureLevel.PADES_BASELINE_LTA }
-				.ifEmpty { signatures }
-			return unsealed.filterNot { hasUsableSigningCertificateRevocation(it, refused, levels.getValue(it)) }
-				.ifEmpty { unsealed }
-		}
+		private fun waitingAmong(signatures: List<SignatureWrapper>): List<SignatureWrapper> =
+			signatures.filter { signature -> certificatesOf(signature).let { own -> isDataAwaited { it in own } } }
+				.ifEmpty { signatures.filter { levelBefore(it) < SignatureLevel.PADES_BASELINE_LTA } }
 
 		/** The level [signature] was at before the extension. */
 		private fun levelBefore(signature: SignatureWrapper): SignatureLevel =
@@ -464,7 +513,29 @@ class DssArchivingRepository(
 			relevantTimestamps(finished?.timestampList.orEmpty()).lastOrNull()
 				?.certificateChain.orEmpty().mapNotNull { it.binaries }
 
-		/** What the warnings say of the objects that [concerns] accepts, but not of those [usedByBroken]. */
+		/** Whether data that a later run may still obtain is missing for one of the objects that [concerns] accepts. */
+		private fun isDataAwaited(concerns: (String?) -> Boolean): Boolean =
+			sanitize { it !in pastHelp && concerns(it) }.longTermMaterialMissing
+
+		/**
+		 * Whom it concerns what DSS says of the object with this [id]: that object, and when it is the certificate of
+		 * an OCSP responder, also those that the responder answered for and that are [outdated].
+		 *
+		 * DSS looks for revocation data about a responder too, and when it finds none, it takes no answer of that
+		 * responder into the document. This is no matter for a certificate that has new enough data from elsewhere, nor
+		 * for the document as a whole, unless it uses the responder for something else, such as an older answer.
+		 */
+		private fun concernedBy(id: String?): Set<String?> {
+			val check = verifier.revocationDataVerifier as? OcspResponderVerifier
+			val answered = id?.let { check?.answeredFor(it) }.orEmpty()
+			val waiting = answered intersect outdated
+			return if (answered.isEmpty() || used == null || id in used) waiting + id else waiting
+		}
+
+		/**
+		 * What the warnings say of the objects that [concerns] accepts, but not of those [usedByBroken]. What they say
+		 * of an OCSP responder counts for the certificates that wait for its answers too ([concernedBy]).
+		 */
 		private fun sanitize(concerns: (String?) -> Boolean): SanitizedWarnings {
 			val unusable = finished?.let(::signingCertificatesWithUnusableRevocation).orEmpty()
 			return warningSanitizer.sanitize(
@@ -477,11 +548,10 @@ class DssArchivingRepository(
 				},
 				ownWarnings = ownWarnings,
 				embeddedFor = finished?.let { certificatesWithUsableRevocation(it, refused) }.orEmpty(),
-				staleFor = finished?.let { certificatesWithStaleRevocation(it, targetLevel, refused) }.orEmpty() -
-					usedByBroken,
+				staleFor = outdated,
 				obtainedFor = { certificatesWithNewRevocation(it, finished, input, verifier, refused) },
 				withoutIssuer = { certificates -> holdersWithoutIssuer(certificates, verifier) { held } },
-				concerns = { it !in usedByBroken && concerns(it) },
+				concerns = { id -> concernedBy(id).any { it !in usedByBroken && concerns(it) } },
 			)
 		}
 	}
@@ -1829,7 +1899,7 @@ class DssArchivingRepository(
 	 * The DSS identifiers of the certificates in the [finished] document for which no later extension obtains
 	 * revocation data either, or for which that makes no difference any more: the signing certificates that have
 	 * expired by [now], since their issuers stop reporting on them, and those that only lost signatures use
-	 * ([isLost]), in their chains and their own timestamps.
+	 * ([isLost], [certificatesOf]).
 	 *
 	 * @param levels The level of each signature of the document ([renewalLevels]).
 	 */
@@ -1867,9 +1937,19 @@ class DssArchivingRepository(
 	private fun certificatesOfNoneBut(signatures: List<SignatureWrapper>, others: List<SignatureWrapper>): Set<String> =
 		signatures.flatMapTo(mutableSetOf(), ::certificatesOf) - others.flatMapTo(mutableSetOf(), ::certificatesOf)
 
-	/** The DSS identifiers of the certificates in the chains of [signature] and of its timestamps. */
-	private fun certificatesOf(signature: SignatureWrapper): List<String> =
-		(signature.certificateChain + signature.timestampList.flatMap { it.certificateChain }).map { it.id }
+	/**
+	 * The DSS identifiers of the certificates that [signature] rests on: those in its chain and in the chains of its
+	 * timestamps, and those of whoever signed the revocation data for any of them, as an OCSP responder does.
+	 */
+	private fun certificatesOf(signature: SignatureWrapper): Set<String> {
+		val used = mutableSetOf<String>()
+		var next = signature.certificateChain + signature.timestampList.flatMap { it.certificateChain }
+		while (next.isNotEmpty()) {
+			next = next.filter { used.add(it.id) }
+				.flatMap { it.certificateRevocationData.orEmpty() }.flatMap { it.certificateChain }
+		}
+		return used
+	}
 
 	/**
 	 * The DSS identifiers of the certificates in the [finished] document whose revocation data is older than

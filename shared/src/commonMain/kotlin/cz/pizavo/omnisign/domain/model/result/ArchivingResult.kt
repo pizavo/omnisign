@@ -51,6 +51,13 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
  *   that reason ([LostSignature]) uses alone, and those that only signatures archived before this extension
  *   use, which renewal looks for no data for. The other signatures lack nothing, so renewal keeps the
  *   document for their sake.
+ * @property hidesMissingData Whether the extension brought a signature up to B-LT or higher that still lacks data
+ *   a later renewal could obtain. None would look for it, as the signature reads as complete, so renewal does not
+ *   keep such a document. Only ever set with [revocationDataMissing] and without [missingDataUnobtainable]. When
+ *   those say that data can still be had and this is not set, it is missing only for signatures the extension did
+ *   not bring up: ones still below B-LT, which the next renewal looks at again, or ones that had data before. Nor
+ *   is this set when the certificate behind a timestamp that no other covered before ends within a week, since what
+ *   the timestamp protects would be lost while the renewal waits.
  */
 data class ArchivingResult(
     val outputBytes: ByteArray,
@@ -62,6 +69,7 @@ data class ArchivingResult(
     override val achievedLevel: SignatureLevel? = null,
     val revocationNotRefreshed: Boolean = false,
     val missingDataUnobtainable: Boolean = false,
+    val hidesMissingData: Boolean = false,
 ) : LevelOutcome {
     /**
      * Plain-text English warning summaries derived from [annotatedWarnings] for backward-compatible
@@ -94,7 +102,8 @@ data class ArchivingResult(
                 revocationDataMissing == other.revocationDataMissing &&
                 achievedLevel == other.achievedLevel &&
                 revocationNotRefreshed == other.revocationNotRefreshed &&
-                missingDataUnobtainable == other.missingDataUnobtainable
+                missingDataUnobtainable == other.missingDataUnobtainable &&
+                hidesMissingData == other.hidesMissingData
     }
 
     /**
@@ -110,6 +119,7 @@ data class ArchivingResult(
         result = 31 * result + achievedLevel.hashCode()
         result = 31 * result + revocationNotRefreshed.hashCode()
         result = 31 * result + missingDataUnobtainable.hashCode()
+        result = 31 * result + hidesMissingData.hashCode()
         return result
     }
 }

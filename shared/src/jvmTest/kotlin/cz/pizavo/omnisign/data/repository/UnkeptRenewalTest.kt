@@ -39,17 +39,22 @@ class UnkeptRenewalTest : FunSpec({
 	val others = lab.authority("Other Timestamp CA")
 	val strangers = lab.authority("Strange CA")
 	val hiding = lab.authority("Hiding CA")
+	val root = lab.authority("Root CA")
+	val issuing = lab.authority("Issuing CA", root)
 	val trusted = arrayOf(signers to ANY, servers to ANY, others to ANY, hiding to ANY)
 	val server = lab.certificate("Timestamp Server", servers, timeStamping = true)
 	val other = lab.certificate("Other Timestamp Server", others, timeStamping = true)
 	val strange = lab.certificate("Strange Timestamp Server", strangers, timeStamping = true)
 	val ending = lab.certificate("Ending Timestamp Server", others, timeStamping = true, until = lab.day(20))
+	val brief = lab.certificate("Brief Timestamp Server", servers, timeStamping = true, until = lab.day(6))
+	val soon = lab.certificate("Z Soon", signers, until = lab.day(6))
 	val first = lab.certificate("A First", signers)
 	val second = lab.certificate("B Second", signers)
 	val hidden = lab.certificate("H Hidden", hiding)
 	val stranger = lab.certificate("S Stranger", strangers)
 	val expired = lab.certificate("E Expired", signers, until = lab.day(-2))
 	val renewal = LabRenewal(lab, { tempdir() }, *trusted)
+	val withRoot = LabRenewal(lab, { tempdir() }, *trusted, root to ANY, issuing to ANY)
 	val published = lab.published.toMap()
 
 	beforeTest { lab.published.putAll(published) }
@@ -59,8 +64,31 @@ class UnkeptRenewalTest : FunSpec({
 		lab.withRevocationData(timestamped, listOf(signers, servers).map { lab.revocationList(it, age = 1) })
 	}
 
+	/** A signed document whose list of [others] is newer than its timestamp, but older than any that comes later. */
+	val withOldData by lazy {
+		lab.withRevocationData(
+			lab.signed(first, other, age = 5),
+			listOf(lab.revocationList(signers, age = 1), lab.revocationList(others, age = 3)),
+		)
+	}
+
 	/** The signed document whose archive timestamp ends so soon that the next run is to renew it. */
 	val due by lazy { lab.stamped(withData, ending, age = 1) }
+
+	/** [document] with later signatures of B Second and H Hidden, both timestamped by [server] [age] days ago. */
+	fun later(age: Int, document: ByteArray = due): ByteArray =
+		lab.signed(hidden, server, age, document = lab.signed(second, server, age, document = document))
+
+	/** Someone whose certificate a responder answers for that needs data of its own, from the list of [hiding]. */
+	val online by lazy { lab.certificate("O Online", hiding, ocspPath = "/ocsp/online") }
+	val responder by lazy { lab.certificate("Responder", hiding, ocspSigning = true, noCheck = false) }
+
+	/** A responder that answers for certificates of [issuing], but needs data of its own from the list of [root]. */
+	val central by lazy { lab.certificate("Central Responder", root, ocspSigning = true, noCheck = false) }
+	val remote by lazy {
+		lab.certificate("R Remote", issuing, ocspPath = "/ocsp/remote")
+			.also { lab.published["/ocsp/remote"] = lab.ocspResponse(it, issuing, central) }
+	}
 
 	/** Take the revocation list of [authority] away, or give it back. */
 	fun publish(authority: TestPki.Leaf, isThere: Boolean) {
@@ -244,6 +272,201 @@ class UnkeptRenewalTest : FunSpec({
 			}
 	}
 
+	test("what is missing for one later signature alone holds up neither the archive timestamp nor another one") {
+		renewal.of(later(age = 4), server) {
+			publish(hiding, isThere = false)
+			val (result, asked) = renew()
+			val row = result.files.single()
+			withClue(row) { row.status to asked shouldBe (Status.RENEWED to 1) }
+			result.newlyLostSignatures shouldBe 0
+			archived(file.readBytes()) shouldContainExactlyInAnyOrder listOf("A First", "B Second")
+
+			waits("The revocation data that the signature of H Hidden needs")
+
+			publish(hiding, isThere = true)
+			isRenewed(asks = 1)
+			archived(file.readBytes()) shouldContainExactlyInAnyOrder listOf("A First", "B Second", "H Hidden")
+		}
+	}
+
+	test("a signature that would be archived without newer data for it holds up the document, and only it is named") {
+		renewal.of(later(age = 0), server) {
+			publish(signers, isThere = false)
+			waits("The revocation data that the signature of B Second needs")
+
+			publish(signers, isThere = true)
+			isRenewed(asks = 1)
+			archived(file.readBytes()) shouldContainExactlyInAnyOrder listOf("A First", "B Second", "H Hidden")
+		}
+	}
+
+	test("an archive timestamp whose certificate ends within days waits for no data") {
+		renewal.of(later(age = 0, document = lab.stamped(withData, brief, age = 1)), server) {
+			publish(signers, isThere = false)
+			isRenewed(asks = 1).any { "evocation data" in it } shouldBe true
+			archived(file.readBytes()) shouldContainExactlyInAnyOrder listOf("A First", "B Second", "H Hidden")
+		}
+	}
+
+	test("a renewal still waits when only a signer's certificate ends soon, or a covered or given-up timestamp's") {
+		val lists = listOf(signers, servers).map { lab.revocationList(it, age = 8) }
+		val sealed = lab.stamped(lab.withRevocationData(lab.signed(soon, brief, age = 9), lists), ending, age = 7)
+		renewal.of(later(age = 0, document = lab.signed(stranger, brief, age = 3, document = sealed)), server) {
+			publish(signers, isThere = false)
+			waits("The revocation data that the signature of B Second needs", lost = 1)
+		}
+	}
+
+	test("the data for a timestamp server counts for each signature it timestamped") {
+		renewal.of(later(age = 0), server) {
+			listOf(servers, hiding).forEach { publish(it, isThere = false) }
+			waits("The revocation data that the signature of B Second needs")
+		}
+	}
+
+	test("a signature waits alone for the data about an OCSP responder that answered for no other") {
+		lab.published["/ocsp/online"] = lab.ocspResponse(online, hiding, responder)
+		val signed = lab.signed(online, server, age = 4, document = due)
+		renewal.of(lab.signed(second, server, age = 4, document = signed), server) {
+			publish(hiding, isThere = false)
+			val (result, asked) = renew()
+			val row = result.files.single()
+			withClue(row) { row.status to asked shouldBe (Status.RENEWED to 1) }
+			archived(file.readBytes()) shouldContainExactlyInAnyOrder listOf("A First", "B Second")
+			waits("The revocation data that the signature of O Online needs")
+
+			publish(hiding, isThere = true)
+			isRenewed(asks = 1)
+			archived(file.readBytes()) shouldContainExactlyInAnyOrder listOf("A First", "B Second", "O Online")
+		}
+	}
+
+	test("data about the OCSP responder of a signature that is given up is not waited for") {
+		val lapsed = lab.certificate("L Lapsed", hiding, ocspPath = "/ocsp/lapsed", until = lab.day(-2))
+		lab.published["/ocsp/lapsed"] = lab.ocspResponse(lapsed, hiding, responder)
+		renewal.of(lab.signed(lapsed, document = timestamped), server) {
+			publish(hiding, isThere = false)
+			isRenewed(asks = 2, lost = 1)
+			archived(file.readBytes()) shouldBe listOf("A First")
+		}
+	}
+
+	test("a signature waits for data about an OCSP responder only as long as it has no other that is new enough") {
+		val near = lab.certificate("N Near", issuing)
+		val both = lab.certificate("B Both", issuing, ocspPath = "/ocsp/both", listed = true)
+		lab.published["/ocsp/both"] = lab.ocspResponse(both, issuing, central)
+		val sealed = lab.stamped(
+			lab.withRevocationData(
+				lab.signed(near, server, age = 5),
+				listOf(issuing, servers).map { lab.revocationList(it, age = 1) },
+			),
+			ending, age = 1,
+		)
+
+		withRoot.of(lab.signed(both, server, age = 5), server) {
+			publish(root, isThere = false)
+			extend().first.shouldBeRight().revocationDataMissing shouldBe false
+			isRenewed(asks = 1)
+		}
+		withRoot.of(lab.signed(remote, server, document = sealed), server) {
+			waits("The revocation data that the signature of R Remote needs")
+
+			publish(root, isThere = true)
+			isRenewed(asks = 1)
+			archived(file.readBytes(), root, issuing) shouldContainExactlyInAnyOrder listOf("N Near", "R Remote")
+		}
+	}
+
+	test("a signature waits for data about its OCSP responder also beside another that has an answer of it") {
+		/** [document] with day-old lists and an answer of [central] for the last signer, [signer]. */
+		fun answered(signer: TestPki.Leaf, document: ByteArray) = lab.withRevocationData(
+			document,
+			listOf(issuing, servers).map { lab.revocationList(it, age = 1) },
+			listOf(lab.ocspResponse(signer, issuing, central, made = lab.day(-1), asOf = lab.day(-1))),
+		)
+
+		val lapsed = lab.certificate("L Lapsed", issuing, ocspPath = "/ocsp/nowhere", until = lab.day(-2))
+		val earlier = lab.certificate("E Earlier", issuing, ocspPath = "/ocsp/nowhere")
+		val near = lab.certificate("N Near", issuing)
+		val besideLost = answered(lapsed, lab.signed(lapsed, server, age = 1))
+		val signedTwice = lab.signed(earlier, server, age = 4, document = lab.signed(near, server, age = 5))
+		val besideWaiting = lab.stamped(answered(earlier, signedTwice), ending, age = 1)
+
+		listOf(
+			Triple(besideLost, 1, listOf("R Remote")),
+			Triple(besideWaiting, 0, listOf("N Near", "E Earlier", "R Remote")),
+		).forEach { (document, lost, all) ->
+			withRoot.of(lab.signed(remote, server, document = document), server) {
+				publish(root, isThere = false)
+				waits("The revocation data that the signature of R Remote needs", lost = lost)
+
+				publish(root, isThere = true)
+				isRenewed(asks = 1)
+				archived(file.readBytes(), root, issuing) shouldContainExactlyInAnyOrder all
+			}
+		}
+	}
+
+	test("a signature that would be archived without newer data about its OCSP responder holds up the document") {
+		lab.published["/ocsp/online"] = lab.ocspResponse(online, hiding, responder)
+		val withData = lab.withRevocationData(
+			lab.signed(hidden, server, age = 5), listOf(hiding, servers).map { lab.revocationList(it, age = 1) },
+		)
+		val signed = lab.signed(online, server, document = lab.stamped(withData, ending, age = 1))
+		renewal.of(lab.signed(second, server, document = signed), server) {
+			publish(hiding, isThere = false)
+			waits("The revocation data that the signature of O Online needs")
+
+			publish(hiding, isThere = true)
+			isRenewed(asks = 1)
+			archived(file.readBytes()) shouldContainExactlyInAnyOrder listOf("H Hidden", "O Online", "B Second")
+		}
+	}
+
+	test("an archive timestamp is renewed with old data about the OCSP responder of an archived signature") {
+		val answer = lab.ocspResponse(online, hiding, responder, made = lab.day(-3), asOf = lab.day(-3))
+		val signed = lab.withRevocationData(
+			lab.signed(online, server, age = 5),
+			listOf(lab.revocationList(servers, age = 1), lab.revocationList(hiding, age = 3)),
+			listOf(answer),
+		)
+		val sealed = lab.stamped(signed, ending, age = 1)
+		listOf(sealed, lab.signed(second, server, age = 4, document = sealed)).forEach {
+			renewal.of(it, server) {
+				publish(hiding, isThere = false)
+				val result = extend().first.shouldBeRight()
+
+				listOf(result.revocationDataMissing, result.missingDataUnobtainable, result.hidesMissingData) shouldBe
+					listOf(true, false, false)
+				isRenewed(asks = 1)
+			}
+		}
+	}
+
+	test("data that no signature is known to need, as for a timestamp before them all, counts once one is brought up") {
+		val early = lab.certificate("Early Timestamp Server", hiding, timeStamping = true)
+		val signed = lab.signed(first, server, age = 5, document = lab.stamped(lab.blankPdf(), early, age = 6))
+		val withData =
+			lab.withRevocationData(signed, listOf(signers, servers).map { lab.revocationList(it, age = 1) })
+		val sealed = lab.stamped(withData, ending, age = 1)
+		publish(hiding, isThere = false)
+
+		renewal.of(sealed, server) { isRenewed(asks = 1) }
+		renewal.of(lab.signed(second, server, age = 4, document = sealed), server) {
+			waits("The revocation data that the signature of B Second needs")
+		}
+	}
+
+	test("an archive timestamp that is due is renewed with old data for its server, also beside a later signature") {
+		val archived = lab.stamped(withOldData, ending, age = 1)
+		listOf(archived, lab.signed(second, server, age = 4, document = archived)).forEach {
+			renewal.of(it, server) {
+				publish(others, isThere = false)
+				isRenewed(asks = 1)
+			}
+		}
+	}
+
 	test("a timestamp that was only tried would be found in a document") {
 		renewal.isTried(timestamped) shouldBe false
 		renewal.isTried(lab.timestamped(timestamped, StandInTimestampServer().source)) shouldBe true
@@ -289,8 +512,6 @@ class UnkeptRenewalTest : FunSpec({
 	}
 
 	test("a timestamp server in doubt is asked again when the certificate of a signer or of a timestamp ends soon") {
-		val soon = lab.certificate("Z Soon", signers, until = lab.day(6))
-		val brief = lab.certificate("Brief Timestamp Server", servers, timeStamping = true, until = lab.day(6))
 		listOf(lab.signed(soon), lab.signed(first, document = lab.stamped(withData, brief, age = 1))).forEach {
 			renewal.of(it, other) {
 				publish(others, isThere = false)
@@ -301,7 +522,6 @@ class UnkeptRenewalTest : FunSpec({
 	}
 
 	test("a timestamp server that has another certificate now is out of doubt once a renewal has worked with it") {
-		val soon = lab.certificate("Z Soon", signers, until = lab.day(6))
 		renewal.of(lab.signed(first), server) {
 			doubt(strange.certificate.encoded)
 			waits("The certificate of the timestamp server, issued to Strange Timestamp Server")
@@ -320,6 +540,19 @@ class UnkeptRenewalTest : FunSpec({
 			val (result, asked) = renew()
 
 			result.files.map { it.status } to asked shouldBe (listOf(Status.RENEWED) to 2)
+		}
+	}
+
+	test("the result of an extension says whether data is missing for a signature that it brought up") {
+		listOf(signers to true, hiding to false).forEach { (missing, isHidden) ->
+			renewal.of(later(age = if (isHidden) 0 else 4), server) {
+				publish(missing, isThere = false)
+				val result = extend().first.shouldBeRight()
+
+				listOf(result.revocationDataMissing, result.missingDataUnobtainable, result.hidesMissingData) shouldBe
+					listOf(true, false, isHidden)
+			}
+			publish(missing, isThere = true)
 		}
 	}
 

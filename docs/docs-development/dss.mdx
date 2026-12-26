@@ -285,9 +285,22 @@ targets ≥ B-LT, since B-T needs no revocation data); the desktop asks before s
 the CLI refuses to write it, and the renewal scheduler leaves the original file untouched when the step
 was meant to embed revocation data: bringing a document up to B-LT, or refreshing a B-LT document's
 data. It keeps a seal or a re-timestamp that could not collect fresh revocation data, since the new
-archive timestamp still carries the document's proof forward. Data missing only for the certificates of
-a signature that was at B-LTA before is no reason to leave the original either, and counts as
-`missingDataUnobtainable`: its archive timestamp sealed what there is, and no run looks for more.
+archive timestamp still carries the document's proof forward. The exception is
+`ArchivingResult.hidesMissingData`: the step brought a signature up to B-LT or higher while data that
+can still be had is missing for a certificate it uses, or for one that no signature is known to use. No
+later run would look for that data. Once the certificate behind a timestamp that no other covers ends
+within a week, the renewal waits no longer, since what that timestamp protects would be lost for good.
+What is missing for a signature that stays below B-LT is no reason to leave the original, as the next run
+looks at that one again. Data missing only for the certificates of a signature that was at B-LTA before is
+no reason either, and counts as `missingDataUnobtainable`: its archive timestamp sealed what there is,
+and no run looks for more.
+
+DSS looks for data about the certificate of an OCSP responder too. That certificate counts as used by the
+signatures that its answers in the document are for. When DSS finds no data about the responder, it
+refuses the answer and leaves it out of the document. `OcspResponderVerifier.answeredFor` tells then
+whom the answer was for, and what is missing for the responder counts for those of these certificates that
+have no new enough data from elsewhere, such as a revocation list. It counts for the responder's own
+certificate only where the document uses that for something else, such as an older answer.
 
 **A renewal tries an extension first.** It must not pay for timestamps in a document it does not keep,
 so `RenewBatchUseCase` hands the reason for its step on in `ArchivingParameters.renewalReason`. The

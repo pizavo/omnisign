@@ -209,7 +209,9 @@ confirmed. Otherwise the original stays as it was and the run reports an error â
 with a weaker document would also reset the renewal clock, hiding the gap until the new timestamp
 itself ages. In a document with several signatures, one that is lost, or that cannot be brought up
 today, does not stand in the way of the others: the output is kept when it helped them, took nothing
-from any signature, and hides no gap that a later run could still close.
+from any signature, and hides no gap that a later run could still close. Such a gap is accepted, with a
+warning, only once the certificate of the timestamp that protects the other signatures expires within a
+week, as those would be lost otherwise.
 
 The output must also still hold everything the original does: its pages, its attachments, all of its
 signatures and its encryption. A damaged file that would lose something is reported as an error and
