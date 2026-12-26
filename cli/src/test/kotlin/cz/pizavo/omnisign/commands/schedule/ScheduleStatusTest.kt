@@ -5,6 +5,7 @@ import cz.pizavo.omnisign.Omnisign
 import cz.pizavo.omnisign.data.service.OsSchedulerService
 import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
+import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
 import cz.pizavo.omnisign.domain.port.RenewalActivityProbe
 import cz.pizavo.omnisign.domain.port.RenewalRunRecordStore
 import io.kotest.core.spec.style.FunSpec
@@ -62,11 +63,12 @@ class ScheduleStatusTest : FunSpec({
 
 	test("status tells whether the job is installed and summarises the last run") {
 		val answers = mapOf(
-			true to "✅ Daily renewal job is installed.",
-			false to "⚪ Daily renewal job is NOT installed. Run `omnisign schedule install` to set it up.",
+			SchedulerStatus.INSTALLED to "✅ Daily renewal job is installed.",
+			SchedulerStatus.NOT_INSTALLED to
+				"⚪ Daily renewal job is NOT installed. Run `omnisign schedule install` to set it up.",
 		)
-		for ((installed, answer) in answers) {
-			every { scheduler.isInstalled() } returns installed
+		for ((status, answer) in answers) {
+			every { scheduler.status() } returns status
 
 			val result = Omnisign().test(listOf("schedule", "status"))
 
@@ -78,7 +80,7 @@ class ScheduleStatusTest : FunSpec({
 	}
 
 	test("status still summarises the last run when the OS scheduler cannot be asked, and ends with status 1") {
-		every { scheduler.isInstalled() } throws IOException("Cannot run program \"schtasks\"")
+		every { scheduler.status() } throws IOException("Cannot run program \"schtasks\"")
 
 		val result = Omnisign().test(listOf("schedule", "status"))
 
@@ -90,7 +92,7 @@ class ScheduleStatusTest : FunSpec({
 	}
 
 	test("status says that no run is recorded, also when the OS scheduler cannot be asked") {
-		every { scheduler.isInstalled() } throws IOException("Cannot run program \"schtasks\"")
+		every { scheduler.status() } throws IOException("Cannot run program \"schtasks\"")
 		every { runRecordStore.load() } returns null
 
 		val result = Omnisign().test(listOf("schedule", "status"))

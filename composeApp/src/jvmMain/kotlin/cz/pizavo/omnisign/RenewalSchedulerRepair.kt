@@ -58,12 +58,13 @@ class RenewalSchedulerRepair(
 	 */
 	private fun registerAgain(scheduler: SchedulerConfig, saved: String, program: String): Boolean {
 		try {
-			if (!schedulerPort.isInstalled()) return false
+			if (!schedulerPort.status().isSetUp) return false
 			schedulerPort.install(
 				cliExecutablePath = program,
 				runAtHour = scheduler.runAtHour,
 				runAtMinute = scheduler.runAtMinute,
 				logFilePath = scheduler.logFilePath?.trim()?.ifBlank { null },
+				switchOn = false,
 			)
 		} catch (e: Exception) {
 			logger.warn(e) { "Could not set the daily renewal job up again for $program, though $saved is gone" }

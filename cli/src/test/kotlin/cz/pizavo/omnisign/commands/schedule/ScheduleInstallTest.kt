@@ -76,7 +76,7 @@ class ScheduleInstallTest : FunSpec({
 
 	beforeTest {
 		clearMocks(scheduler, configRepository)
-		every { scheduler.install(any(), any(), any(), any()) } just runs
+		every { scheduler.install(any(), any(), any(), any(), any()) } just runs
 		coEvery { configRepository.loadConfig() } returns current.right()
 		coEvery { configRepository.getCurrentConfig() } returns AppConfig()
 		coEvery { configRepository.saveConfig(any()) } returns Unit.right()
@@ -92,7 +92,7 @@ class ScheduleInstallTest : FunSpec({
 		result.stderr shouldContain "The job runs only while you are logged in"
 		result.stderr shouldContain "loginctl enable-linger \$USER"
 		verifyOrder {
-			scheduler.install(exe, 2, 0, null)
+			scheduler.install(exe, 2, 0, null, switchOn = true)
 			scheduler.needsLingering()
 		}
 	}
@@ -108,7 +108,7 @@ class ScheduleInstallTest : FunSpec({
 	}
 
 	test("install asks nothing about lingering when it could not register the job") {
-		every { scheduler.install(any(), any(), any(), any()) } throws IllegalStateException("no systemd here")
+		every { scheduler.install(any(), any(), any(), any(), any()) } throws IllegalStateException("no systemd here")
 
 		val result = Omnisign().test(listOf("schedule", "install", "--cli-path", exe))
 
@@ -138,7 +138,7 @@ class ScheduleInstallTest : FunSpec({
 			),
 		)
 		coVerifyOrder {
-			scheduler.install(exe, 5, 30, log)
+			scheduler.install(exe, 5, 30, log, switchOn = true)
 			configRepository.saveConfig(any())
 		}
 	}
@@ -156,7 +156,7 @@ class ScheduleInstallTest : FunSpec({
 			)
 
 			result.statusCode shouldBe 0
-			verify(exactly = 1) { scheduler.install(stored, 2, 0, "$stored.log") }
+			verify(exactly = 1) { scheduler.install(stored, 2, 0, "$stored.log", switchOn = true) }
 			saved.captured.schedulerConfig.cliExecutablePath shouldBe stored
 			saved.captured.schedulerConfig.logFilePath shouldBe "$stored.log"
 		}
@@ -175,7 +175,7 @@ class ScheduleInstallTest : FunSpec({
 			result.stdout shouldNotContain "installed"
 		}
 
-		verify(exactly = 0) { scheduler.install(any(), any(), any(), any()) }
+		verify(exactly = 0) { scheduler.install(any(), any(), any(), any(), any()) }
 		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
 	}
 
@@ -192,7 +192,7 @@ class ScheduleInstallTest : FunSpec({
 		result.stderr shouldContain "/home/me/.config/omnisign/config.json is read-only"
 		result.stderr shouldContain "the desktop app may register the job again for itself"
 		result.stderr shouldContain "Run 'omnisign schedule install' again, with the same options"
-		verify(exactly = 1) { scheduler.install(exe, 2, 0, null) }
+		verify(exactly = 1) { scheduler.install(exe, 2, 0, null, switchOn = true) }
 	}
 
 	test("install keeps the job, saves nothing and warns on stderr when the configuration cannot be read") {
@@ -208,12 +208,12 @@ class ScheduleInstallTest : FunSpec({
 		result.stderr shouldContain "/home/me/.config/omnisign/config.json cannot be read"
 		result.stderr shouldContain "the desktop app may register the job again for itself"
 		result.stderr shouldContain "Run 'omnisign schedule install' again, with the same options"
-		verify(exactly = 1) { scheduler.install(exe, 2, 0, null) }
+		verify(exactly = 1) { scheduler.install(exe, 2, 0, null, switchOn = true) }
 		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
 	}
 
 	test("install stores nothing in the configuration when it could not register the job") {
-		every { scheduler.install(any(), any(), any(), any()) } throws IllegalStateException("no systemd here")
+		every { scheduler.install(any(), any(), any(), any(), any()) } throws IllegalStateException("no systemd here")
 
 		val result = Omnisign().test(listOf("schedule", "install", "--cli-path", exe))
 

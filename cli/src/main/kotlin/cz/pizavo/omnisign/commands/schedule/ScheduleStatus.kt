@@ -48,7 +48,7 @@ class ScheduleStatus : CliktCommand(name = "status"), KoinComponent {
 	 */
 	private fun printRegistration(): Boolean {
 		val installed = try {
-			scheduler.isInstalled()
+			scheduler.status().isSetUp
 		} catch (e: Exception) {
 			echo(
 				"❌ Could not find out whether the daily renewal job is installed: ${schedulerFailureReason(e)}",

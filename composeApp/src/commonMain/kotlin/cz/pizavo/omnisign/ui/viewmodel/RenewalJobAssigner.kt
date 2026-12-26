@@ -164,12 +164,13 @@ class RenewalJobAssigner(
 			?: schedulerConfig.cliExecutablePath?.trim()?.ifBlank { null }
 			?: return
 		try {
-			if (port.isInstalled()) return
+			if (port.status().isSetUp) return
 			port.install(
 				cliExecutablePath = executablePath,
 				runAtHour = schedulerConfig.runAtHour,
 				runAtMinute = schedulerConfig.runAtMinute,
 				logFilePath = schedulerConfig.logFilePath?.trim()?.ifBlank { null },
+				switchOn = false,
 			)
 		} catch (_: Exception) {
 			return

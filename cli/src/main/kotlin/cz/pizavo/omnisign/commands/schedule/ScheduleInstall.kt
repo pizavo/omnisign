@@ -64,6 +64,7 @@ class ScheduleInstall : CliktCommand(name = "install"), KoinComponent {
 				runAtHour = options.hour,
 				runAtMinute = options.minute,
 				logFilePath = options.logFile,
+				switchOn = true,
 			)
 		} catch (e: Exception) {
 			echo(e.message ?: "Failed to install the renewal scheduler.", err = true)

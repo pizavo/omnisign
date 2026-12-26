@@ -732,6 +732,7 @@ class SettingsViewModel(
                     runAtHour = editState.schedulerHour.toIntOrNull()?.coerceIn(0, 23) ?: defaults.runAtHour,
                     runAtMinute = editState.schedulerMinute.toIntOrNull()?.coerceIn(0, 59) ?: defaults.runAtMinute,
                     logFilePath = editState.schedulerLogFile.trim().ifBlank { null },
+                    switchOn = false,
                 )
                 null
             } catch (e: Exception) {
@@ -766,12 +767,12 @@ class SettingsViewModel(
     }
 
     /**
-     * Whether the OS scheduler has the renewal job registered, as [SchedulerPort.isInstalled] tells:
+     * Whether the OS scheduler has the renewal job registered, as [SchedulerPort.status] tells:
      * `false` without a [schedulerPort], and when asking fails. Asking may start a process, so callers
      * run it on [ioDispatcher].
      */
     private fun schedulerInstalled(): Boolean =
-        try { schedulerPort?.isInstalled() == true } catch (_: Exception) { false }
+        try { schedulerPort?.status()?.isSetUp == true } catch (_: Exception) { false }
 
     /**
      * Whether the OS scheduler can register the renewal job on this system at all, as

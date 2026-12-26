@@ -1,5 +1,7 @@
 package cz.pizavo.omnisign.data.service
 
+import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
+
 /**
  * Abstraction over the OS-level task scheduler used to register a single daily
  * `omnisign renew` job.
@@ -13,28 +15,35 @@ interface OsSchedulerService {
 	/**
 	 * Register (or replace) the daily renewal job in the OS scheduler.
 	 *
+	 * A job that is not registered yet is set up switched on. One the user switched off
+	 * ([SchedulerStatus.SWITCHED_OFF]) gets the new program, time and log file and stays off, unless
+	 * [switchOn] says that they want it on again.
+	 *
 	 * @param cliExecutablePath Absolute path to the OmniSign executable (CLI or desktop app)
 	 *   that will be called each day.
 	 * @param runAtHour Hour of day (0–23) at which the job should be triggered.
 	 * @param runAtMinute Minute (0–59) at which the job should be triggered.
 	 * @param logFilePath Optional path to an append-only log file.  When supplied, the
 	 *   scheduler redirects stdout and stderr of each run to this file.
+	 * @param switchOn Whether the user asked for the job to be on, so that one they switched off runs again. It
+	 *   has no default, so that every caller decides: nothing but the user's own request may switch it on.
 	 */
 	fun install(
 		cliExecutablePath: String,
 		runAtHour: Int = 2,
 		runAtMinute: Int = 0,
 		logFilePath: String? = null,
+		switchOn: Boolean,
 	)
-	
+
 	/**
-	 * Remove the daily renewal job from the OS scheduler.
+	 * Remove the daily renewal job from the OS scheduler, switched on or off.
 	 * Does nothing if the job is not currently registered.
 	 *
 	 * Where systemd or launchd says afterwards that the job is still loaded, or systemd runs the user's
 	 * services but cannot be asked, nothing of it is deleted, so that removing it can be tried again. A job
 	 * that Task Scheduler refuses to remove is not reported, as it refuses to remove one that is not there
-	 * too; [isInstalled] tells whether it is.
+	 * too; [status] tells whether it is.
 	 *
 	 * @throws IllegalStateException When systemd still runs the job's timer or may do so, or launchd still
 	 *   has the job loaded; the message says so in one sentence, and what to do about it.
@@ -44,12 +53,13 @@ interface OsSchedulerService {
 	fun uninstall()
 	
 	/**
-	 * Return true if the daily renewal job is currently registered in the OS scheduler, and on Linux
-	 * false also where systemd says that the timer is registered but turned off, or that it cannot read
-	 * it. A job turned off in Task Scheduler on Windows, or with `launchctl disable` on macOS, still
-	 * counts as registered. Finding out may start a process.
+	 * Tell whether the daily renewal job is registered in the OS scheduler, and whether the user switched it
+	 * off there: with *Disable* in Task Scheduler on Windows, `systemctl --user disable` on Linux or
+	 * `launchctl disable` on macOS. A job on Linux whose timer systemd cannot read counts as not installed,
+	 * since registering it again repairs it. Where systemd or launchd cannot be asked, a job whose file is
+	 * there counts as installed. Finding out may start a process.
 	 */
-	fun isInstalled(): Boolean
+	fun status(): SchedulerStatus
 
 	/**
 	 * Return true if the OS scheduler can register the daily renewal job on this system at all, and

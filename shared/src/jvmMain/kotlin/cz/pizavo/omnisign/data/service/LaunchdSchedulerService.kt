@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.data.service
 
 import cz.pizavo.omnisign.data.file.replaceFileContents
+import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.IOException
 import java.nio.file.Path
@@ -39,8 +40,14 @@ private val logger = KotlinLogging.logger {}
  * reported as failed. Where the former agent is unloaded and cannot be loaded again, the failure says
  * that the job does not run before the next login.
  *
+ * The user switches the job off with `launchctl disable`, after which launchd refuses to load the agent.
+ * launchd keeps that mark apart from the property list, so it outlives the list and an [uninstall]. [install]
+ * only writes the property list of a job that is switched off, unless it is asked to switch the job on. It then
+ * takes the mark away before it loads the agent, as it does where a mark is left but no job, and an [install]
+ * that fails after that puts the mark back.
+ *
  * An [uninstall] stops a run in progress and waits for its end too, and fails without deleting the property
- * list when launchd still has the agent loaded after that, so that [isInstalled] goes on finding the job.
+ * list when launchd still has the agent loaded after that, so that [status] goes on finding the job.
  *
  * @param startProcess Starts each command this service runs. The DI graph passes [ProcessBuilder.start].
  *   It has no default, so that no spec can start a real command by leaving it out.
@@ -60,21 +67,30 @@ class LaunchdSchedulerService(
 		runAtHour: Int,
 		runAtMinute: Int,
 		logFilePath: String?,
+		switchOn: Boolean,
 	) {
 		val plist = plistPath()
 		val contents = renderPlist(cliExecutablePath, runAtHour, runAtMinute, logFilePath).encodeToByteArray()
 		val formerContents = if (plist.exists()) plist.readBytes() else null
 		val domain = "gui/${currentUid()}"
+		val wasSwitchedOff = isSwitchedOff(domain)
+		if (wasSwitchedOff && !switchOn && formerContents != null) {
+			replaceFileContents(plist, contents)
+			return
+		}
 		val wasLoaded = isLoaded(domain)
+		if (wasSwitchedOff) run("launchctl", "enable", "$domain/$LAUNCHD_LABEL")
 		if (wasLoaded && contents.contentEquals(formerContents)) return
 		try {
 			replaceFileContents(plist, contents)
 			unload(domain)
 			run("launchctl", "bootstrap", domain, plist.toString())
 		} catch (e: Exception) {
-			val failure = runCatching { restore(formerContents, domain.takeIf { wasLoaded }) }.exceptionOrNull() ?: throw e
+			val failure = runCatching { restore(formerContents, domain.takeIf { wasLoaded }) }.exceptionOrNull()
+			if (wasSwitchedOff) runCatching { execute("launchctl", "disable", "$domain/$LAUNCHD_LABEL") }
+			if (failure == null) throw e
 			e.addSuppressed(failure)
-			if (!wasLoaded || runCatching { isLoaded(domain) }.getOrDefault(false)) throw e
+			if (!wasLoaded || wasSwitchedOff || runCatching { isLoaded(domain) }.getOrDefault(false)) throw e
 			throw IllegalStateException("${e.message.orEmpty().trimEnd()}\n$FORMER_JOB_NOT_LOADED", e)
 		}
 	}
@@ -135,10 +151,33 @@ class LaunchdSchedulerService(
 
 	/**
 	 * Whether the agent's property list exists, which launchd loads at every login, so the job counts as
-	 * installed also while the agent is not loaded.
+	 * installed also while the agent is not loaded, and whether launchd says that the agent is switched off (see
+	 * [isSwitchedOff]).
 	 */
-	override fun isInstalled(): Boolean =
-		plistPath().exists()
+	override fun status(): SchedulerStatus {
+		if (!plistPath().exists()) return SchedulerStatus.NOT_INSTALLED
+		val switchedOff = try {
+			isSwitchedOff("gui/${currentUid()}")
+		} catch (e: IOException) {
+			logger.debug(e) { "launchctl is not available on this host" }
+			false
+		}
+		return if (switchedOff) SchedulerStatus.SWITCHED_OFF else SchedulerStatus.INSTALLED
+	}
+
+	/**
+	 * Whether `launchctl print-disabled` lists the agent as switched off in [domain]. It lists services with
+	 * `true` or, in newer versions of macOS, `disabled` for one that is off, and `false` or `enabled` for one
+	 * that was switched on. When it fails, nothing says that the agent is off.
+	 *
+	 * @param domain The user's launchd domain, `gui/<uid>`.
+	 * @throws IOException When `launchctl` cannot be started.
+	 */
+	private fun isSwitchedOff(domain: String): Boolean {
+		val (exitCode, services) = execute("launchctl", "print-disabled", domain)
+		val mark = services.lineSequence().map { it.trim() }.find { it.startsWith("\"$LAUNCHD_LABEL\"") }
+		return exitCode == 0 && mark?.substringAfter("=>")?.trim() in SWITCHED_OFF_MARKS
+	}
 
 	/**
 	 * Whether launchd has the agent loaded in [domain], as `launchctl print` tells by succeeding.
@@ -247,6 +286,9 @@ class LaunchdSchedulerService(
 	companion object {
 		/** Reverse-DNS launchd label, also used as the plist file name. */
 		private const val LAUNCHD_LABEL = "cz.pizavo.omnisign.renewal"
+
+		/** How `launchctl print-disabled` marks a service that is off, in older and in newer versions of macOS. */
+		private val SWITCHED_OFF_MARKS = setOf("true", "disabled")
 
 		/** The exit code of `launchctl bootout` while the run it stops is still ending (`EINPROGRESS`). */
 		private const val STILL_ENDING = 36

@@ -29,9 +29,9 @@ class ScheduleUninstall : CliktCommand(name = "uninstall"), KoinComponent {
 	
 	override fun run() {
 		val (wasInstalled, isStillInstalled) = try {
-			val installedBefore = scheduler.isInstalled()
+			val installedBefore = scheduler.status().isSetUp
 			scheduler.uninstall()
-			installedBefore to scheduler.isInstalled()
+			installedBefore to scheduler.status().isSetUp
 		} catch (e: Exception) {
 			failToRemove(schedulerFailureReason(e))
 		}

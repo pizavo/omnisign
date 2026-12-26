@@ -12,6 +12,7 @@ import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
 import cz.pizavo.omnisign.domain.port.SchedulerPort
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import io.kotest.assertions.arrow.core.shouldBeRight
@@ -121,8 +122,8 @@ class RenewalSchedulerRepairTest : FunSpec({
 		goneProgram = folder.resolve("OmniSign/OmniSign.exe").toString()
 		logFile = folder.resolve("renewal.log").toString()
 		clearMocks(schedulerPort)
-		every { schedulerPort.isInstalled() } returns true
-		justRun { schedulerPort.install(any(), any(), any(), any()) }
+		every { schedulerPort.status() } returns SchedulerStatus.INSTALLED
+		justRun { schedulerPort.install(any(), any(), any(), any(), any()) }
 	}
 
 	test("registers the job again for the running program with the saved run time and log file, and saves it") {
@@ -131,7 +132,7 @@ class RenewalSchedulerRepairTest : FunSpec({
 
 		val logged = loggedDuring { repair() }
 
-		verify(exactly = 1) { schedulerPort.install(runningProgram, 5, 30, logFile) }
+		verify(exactly = 1) { schedulerPort.install(runningProgram, 5, 30, logFile, false) }
 		configRepository.loadConfig().shouldBeRight() shouldBe
 			saved.copy(schedulerConfig = saved.schedulerConfig.copy(cliExecutablePath = runningProgram))
 		logged shouldContainExactly listOf(Level.INFO to registeredAgain())
@@ -142,7 +143,7 @@ class RenewalSchedulerRepairTest : FunSpec({
 
 		repair()
 
-		verify(exactly = 1) { schedulerPort.install(runningProgram, 5, 30, null) }
+		verify(exactly = 1) { schedulerPort.install(runningProgram, 5, 30, null, false) }
 	}
 
 	test("takes a saved program that is no path the file system can take for one that is gone") {
@@ -150,13 +151,13 @@ class RenewalSchedulerRepairTest : FunSpec({
 
 		repair()
 
-		verify(exactly = 1) { schedulerPort.install(runningProgram, 5, 30, logFile) }
+		verify(exactly = 1) { schedulerPort.install(runningProgram, 5, 30, logFile, false) }
 		configRepository.loadConfig().shouldBeRight().schedulerConfig.cliExecutablePath shouldBe runningProgram
 	}
 
 	test("keeps what was saved to the configuration while the job was registered again") {
 		configRepository.saveConfig(configNaming(goneProgram)).shouldBeRight()
-		every { schedulerPort.install(any(), any(), any(), any()) } answers {
+		every { schedulerPort.install(any(), any(), any(), any(), any()) } answers {
 			runBlocking {
 				val settings = FileConfigRepository(configFile)
 				val current = settings.loadConfig().shouldBeRight()
@@ -178,8 +179,8 @@ class RenewalSchedulerRepairTest : FunSpec({
 
 		repair()
 
-		verify(exactly = 0) { schedulerPort.isInstalled() }
-		verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any()) }
+		verify(exactly = 0) { schedulerPort.status() }
+		verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any(), any()) }
 		configFile.readText() shouldBe before
 	}
 
@@ -192,8 +193,8 @@ class RenewalSchedulerRepairTest : FunSpec({
 
 			configFile.readText() shouldBe before
 		}
-		verify(exactly = 0) { schedulerPort.isInstalled() }
-		verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any()) }
+		verify(exactly = 0) { schedulerPort.status() }
+		verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any(), any()) }
 	}
 
 	test("leaves the job and the configuration alone when there are no renewal jobs") {
@@ -202,18 +203,18 @@ class RenewalSchedulerRepairTest : FunSpec({
 
 		repair()
 
-		verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any()) }
+		verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any(), any()) }
 		configFile.readText() shouldBe before
 	}
 
 	test("leaves the configuration alone and registers nothing when the job is not registered") {
 		configRepository.saveConfig(configNaming(goneProgram)).shouldBeRight()
 		val before = configFile.readText()
-		every { schedulerPort.isInstalled() } returns false
+		every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
 
 		val logged = loggedDuring { repair() }
 
-		verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any()) }
+		verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any(), any()) }
 		configFile.readText() shouldBe before
 		logged.shouldBeEmpty()
 	}
@@ -225,8 +226,8 @@ class RenewalSchedulerRepairTest : FunSpec({
 		repair(program = null)
 		repair(program = "  ")
 
-		verify(exactly = 0) { schedulerPort.isInstalled() }
-		verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any()) }
+		verify(exactly = 0) { schedulerPort.status() }
+		verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any(), any()) }
 		configFile.readText() shouldBe before
 	}
 
@@ -235,15 +236,16 @@ class RenewalSchedulerRepairTest : FunSpec({
 
 		repair()
 
-		verify(exactly = 0) { schedulerPort.isInstalled() }
-		verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any()) }
+		verify(exactly = 0) { schedulerPort.status() }
+		verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any(), any()) }
 		configFile.readText() shouldBe "{ \"schedulerConfig\": "
 	}
 
 	test("logs a job it could not register again, and leaves the configuration as it was") {
 		configRepository.saveConfig(configNaming(goneProgram)).shouldBeRight()
 		val before = configFile.readText()
-		every { schedulerPort.install(any(), any(), any(), any()) } throws IllegalStateException("schtasks refused")
+		every { schedulerPort.install(any(), any(), any(), any(), any()) } throws
+			IllegalStateException("schtasks refused")
 
 		val logged = loggedDuring { repair() }
 
@@ -254,11 +256,11 @@ class RenewalSchedulerRepairTest : FunSpec({
 	test("logs a failure to ask whether the job is registered, and registers nothing") {
 		configRepository.saveConfig(configNaming(goneProgram)).shouldBeRight()
 		val before = configFile.readText()
-		every { schedulerPort.isInstalled() } throws IllegalStateException("no systemd user instance")
+		every { schedulerPort.status() } throws IllegalStateException("no systemd user instance")
 
 		val logged = loggedDuring { repair() }
 
-		verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any()) }
+		verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any(), any()) }
 		configFile.readText() shouldBe before
 		logged shouldContainExactly listOf(Level.WARN to notRegisteredAgain())
 	}
@@ -271,7 +273,7 @@ class RenewalSchedulerRepairTest : FunSpec({
 
 		val logged = loggedDuring { repair(repository = repository) }
 
-		verify(exactly = 1) { schedulerPort.install(runningProgram, 5, 30, logFile) }
+		verify(exactly = 1) { schedulerPort.install(runningProgram, 5, 30, logFile, false) }
 		logged shouldContainExactly listOf(
 			Level.INFO to registeredAgain(),
 			Level.WARN to "Could not save $runningProgram as the program of the daily renewal job: ${failure.message}",
@@ -287,7 +289,7 @@ class RenewalSchedulerRepairTest : FunSpec({
 
 		val logged = loggedDuring { repair(repository = repository) }
 
-		verify(exactly = 1) { schedulerPort.install(runningProgram, 5, 30, logFile) }
+		verify(exactly = 1) { schedulerPort.install(runningProgram, 5, 30, logFile, false) }
 		coVerify(exactly = 0) { repository.saveConfig(any()) }
 		logged shouldContainExactly listOf(
 			Level.INFO to registeredAgain(),

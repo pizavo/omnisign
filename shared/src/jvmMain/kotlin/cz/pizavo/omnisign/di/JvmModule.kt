@@ -179,7 +179,7 @@ val jvmRepositoryModule = module {
 	single<OsSchedulerService> {
 		val os = System.getProperty("os.name", "").lowercase()
 		when {
-			os.contains("win") -> WindowsTaskSchedulerService()
+			os.contains("win") -> WindowsTaskSchedulerService(startProcess = ProcessBuilder::start)
 			os.contains("mac") -> LaunchdSchedulerService(startProcess = ProcessBuilder::start)
 			else -> SystemdSchedulerService(startProcess = ProcessBuilder::start)
 		}

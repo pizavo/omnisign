@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.service
 
+import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
@@ -183,7 +184,7 @@ class SystemdSchedulerServiceTest : FunSpec({
 		val home = tempdir().toPath()
 		val systemd = serviceIn(home)
 
-		systemd.install(exe, 3, 30, "$home/state/stale-segment/../omnisign/renew.log")
+		systemd.install(exe, 3, 30, "$home/state/stale-segment/../omnisign/renew.log", switchOn = false)
 
 		val logFile = home / "state" / "omnisign" / "renew.log"
 		logFile.exists().shouldBeTrue()
@@ -201,14 +202,14 @@ class SystemdSchedulerServiceTest : FunSpec({
 				"--user enable omnisign-renewal.timer",
 				"--user start omnisign-renewal.timer",
 			)
-		systemd.isInstalled().shouldBeTrue()
+		systemd.status() shouldBe SchedulerStatus.INSTALLED
 	}
 
 	test("install keeps what an existing log file holds") {
 		val home = tempdir().toPath()
 		val logFile = (home / "renew.log").apply { writeText("previous run\n") }
 
-		serviceIn(home).install(exe, 2, 0, logFile.toString())
+		serviceIn(home).install(exe, 2, 0, logFile.toString(), switchOn = false)
 
 		logFile.readText() shouldBe "previous run\n"
 	}
@@ -217,7 +218,7 @@ class SystemdSchedulerServiceTest : FunSpec({
 		val home = tempdir().toPath()
 		val logFile = home / "renewal logs" / "renew.log"
 
-		serviceIn(home).install(exe, 2, 0, logFile.toString())
+		serviceIn(home).install(exe, 2, 0, logFile.toString(), switchOn = false)
 
 		logFile.exists().shouldBeTrue()
 		(home / ".config" / "systemd" / "user" / "omnisign-renewal.service").readText() shouldContain
@@ -232,11 +233,11 @@ class SystemdSchedulerServiceTest : FunSpec({
 			systemctl = answering("systemctl", home / "bin", home / "calls.txt", "ActiveState=inactive", 0),
 			loginctl = (home / "no-loginctl").toString(),
 		)
-		systemd.install(exe, 2, 0, null)
+		systemd.install(exe, 2, 0, null, switchOn = false)
 
 		systemd.uninstall()
 
-		systemd.isInstalled().shouldBeFalse()
+		systemd.status() shouldBe SchedulerStatus.NOT_INSTALLED
 		(home / ".config" / "systemd" / "user").listDirectoryEntries().shouldBeEmpty()
 		recorded(home / "calls.txt").takeLast(4) shouldContainExactly listOf(
 			"--user stop omnisign-renewal.timer",
@@ -250,7 +251,7 @@ class SystemdSchedulerServiceTest : FunSpec({
 		val home = tempdir().toPath()
 
 		val error = shouldThrow<IllegalArgumentException> {
-			serviceIn(home).install(exe, 2, 0, "build/relative-renewal-log/renew.log")
+			serviceIn(home).install(exe, 2, 0, "build/relative-renewal-log/renew.log", switchOn = false)
 		}
 
 		error.message shouldContain "must be an absolute path"
@@ -264,7 +265,7 @@ class SystemdSchedulerServiceTest : FunSpec({
 		val systemd = serviceIn(home)
 
 		listOf("$home/renew\n.log", "$home/renew\u007F.log", "$home/renew.log ", "$home/renew.log\\").forEach { path ->
-			shouldThrow<IllegalArgumentException> { systemd.install(exe, 2, 0, path) }
+			shouldThrow<IllegalArgumentException> { systemd.install(exe, 2, 0, path, switchOn = false) }
 				.message shouldContain "A systemd unit cannot hold a renewal log file path"
 		}
 
@@ -276,7 +277,9 @@ class SystemdSchedulerServiceTest : FunSpec({
 		val home = tempdir().toPath()
 		val blocker = (home / "logs").apply { writeText("not a folder") }
 
-		val error = shouldThrow<IllegalArgumentException> { serviceIn(home).install(exe, 2, 0, "$blocker/renew.log") }
+		val error = shouldThrow<IllegalArgumentException> {
+			serviceIn(home).install(exe, 2, 0, "$blocker/renew.log", switchOn = false)
+		}
 
 		error.message shouldContain "cannot be written to ($blocker is not a folder)"
 		error.message shouldContain suggestedLog(home)
@@ -289,7 +292,7 @@ class SystemdSchedulerServiceTest : FunSpec({
 		val blocker = (home / "notes.txt").apply { writeText("not a folder") }
 
 		val error = shouldThrow<IllegalArgumentException> {
-			serviceIn(home).install(exe, 2, 0, "$blocker/logs/renew.log")
+			serviceIn(home).install(exe, 2, 0, "$blocker/logs/renew.log", switchOn = false)
 		}
 
 		error.message shouldContain "cannot be written to (${blocker / "logs"}"
@@ -301,7 +304,9 @@ class SystemdSchedulerServiceTest : FunSpec({
 		val home = tempdir().toPath()
 		val folder = (home / "logs").createDirectories()
 
-		val error = shouldThrow<IllegalArgumentException> { serviceIn(home).install(exe, 2, 0, folder.toString()) }
+		val error = shouldThrow<IllegalArgumentException> {
+			serviceIn(home).install(exe, 2, 0, folder.toString(), switchOn = false)
+		}
 
 		error.message shouldContain "The renewal log file $folder cannot be written to"
 		recorded(home / "calls.txt").shouldBeEmpty()
@@ -314,7 +319,9 @@ class SystemdSchedulerServiceTest : FunSpec({
 		val logFile = (home / "renew.log").apply { writeText("previous run\n") }
 		logFile.toFile().setWritable(false)
 		try {
-			val error = shouldThrow<IllegalArgumentException> { serviceIn(home).install(exe, 2, 0, logFile.toString()) }
+			val error = shouldThrow<IllegalArgumentException> {
+				serviceIn(home).install(exe, 2, 0, logFile.toString(), switchOn = false)
+			}
 
 			error.message shouldContain "cannot be written to (permission denied)"
 			logFile.readText() shouldBe "previous run\n"
@@ -332,7 +339,7 @@ class SystemdSchedulerServiceTest : FunSpec({
 		folder.setPosixFilePermissions(PosixFilePermissions.fromString("r-xr-xr-x"))
 		try {
 			val error = shouldThrow<IllegalArgumentException> {
-				serviceIn(home).install(exe, 2, 0, "$folder/omnisign-renew.log")
+				serviceIn(home).install(exe, 2, 0, "$folder/omnisign-renew.log", switchOn = false)
 			}
 
 			error.message shouldContain "cannot be written to (permission denied)"
@@ -346,7 +353,7 @@ class SystemdSchedulerServiceTest : FunSpec({
 		val home = tempdir().toPath()
 
 		val error = shouldThrow<IllegalStateException> {
-			serviceIn(home, exitCode = 1).install(exe, 2, 0, "$home/state/stale-segment/../renew.log")
+			serviceIn(home, exitCode = 1).install(exe, 2, 0, "$home/state/stale-segment/../renew.log", switchOn = false)
 		}
 
 		val logFile = home / "state" / "renew.log"
@@ -361,7 +368,9 @@ class SystemdSchedulerServiceTest : FunSpec({
 	test("install refuses an executable path systemd cannot run before it writes a unit") {
 		val home = tempdir().toPath()
 
-		shouldThrow<IllegalArgumentException> { serviceIn(home).install("/opt/jan's apps/omnisign", 2, 0, null) }
+		shouldThrow<IllegalArgumentException> {
+			serviceIn(home).install("/opt/jan's apps/omnisign", 2, 0, null, switchOn = false)
+		}
 			.message shouldContain "systemd cannot run OmniSign from a path"
 
 		recorded(home / "calls.txt") shouldContainExactly listOf("--user show-environment")
@@ -372,20 +381,20 @@ class SystemdSchedulerServiceTest : FunSpec({
 		val home = tempdir().toPath()
 
 		val error = shouldThrow<IllegalStateException> {
-			serviceIn(home, exitCode = 1).install("/opt/jan's apps/omnisign", 2, 0, null)
+			serviceIn(home, exitCode = 1).install("/opt/jan's apps/omnisign", 2, 0, null, switchOn = false)
 		}
 
 		error.message shouldContain "0 2 * * * '/opt/jan'\\''s apps/omnisign' renew"
 	}
 
-	test("isInstalled asks systemctl about the timer, and is false when systemctl answers that systemd has none") {
+	test("status asks systemctl about the timer, and is not installed when systemctl answers that systemd has none") {
 		val home = tempdir().toPath()
-		serviceIn(home).install(exe, 2, 0, null)
+		serviceIn(home).install(exe, 2, 0, null, switchOn = false)
 		val calls = home / "asked.txt"
 		val systemctl = answering("systemctl", home / "answering", calls, "LoadState=not-found", 0)
 
 		SystemdSchedulerService(ProcessBuilder::start, userHome = home, systemctl = systemctl)
-			.isInstalled().shouldBeFalse()
+			.status() shouldBe SchedulerStatus.NOT_INSTALLED
 
 		recorded(calls) shouldContainExactly
 			listOf("--user show omnisign-renewal.timer --property=LoadState --property=UnitFileState")
@@ -451,9 +460,9 @@ class SystemdSchedulerServiceTest : FunSpec({
 		)
 
 		systemd.needsLingering().shouldBeFalse()
-		systemd.install(exe, 2, 0, null)
+		systemd.install(exe, 2, 0, null, switchOn = false)
 
 		recorded(home / "calls.txt").last() shouldBe "--user start omnisign-renewal.timer"
-		systemd.isInstalled().shouldBeTrue()
+		systemd.status() shouldBe SchedulerStatus.INSTALLED
 	}
 })
