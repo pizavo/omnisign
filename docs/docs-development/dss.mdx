@@ -50,11 +50,15 @@ file, and PDFBox repairs a damaged one silently. `DocumentInputErrorDetector` th
 - Before the key or the timestamp server is asked, `RepairedDocumentParser` tells whether the document
   would lose something. That is so when the file has a state that no cross-reference PDFBox goes by
   leads to, when PDFBox found none and so missed the encryption or the last catalog, and when an object
-  that no cross-reference lists would have to share its number with a new one.
+  that no cross-reference lists would have to share its number with a new one. If all of that is in
+  order, `TrialSignature` has PDFBox add a signature without a value to a copy in memory, and the copy
+  is compared with the original as below. PDFBox writes the catalog, the form and a page anew when it
+  adds a signature or a timestamp, and drops what it does not understand.
 - Afterwards `UpdateComparison` compares the result with the original, object by object. It does not
   read one that is where it was. One that the update wrote anew has to have all its entries still, apart
   from the few DSS and PDFBox set anew. When you make DSS set another entry of such an object, add it to
-  that list.
+  that list. An item of an array that is empty or refers to nothing does not count, since sound
+  documents have such items and PDFBox leaves them out of the annotations of a page.
 
 The comparison sees the original as PDFBox does, so only the first look tells of what PDFBox misses.
 

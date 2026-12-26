@@ -5,6 +5,7 @@ import cz.pizavo.omnisign.data.pdf.DocumentOutline
 import cz.pizavo.omnisign.data.pdf.ObjectMeter
 import cz.pizavo.omnisign.data.pdf.PdfText
 import cz.pizavo.omnisign.data.pdf.RepairedDocumentParser
+import cz.pizavo.omnisign.data.pdf.TrialSignature
 import cz.pizavo.omnisign.data.pdf.UnlistedObjects
 import cz.pizavo.omnisign.data.pdf.UnpackingBudget
 import cz.pizavo.omnisign.data.pdf.UpdateComparison
@@ -135,8 +136,9 @@ class DocumentInputErrorDetector {
 
 	/**
 	 * Whether the PDF [bytes] is damaged in such a way that it opens, but would lose something of what it has once
-	 * signing or extending appends to it: pages, attachments, earlier signatures or its encryption (see
-	 * [RepairedDocumentParser]). Ask before anything is spent on such an operation, and [keepsAll] once it is done.
+	 * signing or extending appends to it: pages, attachments, earlier signatures or its encryption. That is so when
+	 * PDFBox misses something of it ([RepairedDocumentParser]), or drops something when it adds a signature
+	 * ([TrialSignature]). Ask before anything is spent on such an operation, and [keepsAll] once it is done.
 	 *
 	 * It is `false` for a document that cannot be opened at all. The operation then fails, and [isEncrypted] and
 	 * [isDamaged] tell why.
@@ -148,12 +150,15 @@ class DocumentInputErrorDetector {
 	}
 
 	/**
-	 * Whether the PDF [bytes], which shows no signature, holds one all the same, because it is damaged in the way that
-	 * [losesObjectsInUpdate] tells of. The value of a signature is never packed, so its text tells that there is one.
+	 * Whether the PDF [bytes], which shows no signature, holds one all the same, because PDFBox misses something of it
+	 * ([RepairedDocumentParser]). The value of a signature is never packed, so its text tells that there is one.
+	 *
+	 * @throws InvalidPasswordException when the document needs a password to be opened.
 	 */
 	fun hidesSignature(bytes: ByteArray): Boolean {
 		val text = PdfText(bytes)
-		return (0 until text.size).any { text.has(BYTE_RANGE, it) } && losesObjectsInUpdate(bytes)
+		return (0 until text.size).any { text.has(BYTE_RANGE, it) } &&
+			shownOutline(bytes, unlistedObjectsIn(bytes)).losesObjectsInUpdate
 	}
 
 	/**
@@ -169,13 +174,23 @@ class DocumentInputErrorDetector {
 	 */
 	internal fun outline(bytes: ByteArray): DocumentOutline {
 		val unlisted = unlistedObjectsIn(bytes)
-		return try {
-			RepairedDocumentParser(bytes, unlisted).outline()
-		} catch (e: PdfBoxInvalidPasswordException) {
-			throw InvalidPasswordException("Encrypted document : ${e.message}")
-		} catch (_: IOException) {
-			DocumentOutline(losesObjectsInUpdate = false, isSigned = false, mayForbidSignature = false)
-		}
+		val outline = shownOutline(bytes, unlisted)
+		if (outline.losesObjectsInUpdate) return outline
+		val signed = TrialSignature(bytes).signed() ?: return outline
+		return outline.copy(losesObjectsInUpdate = !hasAllOf(bytes, signed, unlisted))
+	}
+
+	/**
+	 * What reading the PDF [bytes] tells of it, whose [unlisted] objects are known, or nothing if it does not open.
+	 *
+	 * @throws InvalidPasswordException when it needs a password to be opened, as [outline] says.
+	 */
+	private fun shownOutline(bytes: ByteArray, unlisted: UnlistedObjects): DocumentOutline = try {
+		RepairedDocumentParser(bytes, unlisted).outline()
+	} catch (e: PdfBoxInvalidPasswordException) {
+		throw InvalidPasswordException("Encrypted document : ${e.message}")
+	} catch (_: IOException) {
+		DocumentOutline(losesObjectsInUpdate = false, isSigned = false, mayForbidSignature = false)
 	}
 
 	/**
@@ -189,15 +204,18 @@ class DocumentInputErrorDetector {
 		if (Arrays.mismatch(original, changed) in original.indices) return false
 		val unlisted = unlistedObjectsIn(original)
 		UnpackingBudget.current?.countObjects(InMemoryDocument(changed))
-		return try {
-			PDFParser(WorkCheckingBytes(original)).parse().use { before ->
-				PDFParser(WorkCheckingBytes(changed)).parse().use { after ->
-					UpdateComparison(before.document, after.document, unlisted.found).keepsAll()
-				}
+		return hasAllOf(original, changed, unlisted)
+	}
+
+	/** Whether [changed] opens and has all of [original], whose [unlisted] objects are known ([UpdateComparison]). */
+	private fun hasAllOf(original: ByteArray, changed: ByteArray, unlisted: UnlistedObjects): Boolean = try {
+		PDFParser(WorkCheckingBytes(original)).parse().use { before ->
+			PDFParser(WorkCheckingBytes(changed)).parse().use { after ->
+				UpdateComparison(before.document, after.document, unlisted.found).keepsAll()
 			}
-		} catch (_: IOException) {
-			false
 		}
+	} catch (_: IOException) {
+		false
 	}
 
 	/** The objects that the PDF [bytes] refers to, but that no cross-reference lists ([CountingParser]). */

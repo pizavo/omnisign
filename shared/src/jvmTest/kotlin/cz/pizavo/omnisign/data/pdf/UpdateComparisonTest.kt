@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.data.pdf
 
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.inspectors.forAll
 import io.kotest.matchers.shouldBe
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.cos.COSObjectKey
@@ -103,6 +104,44 @@ class UpdateComparisonTest : FunSpec({
 	).forEach { (what, after) ->
 		test("an update with $what loses a part of a document") {
 			keepsAll(after) shouldBe false
+		}
+	}
+
+	/** Whether an update that makes [new] of the object 5 keeps all of a document in which it is [old]. */
+	fun keepsAll(old: String, new: String): Boolean {
+		val before = HandwrittenPdf(
+			1 to "<</Type/Catalog/Pages 2 0 R/Extensions 8 0 R>>", 5 to old, 6 to "<</T(a)>>", 7 to "<</T(b)>>",
+			8 to "<</ADBE<</ExtensionLevel 3>>>>",
+		).plain()
+		val update = "5 0 obj\n$new\nendobj\n8 0 obj\n<</ADBE[<</ExtensionLevel 3>><</ExtensionLevel 8>>]>>\nendobj\n"
+		return keepsAll(HandwrittenPdf.rewritten(before + update.encodeToByteArray(), emptySet()), before)
+	}
+
+	mapOf(
+		"[null 1 99 0 R 2 null]" to (
+			listOf("[1 2]", "[1 null 2]", "[null 1 99 0 R 2 null]", "[98 0 R 1 2 3]", "[null null 1 2]") to
+				listOf("[2 1]", "[1]", "[1 3 2]", "[3 1 2]", "[]", "null", "[99 0 R null]", "<<>>")
+		),
+		"[6 0 R 99 0 R 7 0 R]" to (
+			listOf("[6 0 R 7 0 R]", "[6 0 R 99 0 R 7 0 R]", "[<</T(a)>> 7 0 R 6 0 R]") to
+				listOf("[7 0 R 6 0 R]", "[7 0 R]", "[6 0 R 99 0 R]")
+		),
+		"[null 99 0 R]" to (listOf("[]", "[null]", "[1]") to listOf("null", "<<>>")),
+		"<</Annots[1 6 0 R[7 0 R]null 7 0 R]>>" to (
+			listOf("<</Annots[6 0 R 7 0 R]>>", "<</Annots[(a)6 0 R 7 0 R <<>>]>>") to
+				listOf("<</Annots[1 6 0 R]>>", "<</Annots[7 0 R 6 0 R]>>", "<</Annots 6 0 R>>", "<<>>")
+		),
+		"<</Annots<</T(a)>>/Fields(a)>>" to (listOf("<</Annots[6 0 R]/Fields[]>>", "<<>>") to emptyList()),
+		"<</Fields[1 6 0 R null(a)]>>" to (
+			listOf("<</Fields[1 6 0 R(a)7 0 R]>>") to
+				listOf("<</Fields[6 0 R(a)]>>", "<</Fields[1 6 0 R]>>", "<</Fields 6 0 R>>")
+		),
+	).forEach { (old, updates) ->
+		val (kept, lost) = updates
+
+		test("what counts of $old is there or not, whatever PDFBox drops of it that counts for nothing") {
+			kept.forAll { keepsAll(old, it) shouldBe true }
+			lost.forAll { keepsAll(old, it) shouldBe false }
 		}
 	}
 

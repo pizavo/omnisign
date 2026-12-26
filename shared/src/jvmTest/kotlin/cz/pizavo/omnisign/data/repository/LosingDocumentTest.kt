@@ -26,6 +26,13 @@ import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.spyk
 import org.apache.pdfbox.Loader
+import org.apache.pdfbox.cos.COSArray
+import org.apache.pdfbox.cos.COSBase
+import org.apache.pdfbox.cos.COSDictionary
+import org.apache.pdfbox.cos.COSInteger
+import org.apache.pdfbox.cos.COSName
+import org.apache.pdfbox.cos.COSNull
+import org.apache.pdfbox.cos.COSString
 import org.apache.pdfbox.pdfwriter.compress.CompressParameters
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDDocumentNameDictionary
@@ -38,6 +45,7 @@ import org.apache.pdfbox.pdmodel.encryption.AccessPermission
 import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import org.apache.pdfbox.pdmodel.font.PDType1Font
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationText
 import org.apache.pdfbox.text.PDFTextStripper
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -94,7 +102,8 @@ class LosingDocumentTest : FunSpec({
 		}
 		val signatures = document.signatureDictionaries
 			.map { "${it.byteRange.toList()} ${it.contents.toHexString()}" }
-		listOf(texts, files, signatures, listOf("encrypted: ${document.isEncrypted}")).flatten()
+		val notes = document.pages.flatMap { it.annotations }.filterIsInstance<PDAnnotationText>().map { it.contents }
+		listOf(texts, files, signatures, notes, listOf("encrypted: ${document.isEncrypted}")).flatten()
 	}
 
 	/** This document with [change] made to its text, each byte of which is one character. */
@@ -129,6 +138,18 @@ class LosingDocumentTest : FunSpec({
 			}
 			"$text$added${listed}startxref\n$place\n%%EOF\n"
 		}
+
+	/** This document with [change] made to its objects. */
+	fun ByteArray.with(change: PDDocument.() -> Unit): ByteArray =
+		Loader.loadPDF(this).apply(change).written()
+
+	/** This document with [items] as the annotations of its first page. */
+	fun ByteArray.annotated(vararg items: COSBase): ByteArray = with {
+		getPage(0).cosObject.setItem(COSName.ANNOTS, COSArray().apply { items.forEach(::add) })
+	}
+
+	/** A note with [text] that can stand among the annotations of a page. */
+	fun note(text: String): COSBase = PDAnnotationText().apply { contents = text }.cosObject
 
 	/** This document without the last [count] rows of its last cross-reference table. */
 	fun ByteArray.withoutLastRows(count: Int): ByteArray = changed { text ->
@@ -272,6 +293,19 @@ class LosingDocumentTest : FunSpec({
 		}
 	}
 
+	test("a document of which PDFBox would drop a part is refused before anything is spent on it") {
+		val document = plain.with {
+			documentCatalog.cosObject.setItem(COSName.ACRO_FORM, COSArray().apply { add(COSString("a form")) })
+		}
+
+		spendingNothing {
+			SignatureLevel.entries.forAll { level ->
+				sign(document, level = level).shouldBeLeft() shouldBe SigningError.breaksWhenChanged()
+			}
+		}
+		sign(document, detector = unaware).shouldBeLeft() shouldBe SigningError.breaksWhenChanged()
+	}
+
 	damaged.forEach { (name, expected) ->
 		val (status, documentWithIt) = expected
 
@@ -346,6 +380,27 @@ class LosingDocumentTest : FunSpec({
 		"an update by another program" to plain.updated(plain.start()),
 		"an update by another program that names a place near the right one" to
 			plain.updated(plain.start() + 3, asStream = true),
+		"an empty entry in front of a note" to plain.annotated(COSNull.NULL, note("One"), COSNull.NULL, note("Two")),
+		"a reference to an object that does not exist in front of a note" to
+			plain.annotated(COSString("AAAA"), note("One")).changed { it.replace("(AAAA)", "99 0 R") },
+		"something else than annotations among its notes" to
+			plain.annotated(COSInteger.ONE, note("One"), COSArray(), note("Two")),
+		"something else than a list for its annotations and its fields" to plain.with {
+			getPage(1).cosObject.setItem(COSName.ANNOTS, COSDictionary())
+			getPage(0).cosObject.setItem(COSName.ANNOTS, COSInteger.ONE)
+			documentCatalog.cosObject.setItem(
+				COSName.ACRO_FORM, COSDictionary().apply { setItem(COSName.FIELDS, COSDictionary()) },
+			)
+		},
+		"extensions in an object of its own" to plain.with {
+			val adobe = COSDictionary().apply {
+				setItem(COSName.getPDFName("BaseVersion"), COSName.getPDFName("1.7"))
+				setInt(COSName.getPDFName("ExtensionLevel"), 3)
+			}
+			documentCatalog.cosObject.setItem(
+				COSName.getPDFName("Extensions"), COSDictionary().apply { setItem(COSName.getPDFName("ADBE"), adobe) },
+			)
+		}.changed { it.replaceFirst(Regex("%PDF-1\\.\\d"), "%PDF-1.7") },
 		"an update that attaches a PDF without packing it" to plain.updated(
 			plain.start(),
 			content = "<</Length ${plain.size}>>stream\n${plain.toString(Charsets.ISO_8859_1)}\nendstream",
@@ -367,6 +422,9 @@ class LosingDocumentTest : FunSpec({
 
 	mapOf<String, suspend () -> ByteArray>(
 		"whose places are a few bytes off" to { plain.withOffsetsOff().signedBy(first) },
+		"with an empty entry in front of its notes" to {
+			plain.annotated(COSNull.NULL, note("One")).signedBy(first)
+		},
 		"that another program has updated between and after its signatures" to {
 			val older = plain.signedBy(first)
 			val signedTwice = older.updated(older.start()).signedBy(second)
