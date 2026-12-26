@@ -242,10 +242,10 @@ class SigningPipelineE2ETest : FunSpec({
 		CertificateVerifierResult(trustAndRevocationVerifier())
 	}
 	every { dssServiceFactory.buildExtendCertificateVerifier(any(), any(), any()) } answers {
-		CertificateVerifierResult(extendVerifier(arg<() -> StatusAlert>(2)()))
+		CertificateVerifierResult(extendVerifier(arg<() -> StatusAlert>(2)()).withFactoryTrust(secondArg()))
 	}
 	every { dssServiceFactory.buildLevelInspectionVerifier(any(), any()) } answers {
-		CertificateVerifierResult(inspectionVerifier())
+		CertificateVerifierResult(inspectionVerifier().withFactoryTrust(secondArg()))
 	}
 	every { dssServiceFactory.buildTspSource(any()) } answers {
 		OnlineTSPSource(firstArg<TimestampServerConfig>().url).apply { setDataLoader(TimestampDataLoader()) }
@@ -630,10 +630,10 @@ class SigningPipelineE2ETest : FunSpec({
 		val factory = mockk<DssServiceFactory>(relaxed = true)
 		every { factory.buildPdfObjectFactory() } returns PdfBoxNativeObjectFactory()
 		every { factory.buildExtendCertificateVerifier(any(), any(), any()) } answers {
-			CertificateVerifierResult(extendVerifier(arg<() -> StatusAlert>(2)()))
+			CertificateVerifierResult(extendVerifier(arg<() -> StatusAlert>(2)()).withFactoryTrust(secondArg()))
 		}
 		every { factory.buildLevelInspectionVerifier(any(), any()) } answers {
-			CertificateVerifierResult(inspectionVerifier())
+			CertificateVerifierResult(inspectionVerifier().withFactoryTrust(secondArg()))
 		}
 		every { factory.buildTspSource(any()) } returns mockk<OnlineTSPSource>(relaxed = true) {
 			every { getTimeStampResponse(any(), any()) } throws failure

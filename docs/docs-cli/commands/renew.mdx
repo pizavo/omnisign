@@ -63,6 +63,13 @@ by adding a signature and letting its certificate expire. The run says so once t
 that finds something to add looks again whether the timestamp can be checked. None of this applies when
 the configuration [allows expired certificates](sign#expired-certificates).
 
+A signature is passed over as well when its certificate, or that of a server that timestamped it, leads
+to **no trusted certificate**. No revocation data is looked for then, so the signature cannot reach
+B-LT. Such a signature is not lost for good: once you trust the authority behind that certificate, or
+once a certificate missing in between can be downloaded, the next run archives the signature with the
+others. No signature is passed over for this while a trusted list could not be loaded, and a document
+with no other signature to renew is reported as an error that names the signer.
+
 A document in which no other signature is left to save is terminal: one that holds nothing but lost
 signatures and ones that do not verify, or whose signatures all expired without ever having had a
 timestamp. The report names the signers whose certificates have expired and the day the first one did.
@@ -208,20 +215,41 @@ The output must also still hold everything the original does: its pages, its att
 signatures and its encryption. A damaged file that would lose something is reported as an error and
 stays as it was. Put an undamaged copy in its place.
 
-A document below B-LT that would still lack revocation data a later run may obtain is found out before
-the timestamp server is called. A revocation list or an OCSP responder that gives no usable answer
-therefore costs no timestamps, however often the job runs, and the error names the signer:
+A document that would not be kept is found out before the timestamp server is called, as each step is
+first tried without it. A revocation list or an OCSP responder that gives no usable answer, for a
+signer or for the server that made a timestamp in the document, therefore costs no timestamps, however
+often the job runs, and the error names the signer:
 
 ```
-[ERROR] /archive/a.pdf — The revocation data that the signature of Jane Doe needs cannot be obtained at
-        the moment, so no timestamp was requested and the document was left as it was. Check that this
-        computer can reach the addresses of the revocation list and the OCSP responder named in the
-        certificate, and that the certificate authority still answers there
+[ERROR] /archive/a.pdf — The revocation data that the signature of Jane Doe needs, for its certificate
+        or for that of a timestamp on it, cannot be obtained at the moment, so no timestamp was
+        requested and the document was left as it was. Check that revocation checking is switched on,
+        that this computer can reach the addresses of the revocation lists and the OCSP responders named
+        in the certificates, and that the certificate authorities still answer there
 ```
 
-An archived signature does not cause this. Its archival timestamp sealed the data it has, and `renew`
-looks for no other, also when validation has doubts about that data, so a signature added to the
-document later is archived all the same.
+An archived signature does not cause this as long as its archival timestamp can be checked. That
+timestamp sealed the data the signature has, and `renew` looks for no other, also when validation has
+doubts about that data, so a signature added to the document later is archived all the same. The
+certificate of the server that made that timestamp does need revocation data, though: without it, a
+further timestamp would leave the signature at B-T, so the document waits for the data as well.
+
+The certificate of the timestamp server that is to be called is an exception, as only a timestamp by
+the server shows it. When a signature has no timestamp yet (B-B), that certificate has to be trusted,
+and revocation data for it has to be there, or the document reaches no more than B-T. The first
+document that fails for this reason does cost two timestamps. `renew` then remembers the server's
+certificate for a week and looks for its data before it calls the server for such a document again:
+
+```
+[ERROR] /archive/b.pdf — The certificate of the timestamp server, issued to Example TSA, leads to no
+        trusted certificate, or its revocation data cannot be obtained at the moment. A document with a
+        signature that has no timestamp yet cannot be archived then, so no timestamp was requested and
+        the document was left as it was. If you trust the certificate authority behind the server, add
+        its certificate to the trusted ones, or use another timestamp server
+```
+
+A document in which the certificate of a signer or of a timestamp expires within that week is tried all
+the same, in case the server uses another certificate by now.
 
 Terminal files are counted separately from errors, and do not make a run unsuccessful. Nothing
 failed, and treating them as failures would leave the run permanently reporting itself as broken over

@@ -191,16 +191,21 @@ for a timestamp.
 
 A signature whose certificate has expired stops DSS too, unless a timestamp it accepts shows that the
 signature existed before. Whether it accepts one takes the revocation data of the timestamp server, so
-the document alone does not tell. The renewal assessment therefore tries the extension without a
-timestamp, with an `UnprovenSignatureCollector` in the place of the alert on expired certificates, and
-gives the signatures it collects up when the document has another one to save. A signature at B-B needs
-no such trial, as it has no timestamp at all: once its certificate has expired, it is given up in the
-same way (`signaturesBarringExtension`). An extension still timestamps the document for its sake before
-it does anything else, which would seal revocation data that is to be refreshed, so the assessment of
-such a document sets `sealsRefresh`, and the step goes to B-LTA at once. `RenewBatchUseCase` hands the
-identifiers of all lost signatures on in `ArchivingParameters.lostSignatures`, and `passOver` treats
-them like broken ones. An extension that a user asks for has none, so it is refused as before and says
-why.
+the document alone does not tell. The renewal assessment therefore tries the extension in memory, as
+described below, with an `UnprovenSignatureCollector` in the place of the alert on expired
+certificates, and gives the signatures it collects up when the document has another one to save. A
+signature at B-B needs no such trial, as it has no timestamp at all: once its certificate has expired,
+it is given up in the same way (`signaturesBarringExtension`). An extension still timestamps the
+document for its sake before it does anything else, which would seal revocation data that is to be
+refreshed, so the assessment of such a document sets `sealsRefresh`, and the step goes to B-LTA at
+once. `RenewBatchUseCase` hands the identifiers of all lost signatures on in
+`ArchivingParameters.lostSignatures`, and `passOver` treats them like broken ones. An extension that a
+user asks for has none, so it is refused as before and says why.
+
+DSS asks for no revocation data in a chain that leads to no trusted certificate, so a signature with
+such a chain, or with a timestamp by such a server, cannot reach B-LT. The assessment gives it up
+beside another one too (`leadsToNoTrust`, `LostSignature.isUntrusted`), unless a trusted list could not
+be loaded, and does not cache that verdict, as the user may trust the authority later.
 
 Signing suppresses the two revocation alerts because they fire in the verifier's pre-extension check,
 before the PAdES extension embeds CRL/OCSP data — on a signing operation that reaches B-LT or B-LTA
@@ -284,12 +289,22 @@ archive timestamp still carries the document's proof forward. Data missing only 
 a signature that was at B-LTA before is no reason to leave the original either, and counts as
 `missingDataUnobtainable`: its archive timestamp sealed what there is, and no run looks for more.
 
-To bring a document up to B-LT, `RenewBatchUseCase` sets `ArchivingParameters.stopsForMissingData`. The
-extension then tries itself in memory first, up to B-LT and without a timestamp, and ends with
-`ArchivingError.revocationDataAwaited` when the result would lack data that may be had later, so a run
-that would not keep the document asks for no timestamp. A document that has to be timestamped before
-anything else cannot be tried like that. It is validated with the same sources instead, which tells
-whether the signers' own chains lack data, but not whether the timestamp server's does.
+**A renewal tries an extension first.** It must not pay for timestamps in a document it does not keep,
+so `RenewBatchUseCase` hands the reason for its step on in `ArchivingParameters.renewalReason`. The
+extension to B-LTA then runs in memory first (`rehearse`), with the real sources of revocation data and
+the timestamps of `StandInTimestampServer`, which signs them with a key made for this process and is
+trusted by that trial alone. `Extension.refusalFor` judges the result by the rule the renewal run
+applies to the real one. When that would not be kept, the extension ends before it asks for a
+timestamp, with `ArchivingError.revocationDataAwaited` for data that may be had later or
+`ArchivingError.chainUntrusted` for a chain that leads nowhere.
+
+The certificate of the configured timestamp server stays unknown until the server has made a timestamp.
+A B-B signature needs data for it, as the archive timestamp seals the timestamp before. When the real
+result is refused after all, the certificates of the last timestamp go into the `RenewalCheckCache`
+(`keepDoubtedServer`), in `renewal-timestamp-servers.json` under a digest of the server's URL. For a
+week, an extension of a document with a B-B signature then has DSS's `SignatureValidationContext` look
+for the data of those certificates first, and ends with `ArchivingError.timestampServerDoubted` when it
+is still missing.
 
 `ArchivingResult.newSignatureLevel` is the level the output **actually reached**, not the one that
 was requested: `DssArchivingRepository` reads it back out of the produced bytes with DSS's own

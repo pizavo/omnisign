@@ -535,9 +535,16 @@ renewed for the others: OmniSign announces such a signature once, with a notific
 job's log file, which names the signer. So is a signature that does not verify, because the document
 was changed after it was made for example, or because its signing certificate is missing, so that there
 is no signer to name, and one whose certificate has expired and that never had a timestamp, or whose
-timestamp came too late or cannot be checked any more. When no signature is left to preserve, the whole
-document is reported once as one that can no longer be preserved, and the job's log file names the signer
-whose certificate has expired.
+timestamp came too late or cannot be checked any more. A signature whose certificate, or that of the
+server that timestamped it, leads to no trusted certificate is announced and passed over in the same
+way, but only until you trust the authority behind that certificate
+([trusted certificates](#trusted-certificates)): it is then archived with the others. When no signature
+is left to preserve, the whole document is reported once as one that can no longer be preserved, and
+the job's log file names the signer whose certificate has expired.
+
+A document that waits for something is reported as an error in every run, and costs no timestamps: a
+revocation list that cannot be reached, for example, or an authority you do not trust yet. The error
+names the signer.
 
 A document in a folder that OneDrive or another cloud store synchronises is renewed like any other,
 also when its data is only in the cloud, which Windows Explorer shows as a cloud beside its name.

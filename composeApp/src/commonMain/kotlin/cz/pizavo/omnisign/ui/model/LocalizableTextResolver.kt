@@ -25,6 +25,8 @@ internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.ARCHIVING_MALFORMED_PDF to Res.string.err_archiving_malformed_pdf,
 	MessageKey.ARCHIVING_REVOCATION_INFO_FAILED to Res.string.err_archiving_revocation_info_failed,
 	MessageKey.ARCHIVING_REVOCATION_DATA_AWAITED to Res.string.err_archiving_revocation_data_awaited,
+	MessageKey.ARCHIVING_CHAIN_UNTRUSTED to Res.string.err_archiving_chain_untrusted,
+	MessageKey.ARCHIVING_TIMESTAMP_SERVER_DOUBTED to Res.string.err_archiving_timestamp_server_doubted,
 	MessageKey.ARCHIVING_EXTENSION_FAILED to Res.string.err_archiving_extension_failed,
 	MessageKey.ARCHIVING_TIMESTAMP_TOO_LARGE to Res.string.err_archiving_timestamp_too_large,
 	MessageKey.ARCHIVING_FILE_NOT_FOUND to Res.string.err_archiving_file_not_found,

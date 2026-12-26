@@ -379,7 +379,7 @@ class DssArchivingRepositoryOutcomeTest : FunSpec({
 			every { inputName } returns "contract.pdf"
 			every { targetLevel } returns PADES_BASELINE_LT
 			every { lostSignatures } returns emptySet()
-			every { stopsForMissingData } returns false
+			every { renewalReason } returns null
 			every { resolvedConfig } returns config()
 		}
 

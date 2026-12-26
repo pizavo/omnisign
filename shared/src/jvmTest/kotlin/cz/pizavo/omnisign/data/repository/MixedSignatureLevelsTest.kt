@@ -826,7 +826,7 @@ class MixedSignatureLevelsTest : FunSpec({
 	}
 
 	test("an archive timestamp that is due is renewed although no revocation data can be had for a later signature") {
-		val unpublished = scene.signer("B Unpublished", LoopbackSigning.MISSING_CRL, scene.unpublishedAuthority)
+		val unpublished = scene.signer("B Unpublished", LoopbackSigning.MISSING_CRL, otherSigners)
 		val archived = archivedInTime(signers[0], withShortServer)
 		val file = fileWith(sign(archived, unpublished, PADES_BASELINE_T).outputBytes)
 		val run = renewalOf(file)
@@ -980,9 +980,9 @@ class MixedSignatureLevelsTest : FunSpec({
 				document = signedThen(first, PADES_BASELINE_B),
 			)
 
-		val unpublished = scene.signer("A Unpublished", LoopbackSigning.MISSING_CRL, scene.unpublishedAuthority)
+		val unpublished = scene.signer("A Unpublished", LoopbackSigning.MISSING_CRL, otherSigners)
 		val lost = scene.signer(
-			"A Lost", LoopbackSigning.MISSING_CRL, scene.unpublishedAuthority,
+			"A Lost", LoopbackSigning.MISSING_CRL, otherSigners,
 			validTo = Date(afterCrls.toEpochMilliseconds()),
 		)
 

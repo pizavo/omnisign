@@ -482,7 +482,7 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 	}
 
 	/** [document] with a document timestamp that [source] gives. */
-	private fun timestamped(document: ByteArray, source: TSPSource): ByteArray =
+	fun timestamped(document: ByteArray, source: TSPSource): ByteArray =
 		PAdESService(lenientVerifier()).apply {
 			setPdfObjFactory(PdfBoxNativeObjectFactory())
 			setTspSource(source)
@@ -499,9 +499,8 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 	suspend fun archiving(
 		vararg trusted: Pair<TestPki.Leaf, TrustedCertificateType>,
 		services: DssServiceFactory = factory,
+		cache: RenewalCheckCache = mockk(relaxed = true) { every { this@mockk.get(any()) } returns null },
 	): DssArchivingRepository {
-		val cache = mockk<RenewalCheckCache>(relaxed = true)
-		every { cache.get(any()) } returns null
 		return DssArchivingRepository(
 			mockk { coEvery { getCurrentConfig() } returns AppConfig() },
 			services,

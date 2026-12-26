@@ -6,6 +6,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel.PADES_BASELINE_B
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel.PADES_BASELINE_LT
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel.PADES_BASELINE_LTA
+import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel.PADES_BASELINE_T
 import cz.pizavo.omnisign.domain.model.error.ArchivingError
 import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
@@ -351,6 +352,20 @@ class LosingDocumentTest : FunSpec({
 		outcome.status shouldBe RenewFileStatus.Status.ERROR
 		outcome.message shouldBe ArchivingError.breaksWhenChanged().message
 		left shouldBe extended
+	}
+
+	test("a renewal finds out that a document would lose a part before it asks for a timestamp") {
+		val losing = spyk<DocumentInputErrorDetector>().also { every { it.keepsAll(any(), any()) } returns false }
+		listOf(PADES_BASELINE_B, PADES_BASELINE_T).forAll { level ->
+			val document = plain.signedBy(first, level)
+
+			spendingNothing {
+				val (outcome, left) = renewed(document, losing)
+				outcome.status shouldBe RenewFileStatus.Status.ERROR
+				outcome.message shouldBe ArchivingError.breaksWhenChanged().message
+				left shouldBe document
+			}
+		}
 	}
 
 	/** This document with a comment after its first line, so that every place it names is a few bytes off. */

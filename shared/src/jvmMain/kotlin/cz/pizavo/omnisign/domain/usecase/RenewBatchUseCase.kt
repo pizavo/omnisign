@@ -43,6 +43,7 @@ import cz.pizavo.omnisign.domain.model.result.RenewalRunJobSummary
 import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
 import cz.pizavo.omnisign.domain.model.result.StalenessAlert
+import cz.pizavo.omnisign.domain.model.result.obtainsData
 import cz.pizavo.omnisign.domain.model.result.renewedTag
 import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.domain.model.text.shownUrl
@@ -1041,8 +1042,7 @@ class RenewBatchUseCase(
                                 targetLevel = targetLevel,
                                 resolvedConfig = resolvedConfig,
                                 lostSignatures = assessment.lostIds(),
-                                stopsForMissingData = targetLevel == SignatureLevel.PADES_BASELINE_LTA &&
-                                    obtainsMaterial(assessment.reason),
+                                renewalReason = assessment.reason,
                             )
                         ).fold(
                             ifLeft = { error ->
@@ -1388,11 +1388,7 @@ class RenewBatchUseCase(
      * some, for that signature.
      */
     private fun obtainsMaterial(assessment: RenewalAssessment): Boolean =
-        obtainsMaterial(assessment.reason) || assessment.signaturesBelowLt.isNotEmpty()
-
-    /** Whether [reason] alone calls for a step whose purpose is to obtain revocation data. */
-    private fun obtainsMaterial(reason: RenewalReason?): Boolean =
-        reason == RenewalReason.BELOW_LT || reason == RenewalReason.LT_REFRESH_NEEDED
+        assessment.reason?.obtainsData == true || assessment.signaturesBelowLt.isNotEmpty()
 
     /**
      * Whether [result], which lacks revocation data or [fallsShort] of the level it was to bring every
@@ -1418,7 +1414,7 @@ class RenewBatchUseCase(
             after.need != RenewalNeed.NEEDED && after.need != RenewalNeed.NOT_NEEDED -> false
             fallsShort && after.unpreserved.isEmpty() -> false
             !before.unpreserved.containsAll(after.unpreserved) -> false
-            obtainsMaterial(before.reason) -> !waitsForData && after.reason != before.reason
+            before.reason?.obtainsData == true -> !waitsForData && after.reason != before.reason
             else -> !waitsForData || after.signaturesBelowLt.containsAll(before.signaturesBelowLt)
         }
     }
@@ -1436,6 +1432,11 @@ class RenewBatchUseCase(
             signature.isBroken ->
                 "cannot be preserved, as it does not verify: the document or the signature was changed after it was " +
                     "made"
+
+            signature.isUntrusted ->
+                "cannot be preserved, as its certificate, or that of a server that timestamped it, leads to no " +
+                    "trusted certificate; it will be, once you trust the certificate authority that issued it, or " +
+                    "once a certificate missing in between can be downloaded"
 
             signature.isUnproven ->
                 "cannot be preserved, as its signing certificate expired on ${signature.expiredAt} and no timestamp " +
@@ -2261,6 +2262,7 @@ class RenewBatchUseCase(
                 targetLevel = SignatureLevel.PADES_BASELINE_LTA,
                 resolvedConfig = resolvedConfig,
                 lostSignatures = refreshed.lostIds(),
+                renewalReason = refreshed.reason,
             )
         ).getOrElse { return it.left() }
 

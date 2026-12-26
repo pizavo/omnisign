@@ -210,10 +210,10 @@ class ExpiredCertificatePreservationE2ETest : FunSpec({
 		CertificateVerifierResult(verifier(alert = null))
 	}
 	every { dssServiceFactory.buildExtendCertificateVerifier(any(), any(), any()) } answers {
-		CertificateVerifierResult(verifier(arg<() -> StatusAlert>(2)()))
+		CertificateVerifierResult(verifier(arg<() -> StatusAlert>(2)()).withFactoryTrust(secondArg()))
 	}
 	every { dssServiceFactory.buildLevelInspectionVerifier(any(), any()) } answers {
-		CertificateVerifierResult(verifier(alert = null))
+		CertificateVerifierResult(verifier(alert = null).withFactoryTrust(secondArg()))
 	}
 	every { dssServiceFactory.buildTspSource(any()) } returns
 		OnlineTSPSource(tsa.url).apply { setDataLoader(TimestampDataLoader()) }
@@ -405,12 +405,13 @@ class ExpiredCertificatePreservationE2ETest : FunSpec({
 		val file = File(tmp, "terminal-list-down.pdf").also { it.writeBytes(signBaselineT()) }
 		val cache = FileRenewalCheckCache(tempdir().toPath().resolve("cache.json"))
 		val listDown = mockk<DssServiceFactory>(relaxed = true)
+		val tlWarnings = listOf(LocalizableText.Literal("A trusted list could not be downloaded"))
 		every { listDown.buildPdfObjectFactory() } returns PdfBoxNativeObjectFactory()
 		every { listDown.buildLevelInspectionVerifier(any(), any()) } answers {
-			CertificateVerifierResult(
-				verifier(alert = null),
-				tlWarnings = listOf(LocalizableText.Literal("A trusted list could not be downloaded")),
-			)
+			CertificateVerifierResult(verifier(alert = null).withFactoryTrust(secondArg()), tlWarnings)
+		}
+		every { listDown.buildExtendCertificateVerifier(any(), any(), any()) } answers {
+			CertificateVerifierResult(verifier(arg<() -> StatusAlert>(2)()).withFactoryTrust(secondArg()), tlWarnings)
 		}
 
 		cachingRepository(cache, factory = listDown).needsArchivalRenewal(file.absolutePath)

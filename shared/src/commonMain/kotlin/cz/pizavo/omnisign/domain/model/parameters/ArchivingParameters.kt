@@ -4,6 +4,7 @@ import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
+import cz.pizavo.omnisign.domain.model.result.RenewalReason
 
 /**
  * Parameters for extending an already-signed PDF to a higher PAdES level, or for renewing the
@@ -36,10 +37,11 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
  *   extension for the others nor count towards what it achieved. Empty unless a renewal extends the
  *   document: a user who asks for an extension is to learn why one of the signatures stands in its way.
  *   Ignored by the web client, which renews nothing.
- * @property stopsForMissingData Whether to end the extension, before the timestamp server is asked for anything,
- *   when the document would still lack revocation data that may be had later. A renewal does not keep such a
- *   document, and would pay for its timestamps again in every run. `false` unless a renewal extends the document:
- *   a user who asks for an extension decides about its result. Ignored by the web client, too.
+ * @property renewalReason Why a renewal extends the document. A renewal does not keep a document that still lacks
+ *   what the step for this reason was to bring, and would pay for its timestamps again in every run. So the
+ *   extension to B-LTA then ends, before the timestamp server is asked for anything, when its result would not be
+ *   kept. `null` unless a renewal extends the document: a user who asks for an extension decides about its result.
+ *   Ignored by the web client, too.
  */
 data class ArchivingParameters(
     val inputBytes: ByteArray,
@@ -50,7 +52,7 @@ data class ArchivingParameters(
     val disabledHashAlgorithms: Set<HashAlgorithm> = emptySet(),
     val disabledEncryptionAlgorithms: Set<EncryptionAlgorithm> = emptySet(),
     val lostSignatures: Set<String> = emptySet(),
-    val stopsForMissingData: Boolean = false,
+    val renewalReason: RenewalReason? = null,
 ) {
     /**
      * Structural equality that compares [inputBytes] by content rather than by reference.
@@ -66,7 +68,7 @@ data class ArchivingParameters(
                 disabledHashAlgorithms == other.disabledHashAlgorithms &&
                 disabledEncryptionAlgorithms == other.disabledEncryptionAlgorithms &&
                 lostSignatures == other.lostSignatures &&
-                stopsForMissingData == other.stopsForMissingData
+                renewalReason == other.renewalReason
     }
 
     /**
@@ -81,7 +83,7 @@ data class ArchivingParameters(
         result = 31 * result + disabledHashAlgorithms.hashCode()
         result = 31 * result + disabledEncryptionAlgorithms.hashCode()
         result = 31 * result + lostSignatures.hashCode()
-        result = 31 * result + stopsForMissingData.hashCode()
+        result = 31 * result + (renewalReason?.hashCode() ?: 0)
         return result
     }
 }

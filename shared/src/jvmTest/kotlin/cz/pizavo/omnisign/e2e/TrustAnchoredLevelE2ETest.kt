@@ -337,10 +337,10 @@ class TrustAnchoredLevelE2ETest : FunSpec({
 		CertificateVerifierResult(verifier())
 	}
 	every { dssServiceFactory.buildExtendCertificateVerifier(any(), any(), any()) } answers {
-		CertificateVerifierResult(verifier())
+		CertificateVerifierResult(verifier().withFactoryTrust(secondArg()))
 	}
 	every { dssServiceFactory.buildLevelInspectionVerifier(any(), any()) } answers {
-		CertificateVerifierResult(verifier())
+		CertificateVerifierResult(verifier().withFactoryTrust(secondArg()))
 	}
 	every { dssServiceFactory.buildTspSource(any()) } returns
 		OnlineTSPSource(tsa.url).apply { setDataLoader(TimestampDataLoader()) }
@@ -465,7 +465,9 @@ class TrustAnchoredLevelE2ETest : FunSpec({
 		val factory = mockk<DssServiceFactory>(relaxed = true)
 		every { factory.buildPdfObjectFactory() } returns PdfBoxNativeObjectFactory()
 		every { factory.buildLevelInspectionVerifier(any(), any()) } answers {
-			CertificateVerifierResult(verifier(anchored = firstArg<ResolvedConfig?>()?.profileName == "corp"))
+			CertificateVerifierResult(
+				verifier(anchored = firstArg<ResolvedConfig?>()?.profileName == "corp").withFactoryTrust(secondArg()),
+			)
 		}
 		DssArchivingRepository(
 			configRepository, factory, DssWarningSanitizer(), TspErrorDetector(),
@@ -506,10 +508,10 @@ class TrustAnchoredLevelE2ETest : FunSpec({
 		val factory = mockk<DssServiceFactory>(relaxed = true)
 		every { factory.buildPdfObjectFactory() } returns PdfBoxNativeObjectFactory()
 		every { factory.buildLevelInspectionVerifier(any(), any()) } answers {
-			CertificateVerifierResult(verifier(signerTrusted = true))
+			CertificateVerifierResult(verifier(signerTrusted = true).withFactoryTrust(secondArg()))
 		}
 		every { factory.buildExtendCertificateVerifier(any(), any(), any()) } answers {
-			CertificateVerifierResult(verifier(signerTrusted = true))
+			CertificateVerifierResult(verifier(signerTrusted = true).withFactoryTrust(secondArg()))
 		}
 		every { factory.buildTspSource(any()) } returns
 			OnlineTSPSource(tsa.url).apply { setDataLoader(TimestampDataLoader()) }

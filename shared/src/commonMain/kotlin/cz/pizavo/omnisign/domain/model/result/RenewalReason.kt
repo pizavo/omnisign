@@ -68,6 +68,13 @@ enum class RenewalReason {
 }
 
 /**
+ * Whether this reason calls for a step whose purpose is to obtain revocation data, so that failing to obtain any means
+ * the step achieved nothing. The other steps seal what the document has.
+ */
+val RenewalReason.obtainsData: Boolean
+    get() = this == RenewalReason.BELOW_LT || this == RenewalReason.LT_REFRESH_NEEDED
+
+/**
  * The tag that the job log and the CLI's `renew` output give a file renewed for this reason, so that both tell
  * a document brought up to a level it had never held (`[PROMOTED]`: [RenewalReason.BELOW_LT] and
  * [RenewalReason.LT_NOT_SEALED]) from a B-LT document whose revocation data was replaced (`[REFRESHED]`:

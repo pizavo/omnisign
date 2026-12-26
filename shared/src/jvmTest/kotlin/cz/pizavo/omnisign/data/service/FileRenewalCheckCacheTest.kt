@@ -26,6 +26,8 @@ import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readLines
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -354,5 +356,74 @@ class FileRenewalCheckCacheTest : FunSpec({
 
 		nextRun.get(missing).shouldBeNull()
 		nextRun.get(kept) shouldBe entry()
+	}
+
+	test("the certificates of a timestamp server in doubt are there for the next run, until a renewal works with it") {
+		val dir = tempdir().toPath()
+		val cacheFile = dir / "cache.json"
+		val (used, other) = listOf("https://user:secret@tsa.example.org/tsr", "https://tsa.example.org/tsr")
+		val certificates = listOf(byteArrayOf(48, -1, 0), byteArrayOf(48, 2))
+
+		FileRenewalCheckCache(cacheFile).keepDoubtedServer(used, certificates)
+
+		val nextRun = FileRenewalCheckCache(cacheFile)
+		nextRun.doubtedServer(used).map { it.toList() } shouldBe certificates.map { it.toList() }
+		nextRun.doubtedServer(other).shouldBeEmpty()
+		val stored = (dir / "renewal-timestamp-servers.json").readText()
+		listOf("tsa.example.org", "secret").forEach { stored shouldNotContain it }
+
+		nextRun.keepDoubtedServer(used, emptyList())
+		nextRun.doubtedServer(used).shouldBeEmpty()
+		FileRenewalCheckCache(cacheFile).doubtedServer(used).shouldBeEmpty()
+	}
+
+	test("a timestamp server is in doubt for a week, and not at a time before that on a clock that was set back") {
+		val dir = tempdir().toPath()
+		val noted = Instant.parse("2030-01-01T00:00:00Z")
+		var now = noted
+		val clock = object : Clock {
+			override fun now(): Instant = now
+		}
+
+		/** What the next run at [time] knows of the server. */
+		fun knownAt(time: Instant): Int {
+			now = time
+			return FileRenewalCheckCache(dir / "cache.json", clock = clock)
+				.doubtedServer("https://tsa.example.org").size
+		}
+		FileRenewalCheckCache(dir / "cache.json", clock = clock)
+			.keepDoubtedServer("https://tsa.example.org", listOf(byteArrayOf(48)))
+
+		listOf(noted, noted + 7.days - 1.milliseconds, noted + 7.days, noted - 1.milliseconds).map(::knownAt) shouldBe
+			listOf(1, 1, 0, 0)
+	}
+
+	test("neither a damaged file of timestamp servers nor a write that fails stops a run or harms the documents") {
+		val dir = tempdir().toPath()
+		val cacheFile = dir / "cache.json"
+		val target = dir.document("doc.pdf")
+		FileRenewalCheckCache(cacheFile).apply { put(target, entry()) }.flush()
+		(dir / "renewal-timestamp-servers.json").writeText("""{"ab": {"certificates": ["secret"], """)
+
+		val logged = loggedText(FileRenewalCheckCache::class) {
+			val cache = FileRenewalCheckCache(cacheFile) { _, _ -> throw IOException("disk full") }
+			cache.doubtedServer("https://tsa.example.org").shouldBeEmpty()
+			cache.get(target) shouldBe entry()
+			cache.keepDoubtedServer("https://tsa.example.org", listOf(byteArrayOf(48)))
+			cache.doubtedServer("https://tsa.example.org") shouldHaveSize 1
+		}
+
+		logged shouldContain "Could not read the timestamp servers"
+		logged shouldContain "Could not write the timestamp servers"
+		logged shouldNotContain "secret"
+	}
+
+	test("forgetting a timestamp server that nothing is known of writes nothing") {
+		val writes = mutableListOf<String>()
+
+		notingCache(tempdir().toPath() / "cache.json", TestTimeSource(), writes)
+			.keepDoubtedServer("https://tsa.example.org", emptyList())
+
+		writes.shouldBeEmpty()
 	}
 })

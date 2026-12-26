@@ -214,10 +214,8 @@ class BreakingDocumentTest : FunSpec({
 
 				outcome.status shouldBe RenewFileStatus.Status.ERROR
 				file.readBytes() shouldBe document
-				if (detector !== unaware) {
-					outcome.message shouldBe ArchivingError.breaksWhenChanged().message
-					scene.tsa.requestedDigests.size shouldBe asked
-				}
+				scene.tsa.requestedDigests.size shouldBe asked
+				if (detector !== unaware) outcome.message shouldBe ArchivingError.breaksWhenChanged().message
 			}
 		}
 	}

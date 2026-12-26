@@ -55,10 +55,22 @@ internal object EnglishMessages {
 		MessageKey.ARCHIVING_REVOCATION_INFO_FAILED ->
 			"Failed to obtain revocation information"
 		MessageKey.ARCHIVING_REVOCATION_DATA_AWAITED ->
-			"The revocation data that the signature of %1\$s needs cannot be obtained at the moment, so no " +
-				"timestamp was requested and the document was left as it was. Check that this computer can reach " +
-				"the addresses of the revocation list and the OCSP responder named in the certificate, and that " +
-				"the certificate authority still answers there"
+			"The revocation data that the signature of %1\$s needs, for its certificate or for that of a timestamp " +
+				"on it, cannot be obtained at the moment, so no timestamp was requested and the document was left " +
+				"as it was. Check that revocation checking is switched on, that this computer can reach the " +
+				"addresses of the revocation lists and the OCSP responders named in the certificates, and that the " +
+				"certificate authorities still answer there"
+		MessageKey.ARCHIVING_CHAIN_UNTRUSTED ->
+			"The signature of %1\$s cannot be archived, because its certificate, or that of a timestamp on it, " +
+				"leads to no trusted certificate, so no timestamp was requested and the document was left as it " +
+				"was. If you trust the certificate authority that issued it, add its certificate to the trusted " +
+				"ones. If a trusted list names it, check that the list could be loaded"
+		MessageKey.ARCHIVING_TIMESTAMP_SERVER_DOUBTED ->
+			"The certificate of the timestamp server, issued to %1\$s, leads to no trusted certificate, or its " +
+				"revocation data cannot be obtained at the moment. A document with a signature that has no timestamp " +
+				"yet cannot be archived then, so no timestamp was requested and the document was left as it was. If " +
+				"you trust the certificate authority behind the server, add its certificate to the trusted ones, or " +
+				"use another timestamp server"
 		MessageKey.ARCHIVING_EXTENSION_FAILED ->
 			"Document extension failed"
 		MessageKey.ARCHIVING_TIMESTAMP_TOO_LARGE ->

@@ -4589,6 +4589,34 @@ class RenewBatchUseCaseTest : FunSpec({
         files.getValue("e.pdf").message.shouldNotBeNull() shouldContain "stopped calling it"
     }
 
+    test("the archive is told what each extension is for, the seal after a refresh included") {
+        val dir = subDir("renewal-reasons")
+        dueIn(dir, RenewalReason.BELOW_LT, "a")
+        dueIn(dir, RenewalReason.LT_REFRESH_NEEDED, "b")
+        dueIn(dir, RenewalReason.TIMESTAMP_EXPIRING, "c")
+        refreshesSucceed()
+        coEvery {
+            archivingRepository.needsArchivalRenewal(match { it.contains(".verify.") }, any(), any())
+        } returns RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED).right()
+        coEvery {
+            archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+        } returns unreachable.left()
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+
+        useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+
+        listOf(
+            "a.pdf" to RenewalReason.BELOW_LT,
+            "b.pdf" to RenewalReason.LT_REFRESH_NEEDED,
+            "b.pdf" to RenewalReason.LT_NOT_SEALED,
+            "c.pdf" to RenewalReason.TIMESTAMP_EXPIRING,
+        ).forEach { (name, reason) ->
+            coVerify(exactly = 1) {
+                archivingRepository.extendDocument(match { it.inputName == name && it.renewalReason == reason })
+            }
+        }
+    }
+
     test("a seal after a refresh that fails against the timestamp server counts towards the breaker") {
         val dir = subDir("tsa-refresh-seal-fails")
         dueIn(dir, RenewalReason.LT_REFRESH_NEEDED, "a", "b", "c")

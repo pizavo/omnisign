@@ -3,9 +3,6 @@ package cz.pizavo.omnisign.data.repository
 import eu.europa.esig.dss.alert.StatusAlert
 import eu.europa.esig.dss.alert.status.Status
 import eu.europa.esig.dss.spi.validation.CertificateVerifier
-import eu.europa.esig.dss.spi.validation.SignatureValidationAlerter
-import eu.europa.esig.dss.spi.validation.SignatureValidationContext
-import eu.europa.esig.dss.spi.validation.ValidationContext
 import eu.europa.esig.dss.spi.validation.status.SignatureStatus
 
 /**
@@ -37,12 +34,3 @@ internal fun CertificateVerifier.collectUnproven(): UnprovenSignatureCollector =
 	UnprovenSignatureCollector().also { collector ->
 		alertOnExpiredCertificate = alertOnExpiredCertificate?.let { collector }
 	}
-
-/**
- * Validate [context] and have DSS look for signatures that are unproven, as it does before it extends a document, but
- * for nothing else that would stop an extension.
- */
-internal fun validateAndLookForProof(context: ValidationContext) {
-	context.validate()
-	SignatureValidationAlerter(context as SignatureValidationContext).assertAllSignaturesNotExpired()
-}

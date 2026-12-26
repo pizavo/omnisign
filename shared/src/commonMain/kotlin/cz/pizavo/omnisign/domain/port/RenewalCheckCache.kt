@@ -1,6 +1,8 @@
 package cz.pizavo.omnisign.domain.port
 
 import cz.pizavo.omnisign.domain.model.result.RenewalCheckCacheEntry
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.days
 
 /**
  * Caches per-file archival-renewal verdicts so the scheduler can skip the expensive cryptographic
@@ -10,6 +12,9 @@ import cz.pizavo.omnisign.domain.model.result.RenewalCheckCacheEntry
  * and an entry counts only for the file, the profile and the algorithm dates it records and until it
  * falls due, so one that a later verdict should have replaced or removed skips no document that has
  * to be validated.
+ *
+ * It also keeps which timestamp server came to nothing for a renewal ([doubtedServer]), so that the next documents and
+ * runs need not pay for a timestamp to learn that again.
  *
  * The JVM implementation persists entries as a small JSON file in the OmniSign config directory.
  * Platforms without filesystem access (e.g. web) may leave this port unregistered.
@@ -43,4 +48,24 @@ interface RenewalCheckCache {
 	 * cannot break a run.
 	 */
 	fun flush()
+
+	/**
+	 * The certificates, DER-encoded and its own first, that the timestamp server at [url] signed with when a renewal
+	 * did not keep a document because they could not be checked ([keepDoubtedServer]).
+	 *
+	 * Empty when nothing is known against the server, and once that is longer ago than [SERVER_DOUBT_LASTS]. The server
+	 * may sign with another certificate by then, which only its next timestamp shows.
+	 */
+	fun doubtedServer(url: String): List<ByteArray>
+
+	/**
+	 * Keep [certificates] as those of the timestamp server at [url] that could not be checked just now, or forget the
+	 * server when there are none, as a renewal has kept a document with its timestamps.
+	 */
+	fun keepDoubtedServer(url: String, certificates: List<ByteArray>)
+
+	companion object {
+		/** How long a timestamp server is remembered as one whose certificate could not be checked. */
+		val SERVER_DOUBT_LASTS: Duration = 7.days
+	}
 }
