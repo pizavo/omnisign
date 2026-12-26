@@ -9,8 +9,8 @@ import kotlin.time.Instant
  * Either its chance has passed: it is not archived, its signing certificate has expired, and the document holds no
  * revocation data that counts for that certificate, or only data issued after it expired. None could be obtained
  * either: the issuer of an expired certificate may stop reporting on it, or gave no answer. Or its certificate has
- * expired and nothing proves that it was made before, as its timestamp does not count ([isUnproven]). Or there is
- * nothing to preserve, as the signature does not verify ([isBroken]), whatever its level.
+ * expired and nothing proves that it was made before, as it has no timestamp or none that counts ([isUnproven]). Or
+ * there is nothing to preserve, as the signature does not verify ([isBroken]), whatever its level.
  *
  * @property id The identifier DSS gives the signature, which no extension of the document changes.
  * @property signer The name in the signing certificate, or `null` when that certificate is not in the document. Nobody
@@ -18,7 +18,8 @@ import kotlin.time.Instant
  * @property expiredAt When that certificate expired, or `null` when the signature is lost because it does not verify.
  * @property isUnproven Whether the signature is lost for the want of a timestamp that counts, not of revocation data
  *   for its own certificate. A timestamp counts only while the certificate of the server that made it can be checked,
- *   so one whose authority gives no answer today may count again tomorrow.
+ *   so one whose authority gives no answer today may count again tomorrow. Where the configuration allows expired
+ *   certificates, no signature is lost for that.
  */
 @Serializable
 data class LostSignature(

@@ -528,13 +528,13 @@ class DssArchivingRepository(
 				validator.signatures.associate { it.id to it.levelOfAdditions() }
 			}
 			val (broken, sound) = signatures.partition(::isBroken)
+			val needsTimestamp = SignatureLevel.PADES_BASELINE_B in levels.values
 			val hopeless = sound.filter { isLost(it, levels.getValue(it), now, refused) }
-			val doubted = if (hopeless.size < sound.size) {
+			val doubted = if (hopeless.size < sound.size || needsTimestamp) {
 				hopeless
 			} else {
 				hopeless.filter { levels.getValue(it) < SignatureLevel.PADES_BASELINE_LT }
 			}
-			val needsTimestamp = SignatureLevel.PADES_BASELINE_B in levels.values
 			val refreshed by lazy {
 				resolved?.let {
 					withNewRevocationData(
@@ -561,11 +561,18 @@ class DssArchivingRepository(
 					now, renewalThreshold, algorithmDates,
 				) != null
 
+			val barring = signaturesBarringExtension(
+				levels, (broken + givenUp.filter { levels.getValue(it) > SignatureLevel.PADES_BASELINE_B }).toSet(),
+				now, resolved,
+			).toSet()
 			val standing = sound - givenUp.toSet()
-			val unproven = standing.takeIf { it.size > 1 && isExtensionDue(it) }?.filter(::isUnproven).orEmpty()
-				.takeIf { it.size < standing.size }.orEmpty()
-			val lost = givenUp + unproven
-			val settled = cacheable && lost.all {
+			val barred = standing.filter { it in barring }.takeIf { it.size < standing.size }.orEmpty()
+			val remaining = standing - barred.toSet()
+			val unproven = remaining.takeIf { it.size > 1 && isExtensionDue(it) }?.filter(::isUnproven).orEmpty()
+				.takeIf { it.size < remaining.size }.orEmpty()
+			val withoutProof = barred + unproven
+			val lost = givenUp + withoutProof
+			val settled = cacheable && withoutProof.isEmpty() && givenUp.all {
 				levels.getValue(it) == SignatureLevel.PADES_BASELINE_B || refreshed?.answered?.contains(it.id) ?: false
 			}
 			val kept = sound - lost.toSet()
@@ -574,10 +581,8 @@ class DssArchivingRepository(
 			val archived = kept.filter { levels.getValue(it) == SignatureLevel.PADES_BASELINE_LTA }
 			val unusable =
 				unsealed.filterNot { hasUsableSigningCertificateRevocation(it, refused, levels.getValue(it)) }
-			val passedOver = broken + lost.filter { levels.getValue(it) > SignatureLevel.PADES_BASELINE_B }
-			val barring = signaturesBarringExtension(levels, passedOver.toSet(), now, resolved)
 			val signers = validator.signatures.associate { it.id to it.signerName() }
-			val lostSignatures = lost.map { lostSignature(it, isUnproven = isUnproven(it)) } +
+			val lostSignatures = lost.map { lostSignature(it, isUnproven = it in withoutProof) } +
 				broken.map { LostSignature(it.id, signers[it.id], expiredAt = null) }
 			val archiveTimestamps =
 				timestampsOf(archived, besides = signatures - archived.toSet(), diagnosticData.timestampList)
@@ -603,12 +608,11 @@ class DssArchivingRepository(
 
 				kept.isEmpty() -> assessLost(filePath, file, lost, profile, algorithmDates, settled)
 
-				barring.isNotEmpty() -> {
+				barring.containsAll(kept) -> {
 					renewalCheckCache.remove(filePath)
 					RenewalAssessment.unrecoverable(
 						RenewalReason.BELOW_LT, barring.minOf { it.signingCertificate.notAfter.toKotlinInstant() },
 						expiredSigners = barring.map(::signerOf),
-						strandedSigners = (kept - barring.toSet()).map(::signerOf),
 					).right()
 				}
 
@@ -637,6 +641,7 @@ class DssArchivingRepository(
 					judged.copy(
 						lostSignatures = lostSignatures,
 						signaturesBelowLt = belowLt.mapTo(mutableSetOf()) { signature -> signature.id },
+						sealsRefresh = it.reason == RenewalReason.LT_REFRESH_NEEDED && needsTimestamp,
 					)
 				}
 			}
@@ -919,7 +924,8 @@ class DssArchivingRepository(
 	 * DSS reads one at B-LT once the document holds any revocation data for its certificate, also data issued
 	 * after it expired, and so an extension brings a lost signature there without helping it. A document with
 	 * no signature but such ones at B-LT is not written off by this check alone: [assessUnusableRevocation]
-	 * has one extension look for data that counts.
+	 * has one extension look for data that counts. That costs nothing, unless a signature at B-B has the extension
+	 * ask for a timestamp first, and then such a document is written off like any other.
 	 */
 	private fun isLost(
 		signature: SignatureWrapper,
@@ -937,7 +943,7 @@ class DssArchivingRepository(
 	/** Whether [signature] does not verify, by the rule of [HeldSignature.isBroken], whose answer DSS hands on here. */
 	private fun isBroken(signature: SignatureWrapper): Boolean = !signature.isSignatureValid
 
-	/** What a renewal reports of [signature], which [isLost], or which [isUnproven] ([UnprovenSignatureCollector]). */
+	/** What a renewal reports of [signature], which [isLost], or which has no timestamp that counts ([isUnproven]). */
 	private fun lostSignature(signature: SignatureWrapper, isUnproven: Boolean): LostSignature = LostSignature(
 		id = signature.id,
 		signer = signature.signingCertificate.readableCertificateName,
@@ -951,9 +957,10 @@ class DssArchivingRepository(
 	 *
 	 * An extension first adds a document timestamp when a signature has no timestamp yet, and so is at B-B,
 	 * and DSS adds none to a document that has a signature whose certificate has expired, unless a timestamp
-	 * shows that this signature existed before. A signature at B-B whose certificate has expired therefore
-	 * ends the renewal of its document, also for the signatures beside it, unless it is among those [passedOver] by
-	 * the extension. The verdict is not cached, because it does not hold once [resolved] allows expired certificates.
+	 * shows that this signature existed before, or the signature is among those [passedOver] by the extension. No
+	 * timestamp can prove any more when such a signature was made, so a renewal gives it up while another one is left
+	 * to save, and the document otherwise. Neither verdict is cached, because it does not hold once [resolved] allows
+	 * expired certificates.
 	 */
 	private fun signaturesBarringExtension(
 		levels: Map<SignatureWrapper, SignatureLevel>,

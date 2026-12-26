@@ -662,18 +662,28 @@ class MixedSignatureLevelsTest : FunSpec({
 		val end = Date((scene.crlsIssued - 10.minutes).toEpochMilliseconds())
 		scene.publish("/both.crl", otherSigners)
 		val (first, second) = listOf("A Late", "B Late").map { scene.signer(it, "/both.crl", otherSigners, validTo = end) }
-		val file = fileWith(signedThen(second, PADES_BASELINE_B, document = timestampedInTime(first)))
-		val caches = List(2) { FileRenewalCheckCache(File(tempdir(), "cache.json").toPath()) }
+		val sameAuthority = ResolvedConfig.resolve(
+			scene.global(validation = allowing)
+				.copy(timestampServer = TimestampServerConfig(url = scene.tsaOf(otherSigners, "/both.crl").url)),
+			null, null,
+		).shouldBeRight()
+		val withData = signedThen(first, PADES_BASELINE_LT, beforeCrls, under = sameAuthority)
+		levelsOf(validated(withData)) shouldBe listOf(PADES_BASELINE_LT)
+		val files = listOf(timestampedInTime(first), withData)
+			.map { fileWith(signedThen(second, PADES_BASELINE_B, document = it)) }
 		val asked = scene.tsa.requestedDigests.size
 
-		listOf(true, false).zip(caches).forEach { (isPublished, cache) ->
+		listOf(true, false).forEach { isPublished ->
 			if (!isPublished) scene.withdraw("/both.crl")
 
-			assess(file, lenient, cache) shouldBe
-				RenewalAssessment.unrecoverable(RenewalReason.BELOW_LT, endOf(first), listOf("A Late", "B Late"))
-			(cache.get(file.absolutePath)?.terminal == true) shouldBe isPublished
-			renewalOf(file, validation = allowing)().shouldNotBeNull().jobs.single().files.single().status shouldBe
-				RenewFileStatus.Status.UNRECOVERABLE
+			files.forAll { file ->
+				val cache = FileRenewalCheckCache(File(tempdir(), "cache.json").toPath())
+				assess(file, lenient, cache) shouldBe
+					RenewalAssessment.unrecoverable(RenewalReason.BELOW_LT, endOf(first), listOf("A Late", "B Late"))
+				(cache.get(file.absolutePath)?.terminal == true) shouldBe isPublished
+				renewalOf(file, validation = allowing)().shouldNotBeNull().jobs.single().files.single().status shouldBe
+					RenewFileStatus.Status.UNRECOVERABLE
+			}
 		}
 		scene.tsa.requestedDigests.size shouldBe asked
 	}
@@ -744,15 +754,19 @@ class MixedSignatureLevelsTest : FunSpec({
 		judged.lost() shouldBe listOf("C Lost" to endOf(lost))
 	}
 
-	test("a signature at B-B whose certificate has expired ends the renewal of its document, unless that is allowed") {
+	test("a signature at B-B whose certificate has expired is lost beside another one, unless that is allowed") {
 		val expired = expired("B Expired")
-		val file = fileWith(signedThen(expired, PADES_BASELINE_B, document = signedAt(listOf(PADES_BASELINE_LTA))))
+		val archived = signedAt(listOf(PADES_BASELINE_LTA))
+		val file = fileWith(signedThen(expired, PADES_BASELINE_B, document = archived))
+		val without = fileWith(sign(archived, signers[1], PADES_BASELINE_LTA).outputBytes)
 		val cache = FileRenewalCheckCache(File(tempdir(), "cache.json").toPath())
 
-		assess(file, cache = cache) shouldBe RenewalAssessment.unrecoverable(
-			RenewalReason.BELOW_LT, endOf(expired), listOf("B Expired"), strandedSigners = listOf("A First"),
-		)
+		val judged = assess(file, cache = cache)
+		judged.need shouldBe RenewalNeed.NOT_NEEDED
+		judged.lost() shouldBe listOf("B Expired" to endOf(expired))
 		cache.get(file.absolutePath).shouldBeNull()
+		assess(without, cache = cache) shouldBe RenewalAssessment.notNeeded()
+		cache.get(without.absolutePath).shouldNotBeNull()
 		extend(file.readBytes(), PADES_BASELINE_LTA).shouldBeLeft()
 		assess(file, lenient, cache).reason shouldBe RenewalReason.BELOW_LT
 		levelsOf(validated(extend(file.readBytes(), PADES_BASELINE_LTA, lenient).shouldBeRight().outputBytes)) shouldBe
@@ -845,11 +859,11 @@ class MixedSignatureLevelsTest : FunSpec({
 		""",
 		"has expired" to """
 			             B-B           B-T             B-LT            B-LTA       PKCS7-LTA
-			B-B          UNRECOVERABLE BELOW_LT+       LT_NOT_SEALED+  NOT_NEEDED  NOT_NEEDED
-			B-T          UNRECOVERABLE BELOW_LT+       LT_NOT_SEALED+  NOT_NEEDED  NOT_NEEDED
-			B-LT         UNRECOVERABLE LT_NOT_SEALED+  LT_NOT_SEALED+  NOT_NEEDED  NOT_NEEDED
-			B-LTA        UNRECOVERABLE NOT_NEEDED+     NOT_NEEDED+     NOT_NEEDED  NOT_NEEDED
-			PKCS7-LTA    UNRECOVERABLE NOT_NEEDED+     NOT_NEEDED+     NOT_NEEDED  NOT_NEEDED
+			B-B          BELOW_LT+      BELOW_LT+       LT_NOT_SEALED+  NOT_NEEDED  NOT_NEEDED
+			B-T          BELOW_LT+      BELOW_LT+       LT_NOT_SEALED+  NOT_NEEDED  NOT_NEEDED
+			B-LT         LT_NOT_SEALED+ LT_NOT_SEALED+  LT_NOT_SEALED+  NOT_NEEDED  NOT_NEEDED
+			B-LTA        NOT_NEEDED+    NOT_NEEDED+     NOT_NEEDED+     NOT_NEEDED  NOT_NEEDED
+			PKCS7-LTA    NOT_NEEDED+    NOT_NEEDED+     NOT_NEEDED+     NOT_NEEDED  NOT_NEEDED
 		""",
 	)
 
@@ -871,12 +885,12 @@ class MixedSignatureLevelsTest : FunSpec({
 					val judged = assess(file)
 					val found = if (judged.need == RenewalNeed.NEEDED) judged.reason.toString() else judged.need.name
 					found + "+".repeat(judged.lostSignatures.size) shouldBe verdict
-					List(2) { run().shouldNotBeNull().jobs.single().files.single().status } shouldBe when {
-						judged.need == RenewalNeed.NEEDED ->
+					List(2) { run().shouldNotBeNull().jobs.single().files.single().status } shouldBe
+						if (judged.need == RenewalNeed.NEEDED) {
 							listOf(RenewFileStatus.Status.RENEWED, RenewFileStatus.Status.SKIPPED)
-						judged.need == RenewalNeed.UNRECOVERABLE -> List(2) { RenewFileStatus.Status.UNRECOVERABLE }
-						else -> List(2) { RenewFileStatus.Status.SKIPPED }
-					}
+						} else {
+							List(2) { RenewFileStatus.Status.SKIPPED }
+						}
 				}
 			}
 		}

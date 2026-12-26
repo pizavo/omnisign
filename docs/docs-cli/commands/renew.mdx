@@ -55,21 +55,19 @@ document, so that nobody can verify it or tell whose it is. There is nothing to 
 Validation does not accept the signature, but the others keep their protection.
 
 So is a signature whose certificate has expired while **no timestamp that counts** proves that it was
-made before. Its own timestamp may be later than that, or the certificate of the server that made the
-timestamp is not trusted or cannot be checked for revocation, as when the authority behind it has gone.
-Such a signature would stop every extension of the document, and with it the renewal of an archival
-timestamp that protects the others. The run says so once too, and each later run that finds something to
-add looks again whether the timestamp can be checked. When the document has no other signature to save,
-it is not given up: each run that has something to add reports it as an error. None of this applies when
+made before. It may never have had one (B-B), its timestamp may be later than that, or the certificate
+of the server that made the timestamp is not trusted or cannot be checked for revocation, as when the
+authority behind it has gone. Such a signature would stop every extension of the document, and with it
+the renewal of an archival timestamp that protects the others, so that anyone could end that protection
+by adding a signature and letting its certificate expire. The run says so once too, and each later run
+that finds something to add looks again whether the timestamp can be checked. None of this applies when
 the configuration [allows expired certificates](sign#expired-certificates).
 
-Two kinds of document are terminal all the same. One holds nothing but lost signatures and ones that
-do not verify. The other holds a signature that verifies, never had a timestamp (B-B) and whose
-certificate has expired: no timestamp can be added to such a document any more, not even for an
-archived signature beside that one, unless the configuration [allows expired
-certificates](sign#expired-certificates). The report names the signers whose certificates have expired
-and the day the first one did, and for the second kind also the signers of the other signatures, whose
-protection cannot be renewed any more either.
+A document in which no other signature is left to save is terminal: one that holds nothing but lost
+signatures and ones that do not verify, or whose signatures all expired without ever having had a
+timestamp. The report names the signers whose certificates have expired and the day the first one did.
+Only a document whose signatures do have timestamps, none of which counts today, is not given up, as one
+may count again: each run that has something to add reports it as an error.
 
 An algorithm ages out on its date in the default validation policy, or on the one an
 [expiration date override](../configuration/overview#expiration-date-overrides) gives it in the job's

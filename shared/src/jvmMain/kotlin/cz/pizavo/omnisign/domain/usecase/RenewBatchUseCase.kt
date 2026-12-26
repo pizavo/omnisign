@@ -105,7 +105,8 @@ private val logger = KotlinLogging.logger {}
  * - A B-LT document whose revocation data does not cover the signature is refreshed to B-LT, since an
  *   archival timestamp would seal that gap rather than close it. The refreshed document is sealed to
  *   B-LTA in the same run ([sealAfterRefresh]), or by the next run when that seal fails or the run
- *   has stopped calling the timestamp server.
+ *   has stopped calling the timestamp server. One that also holds a signature without a timestamp, such as a lost
+ *   one, is refreshed and sealed in one step ([RenewalAssessment.sealsRefresh]).
  * - A B-LT document whose revocation data does cover the signature is sealed to B-LTA.
  * - A B-LTA document is re-timestamped, to B-LTA again, when its outermost document timestamp, or a
  *   signature timestamp not yet sealed by one, nears the expiry of its signing certificate or of one
@@ -921,7 +922,7 @@ class RenewBatchUseCase(
                             return@fold
                         }
 
-                        val targetLevel = targetLevelFor(assessment.reason)
+                        val targetLevel = targetLevelFor(assessment)
 
                         if (dryRun) {
                             totalRenewed++
@@ -1040,7 +1041,8 @@ class RenewBatchUseCase(
                                 targetLevel = targetLevel,
                                 resolvedConfig = resolvedConfig,
                                 lostSignatures = assessment.lostIds(),
-                                stopsForMissingData = assessment.reason == RenewalReason.BELOW_LT,
+                                stopsForMissingData = targetLevel == SignatureLevel.PADES_BASELINE_LTA &&
+                                    obtainsMaterial(assessment.reason),
                             )
                         ).fold(
                             ifLeft = { error ->
@@ -1158,7 +1160,7 @@ class RenewBatchUseCase(
                                 val sealed = sealing?.getOrNull()
                                 sealed?.let { learnDueSeal(it.assessment) }
                                 val finalBytes = sealed?.bytes ?: result.outputBytes
-                                val completedReason = if (sealed != null) {
+                                val completedReason = if (sealed != null || assessment.sealsRefresh) {
                                     RenewalReason.LT_NOT_SEALED
                                 } else {
                                     assessment.reason
@@ -1437,8 +1439,8 @@ class RenewBatchUseCase(
 
             signature.isUnproven ->
                 "cannot be preserved, as its signing certificate expired on ${signature.expiredAt} and no timestamp " +
-                    "that counts proves that it was made before: its timestamp is later than that, or the " +
-                    "certificate of the timestamp server is not trusted or could not be checked for revocation"
+                    "that counts proves that it was made before: it has none, its timestamp is later than that, or " +
+                    "the certificate of the timestamp server is not trusted or could not be checked for revocation"
 
             else ->
                 "can no longer be preserved, as its signing certificate expired on ${signature.expiredAt} before " +
@@ -1472,17 +1474,19 @@ class RenewBatchUseCase(
         reason == RenewalReason.TIMESTAMP_EXPIRING || reason == RenewalReason.ALGORITHM_WEAKENING
 
     /**
-     * The level a document has to be extended to in order to close the gap [reason] names.
+     * The level a document has to be extended to in order to close the gap its [assessment] names.
      *
      * [RenewalReason.LT_REFRESH_NEEDED] deliberately targets B-LT rather than B-LTA: its revocation
      * data does not cover the signature, and an archival timestamp would seal that gap rather than
      * close it. Refreshing first leaves the document at B-LT with data that does cover it, which the
      * same run seals as [RenewalReason.LT_NOT_SEALED] ([sealAfterRefresh]), or the next run when that
-     * seal fails. Every other reason is closed by reaching B-LTA, which embeds revocation data and
+     * seal fails. Where an extension to B-LT would add a timestamp all the same, before it fetches the new
+     * data, the document goes to B-LTA at once ([RenewalAssessment.sealsRefresh]), and is kept only with that
+     * data. Every other reason is closed by reaching B-LTA, which embeds revocation data and
      * anchors it in one operation.
      */
-    private fun targetLevelFor(reason: RenewalReason?): SignatureLevel =
-        if (reason == RenewalReason.LT_REFRESH_NEEDED) {
+    private fun targetLevelFor(assessment: RenewalAssessment): SignatureLevel =
+        if (assessment.reason == RenewalReason.LT_REFRESH_NEEDED && !assessment.sealsRefresh) {
             SignatureLevel.PADES_BASELINE_LT
         } else {
             SignatureLevel.PADES_BASELINE_LTA

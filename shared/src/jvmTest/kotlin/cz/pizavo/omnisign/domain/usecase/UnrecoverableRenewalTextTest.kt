@@ -28,18 +28,6 @@ class UnrecoverableRenewalTextTest : FunSpec({
 			"revocation data was embedded, so this document can no longer reach PADES_BASELINE_LT"
 	}
 
-	test("a document that an expired signature keeps from being renewed names the signers who lose by it") {
-		val verdict = RenewalAssessment.unrecoverable(
-			RenewalReason.BELOW_LT, end, listOf("Jane Doe"), listOf("The Archive", "John Roe", "The Archive"),
-		)
-
-		unrecoverableMessage(verdict) shouldBe
-			"the signing certificate of Jane Doe expired on 2026-03-01T10:00:00Z before a timestamp proved when the " +
-			"signature was made. No timestamp can be added to this document any more, so the protection of the " +
-			"other signatures in it, by The Archive, John Roe, cannot be renewed either, unless the configuration " +
-			"allows expired certificates"
-	}
-
 	test("a verdict kept without the names or the day says what it can") {
 		unrecoverableMessage(RenewalAssessment.unrecoverable(RenewalReason.BELOW_LT, end)) shouldBe
 			"the signing certificate expired on 2026-03-01T10:00:00Z before revocation data was embedded, so this " +
@@ -78,8 +66,8 @@ class UnrecoverableRenewalTextTest : FunSpec({
 		val name = "Jane\n[RENEWED] other.pdf\u001B[2J"
 		val shown = "Jane\\u000a[RENEWED] other.pdf\\u001b[2J"
 
-		unrecoverableMessage(RenewalAssessment.unrecoverable(RenewalReason.BELOW_LT, end, listOf(name), listOf(name)))
-			.split(shown).size shouldBe 3
+		unrecoverableMessage(RenewalAssessment.unrecoverable(RenewalReason.BELOW_LT, end, listOf(name)))
+			.split(shown).size shouldBe 2
 		confirmedUnrecoverableMessage(
 			RenewalAssessment.needed(RenewalReason.LT_REFRESH_NEEDED, end, deadlineIsFinal = true)
 				.copy(expiredSigners = listOf(name)),

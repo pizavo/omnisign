@@ -193,8 +193,12 @@ A signature whose certificate has expired stops DSS too, unless a timestamp it a
 signature existed before. Whether it accepts one takes the revocation data of the timestamp server, so
 the document alone does not tell. The renewal assessment therefore tries the extension without a
 timestamp, with an `UnprovenSignatureCollector` in the place of the alert on expired certificates, and
-gives the signatures it collects up when the document has another one to save. `RenewBatchUseCase` hands
-the identifiers of all lost signatures on in `ArchivingParameters.lostSignatures`, and `passOver` treats
+gives the signatures it collects up when the document has another one to save. A signature at B-B needs
+no such trial, as it has no timestamp at all: once its certificate has expired, it is given up in the
+same way (`signaturesBarringExtension`). An extension still timestamps the document for its sake before
+it does anything else, which would seal revocation data that is to be refreshed, so the assessment of
+such a document sets `sealsRefresh`, and the step goes to B-LTA at once. `RenewBatchUseCase` hands the
+identifiers of all lost signatures on in `ArchivingParameters.lostSignatures`, and `passOver` treats
 them like broken ones. An extension that a user asks for has none, so it is refused as before and says
 why.
 
