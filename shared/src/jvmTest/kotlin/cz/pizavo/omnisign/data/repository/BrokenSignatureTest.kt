@@ -182,11 +182,15 @@ class BrokenSignatureTest : FunSpec({
 		ByteArrayOutputStream().also { pdf.saveIncremental(it) }.toByteArray()
 	}
 
-	/** What validation says of each signature of [document], by the name of its signer. */
-	suspend fun verdicts(document: ByteArray): Map<String, SignatureValidationResult> =
+	/** What validation says of each signature of [document]. */
+	suspend fun validated(document: ByteArray): List<SignatureValidationResult> =
 		DssValidationRepository(scene.factory, authorities(), DssWarningSanitizer(), DocumentInputErrorDetector())
 			.validateDocument(ValidationParameters(document, "contract.pdf", resolvedConfig = config))
-			.shouldBeRight().signatures.associateBy { it.signedBy }
+			.shouldBeRight().signatures
+
+	/** What validation says of each signature of [document], by the name of its signer. */
+	suspend fun verdicts(document: ByteArray): Map<String, SignatureValidationResult> =
+		validated(document).associateBy { it.signedBy }
 
 	/** What an operation says itself in these warnings, without the lines of DSS that it hands on as they are. */
 	fun List<AnnotatedWarning>.told(): List<LocalizableText.Keyed> =
@@ -291,6 +295,24 @@ class BrokenSignatureTest : FunSpec({
 			SignatureLevel.entries.forAll { next ->
 				trySigning(result.outputBytes, first, next).shouldBeRight().signatureLevel shouldBe
 					trySigning(alone, first, next).shouldBeRight().signatureLevel
+			}
+		}
+	}
+
+	test("signing speaks of a signature without a certificate unless the finished document has the certificate") {
+		listOf(second to PADES_BASELINE_LT, unanswered to null).forAll { (signer, foundFrom) ->
+			val document = changedSince().signedBy(signer).withoutCertificates().signedBy(second)
+
+			SignatureLevel.entries.forAll { level ->
+				val isFound = foundFrom != null && level >= foundFrom
+				val result = trySigning(document, second, level).shouldBeRight()
+				val told = result.annotatedWarnings.told()
+
+				result.signatureLevel shouldBe level.name
+				result.annotatedWarnings.brokenSigners() shouldBe listOf("A First")
+				told.count { it == unverifiable } shouldBe if (isFound) 0 else 1
+				validated(result.outputBytes).filter { it.indication == ValidationIndication.TOTAL_PASSED }
+					.map { it.signedBy } shouldBe List(if (isFound) 3 else 2) { "B Second" }
 			}
 		}
 	}

@@ -45,13 +45,14 @@ class WorkCheckingPdfSignatureServiceTest : FunSpec({
 		every { it.modificationDetection = any() } answers { found = firstArg() }
 	}
 
-	/** A signature with [id] that covers [signed] and has these document [timestamps] after it. */
+	/** A signature with [id] by a known signer, which covers [signed] and has these document [timestamps] after it. */
 	fun signature(id: String, signed: ByteArray, timestamps: List<TimestampToken> = emptyList()) =
 		mockk<PAdESSignature> {
 			val revision = covering(signed, mockk<PdfSignatureRevision>())
 			every { this@mockk.id } returns id
 			every { pdfRevision } returns revision
 			every { documentTimestamps } returns timestamps
+			every { candidatesForSigningCertificate.theBestCandidate.certificateToken } returns mockk()
 		}
 
 	/** A document timestamp with [id] that covers [signed]. */
