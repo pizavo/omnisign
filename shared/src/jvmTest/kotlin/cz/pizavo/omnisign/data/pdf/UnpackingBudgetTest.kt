@@ -69,8 +69,8 @@ class UnpackingBudgetTest : FunSpec({
 			HandwrittenPdf(3 to "<</Type/Page/Parent 2 0 R/X 5 0 R>>", 5 to "<<>>").plain(unlisted = setOf(5)),
 		)
 
-		repeat(2) { budget.countObjects(document).map { it.number } shouldBe listOf(5L) }
-		budget.countObjects(document(1)) shouldBe emptySet()
+		repeat(2) { budget.countObjects(document).found.map { it.number } shouldBe listOf(5L) }
+		budget.countObjects(document(1)) shouldBe UnlistedObjects.NONE
 	}
 
 	test("a document that is not in memory counts too") {

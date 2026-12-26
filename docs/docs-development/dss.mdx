@@ -48,15 +48,25 @@ Signing and extending only append to a file, but what they append builds on what
 file, and PDFBox repairs a damaged one silently. `DocumentInputErrorDetector` therefore looks twice.
 
 - Before the key or the timestamp server is asked, `RepairedDocumentParser` tells whether the document
-  would lose something. That is so when the file has a later state than the cross-reference PDFBox goes
-  by, when PDFBox found none and so missed the encryption or the last catalog, and when an object that
-  no cross-reference lists would have to share its number with a new one.
+  would lose something. That is so when the file has a state that no cross-reference PDFBox goes by
+  leads to, when PDFBox found none and so missed the encryption or the last catalog, and when an object
+  that no cross-reference lists would have to share its number with a new one.
 - Afterwards `UpdateComparison` compares the result with the original, object by object. It does not
   read one that is where it was. One that the update wrote anew has to have all its entries still, apart
   from the few DSS and PDFBox set anew. When you make DSS set another entry of such an object, add it to
   that list.
 
 The comparison sees the original as PDFBox does, so only the first look tells of what PDFBox misses.
+
+A state is missed when it is later than all that PDFBox goes by, but also when it stands in between and
+a later cross-reference names the wrong place for the one before it. PDFBox then goes on from whichever
+is nearest, and the signature it passed over is gone without a word. `MissedObjects` finds that out
+from the objects themselves: it reads the file from its start, one object after the other
+(`OuterObjects`), and looks at those that PDFBox does not show. Honest files have such objects too,
+since every update leaves what it replaces, so one counts only when nothing accounts for it: no
+cross-reference behind it tells of its number, and the document uses that number or shows nothing of
+the state the object belongs to. Text that reads like an object inside a string, a page or an attached
+PDF does not count.
 
 ## Validating, end to end
 

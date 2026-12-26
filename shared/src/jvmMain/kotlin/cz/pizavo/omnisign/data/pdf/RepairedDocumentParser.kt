@@ -3,9 +3,11 @@ package cz.pizavo.omnisign.data.pdf
 import org.apache.pdfbox.cos.COSDictionary
 import org.apache.pdfbox.cos.COSName
 import org.apache.pdfbox.cos.COSObjectKey
+import org.apache.pdfbox.pdfparser.PDFObjectStreamParser
 import org.apache.pdfbox.pdfparser.PDFParser
 import org.apache.pdfbox.pdfparser.XrefTrailerResolver
 import org.apache.pdfbox.pdmodel.PDDocument
+import java.io.IOException
 
 /**
  * Reads [pdf] as PDFBox reads it, to tell whether the document is signed, whether it has anything that can forbid a
@@ -17,20 +19,20 @@ import org.apache.pdfbox.pdmodel.PDDocument
  *
  * - The file has more than PDFBox shows, and whoever opens the result goes by what the update builds on. PDFBox may go
  *   by an older cross-reference than the last, as when the document names the wrong place for it, and so miss what was
- *   added since, signatures among it. When it finds none and searches the file for the objects, it can miss that the
- *   document is encrypted, or take the catalog of an older state.
+ *   added since, signatures among it. The same happens to a state in between when a cross-reference names the wrong
+ *   place for the one before it ([MissedObjects]). When PDFBox finds none and searches the file for the objects, it can
+ *   miss that the document is encrypted, take the catalog of an older state, or drop the object at which the file ends.
  * - The update hides what PDFBox shows. When there is no cross-reference before it that it could name, nobody finds
  *   the objects any more that are packed into a stream with others, as the list of the pages usually is. And the
  *   objects it adds take the numbers of those that no cross-reference lists, if these are above all that are listed.
  *
- * @param unlisted The objects that the document refers to and has, but that no cross-reference lists
- *   ([CountingParser.count]).
+ * @param unlisted The objects that the document refers to, but that no cross-reference lists ([CountingParser.count]).
  */
-internal class RepairedDocumentParser(private val pdf: ByteArray, private val unlisted: Set<COSObjectKey>) :
+internal class RepairedDocumentParser(private val pdf: ByteArray, private val unlisted: UnlistedObjects) :
 	PDFParser(WorkCheckingBytes(pdf)) {
 
-	private val sections = mutableSetOf<Long>()
-	private val partsOfSections = mutableSetOf<Long>()
+	private val file = PdfText(pdf)
+	private val sections = mutableMapOf<Long, COSDictionary>()
 	private var hasPackedObjects = false
 
 	init {
@@ -62,11 +64,32 @@ internal class RepairedDocumentParser(private val pdf: ByteArray, private val un
 	/** Whether an update would hide something of what PDFBox shows as [document]. */
 	private fun hidesObjectsInUpdate(document: PDDocument): Boolean =
 		document.document.startXref == NOWHERE && hasPackedObjects ||
-			unlisted.any { it.number > document.document.highestXRefObjectNumber }
+			unlisted.found.any { it.number > document.document.highestXRefObjectNumber }
 
 	/** Whether the file has something that PDFBox misses in the [document] it shows. */
-	private fun showsLessThanThereIs(document: PDDocument): Boolean =
-		if (NOWHERE in sections) missesTrailer(document) else hasNewerState(document.document.xrefTable.values)
+	private fun showsLessThanThereIs(document: PDDocument): Boolean {
+		if (NOWHERE in sections) {
+			return missesTrailer(document) || missesObjects(document, chain = emptyList(), beside = emptyList())
+		}
+		val chain = sections.map { (place, trailer) -> CrossReference.of(file, place.toInt(), trailer) }
+		val beside = sections.values.map { it.getLong(COSName.XREF_STM) }
+		return hasNewerState(document.document.xrefTable.values + beside) || missesObjects(document, chain, beside)
+	}
+
+	/** Whether PDFBox, which goes by the cross-references in [chain], misses objects of the [document] it shows. */
+	private fun missesObjects(document: PDDocument, chain: List<CrossReference>, beside: List<Long>): Boolean =
+		MissedObjects(file, document.document, chain, beside, unlisted, ::numbersPackedAt).any()
+
+	/** The numbers of the objects in the stream that begins with [beginning], or none if it cannot be read. */
+	private fun numbersPackedAt(beginning: ObjectBeginning): Set<Long> = try {
+		source.seek(beginning.end.toLong())
+		(parseDirObject() as? COSDictionary)?.let(::parseCOSStream)?.use { stream ->
+			securityHandler?.decryptStream(stream, beginning.number, beginning.generation.toLong())
+			PDFObjectStreamParser(stream, document).readObjectNumbers().keys
+		}.orEmpty()
+	} catch (_: IOException) {
+		emptySet()
+	}
 
 	/**
 	 * Whether the last trailer in the file names another catalog than that of [document], or any names an encryption
@@ -85,26 +108,25 @@ internal class RepairedDocumentParser(private val pdf: ByteArray, private val un
 	 * [places] they list. The last thing in a sound document is the cross-reference with which its last state ends.
 	 */
 	private fun hasNewerState(places: Collection<Long>): Boolean {
-		val last = sections.max()
-		val known = (sections + partsOfSections + places).filter { it >= last }.mapTo(mutableSetOf(), ::skipBlanks)
-		val text = String(pdf, last.toInt(), pdf.size - last.toInt(), Charsets.ISO_8859_1)
-		return BEGINNING.findAll(text).any { last + it.range.first !in known }
+		val last = sections.keys.max()
+		val known = (sections.keys + places).filter { it >= last }.mapTo(mutableSetOf()) { file.skipBlanks(it.toInt()) }
+		val end = String(pdf, last.toInt(), pdf.size - last.toInt(), Charsets.ISO_8859_1)
+		return BEGINNING.findAll(end).any { last.toInt() + it.range.first !in known }
 	}
 
-	/** Where the text begins that PDFBox finds at [place], before which it accepts blanks. */
-	private fun skipBlanks(place: Long): Long =
-		(place until pdf.size).firstOrNull { !isWhitespace(pdf[it.toInt()].toInt()) } ?: place
-
-	/** The cross-references PDFBox goes by, which notes where each of them is, and where one has a second part. */
+	/** The cross-references PDFBox goes by, which notes where each of them is, and the trailer of each. */
 	private inner class Sections : XrefTrailerResolver() {
 
+		private var last = NOWHERE
+
 		override fun nextXrefObj(startBytePos: Long, type: XRefType) {
-			sections += startBytePos
+			last = startBytePos
+			sections[last] = COSDictionary()
 			super.nextXrefObj(startBytePos, type)
 		}
 
 		override fun setTrailer(trailer: COSDictionary) {
-			partsOfSections += trailer.getLong(COSName.XREF_STM)
+			sections[last] = trailer
 			super.setTrailer(trailer)
 		}
 	}

@@ -110,6 +110,26 @@ class LosingDocumentTest : FunSpec({
 		text.substringBeforeLast("startxref") + "startxref\n$place\n%%EOF\n"
 	}
 
+	/**
+	 * This document once another program has added a small object to it, which has [content], with a cross-reference
+	 * that names [previous] as the place of the one before it: a table, or a stream.
+	 */
+	fun ByteArray.updated(previous: Int, asStream: Boolean = false, content: String = "<</Note(small)>>"): ByteArray =
+		changed { text ->
+			val trailer = "/Size 1000/Prev $previous" + listOf("/Root \\d+ 0 R", "/Info \\d+ 0 R", "/ID ?\\[[^]]*]")
+				.mapNotNull { Regex(it).findAll(text).lastOrNull()?.value }.joinToString("")
+			val added = "900 0 obj\n$content\nendobj\n"
+			val place = text.length + added.length
+			val row = { type: Int, at: Int -> "%02x%06x00".format(type, at) }
+			val listed = if (asStream) {
+				"901 0 obj\n<</Type/XRef$trailer/W[1 3 1]/Index[900 2]/Filter/ASCIIHexDecode/Length 21>>stream\n" +
+					"${row(1, text.length)}${row(1, place)}>\nendstream\nendobj\n"
+			} else {
+				"xref\n900 1\n%010d 00000 n \ntrailer\n<<$trailer>>\n".format(text.length)
+			}
+			"$text$added${listed}startxref\n$place\n%%EOF\n"
+		}
+
 	/** This document without the last [count] rows of its last cross-reference table. */
 	fun ByteArray.withoutLastRows(count: Int): ByteArray = changed { text ->
 		val place = text.lastIndexOf("\nxref\n") + 1
@@ -170,8 +190,18 @@ class LosingDocumentTest : FunSpec({
 	val withoutData: suspend () -> ByteArray = { plain.signedBy(first, PADES_BASELINE_LT).withoutLastRows(2) }
 
 	/**
+	 * A document that two have signed and another program has updated, whose last cross-reference names the place near
+	 * that of the first signature, so that nothing leads to the second.
+	 */
+	fun withoutSecondSignature(asStream: Boolean): Pair<RenewFileStatus.Status, suspend () -> ByteArray> =
+		RenewFileStatus.Status.ERROR to {
+			val older = plain.signedBy(first)
+			older.signedBy(second).updated(previous = older.start() + 10, asStream)
+		}
+
+	/**
 	 * Documents that were signed and damaged since, all of which open as if nothing were missing, and what a renewal
-	 * says of each. It sees no signature in the state before the first, and a broken one where its bytes are damaged.
+	 * says of each. It sees a broken signature where the bytes of one are damaged.
 	 */
 	val damaged = mapOf<String, Pair<RenewFileStatus.Status, suspend () -> ByteArray>>(
 		"an encryption that a long tail hides" to
@@ -189,8 +219,22 @@ class LosingDocumentTest : FunSpec({
 			}
 		),
 		"a wrong place that is nearest to the first revision" to (
-			RenewFileStatus.Status.SKIPPED to
+			RenewFileStatus.Status.ERROR to
 				{ plain.signedBy(first).signedBy(second, PADES_BASELINE_LT).startingAt(17) }
+		),
+		"a later table that skips a signature" to withoutSecondSignature(asStream = false),
+		"a later stream that skips a signature" to withoutSecondSignature(asStream = true),
+		"a later table that skips every signature" to (
+			RenewFileStatus.Status.ERROR to {
+				plain.signedBy(first).signedBy(second).updated(previous = plain.start())
+			}
+		),
+		"a wrong place for the table that its only signature ends with" to
+			(RenewFileStatus.Status.ERROR to { plain.signedBy(first).startingAt(17) }),
+		"an end within the last object of a signature" to (
+			RenewFileStatus.Status.ERROR to {
+				plain.signedBy(first).signedBy(second).changed { it.substring(0, it.lastIndexOf(" 0 obj") + 30) }
+			}
 		),
 		"a table that lacks the last rows of the signature" to
 			(RenewFileStatus.Status.UNRECOVERABLE to { plain.signedBy(first).withoutLastRows(2) }),
@@ -299,6 +343,13 @@ class LosingDocumentTest : FunSpec({
 		"no end" to plain.changed { it.substringBeforeLast("startxref") },
 		"a table that lacks a row in the middle" to plain.withoutRow(8),
 		"an encryption" to plain.ofOwner(),
+		"an update by another program" to plain.updated(plain.start()),
+		"an update by another program that names a place near the right one" to
+			plain.updated(plain.start() + 3, asStream = true),
+		"an update that attaches a PDF without packing it" to plain.updated(
+			plain.start(),
+			content = "<</Length ${plain.size}>>stream\n${plain.toString(Charsets.ISO_8859_1)}\nendstream",
+		),
 	).forEach { (name, document) ->
 		test("a document with $name keeps all its parts while it is signed twice, once visibly, and extended") {
 			val look = VisibleSignatureParameters(x = 20f, y = 20f, width = 200f, height = 60f)
@@ -314,12 +365,30 @@ class LosingDocumentTest : FunSpec({
 		}
 	}
 
-	test("a renewal keeps all parts of a document whose places are a few bytes off") {
-		val document = plain.withOffsetsOff().signedBy(first)
+	mapOf<String, suspend () -> ByteArray>(
+		"whose places are a few bytes off" to { plain.withOffsetsOff().signedBy(first) },
+		"that another program has updated between and after its signatures" to {
+			val older = plain.signedBy(first)
+			val signedTwice = older.updated(older.start()).signedBy(second)
+			signedTwice.updated(signedTwice.start(), asStream = true)
+		},
+	).forEach { (which, documentWithIt) ->
+		test("a renewal keeps all parts of a document $which") {
+			val document = documentWithIt()
 
-		val (outcome, renewed) = renewed(document)
+			val (outcome, renewed) = renewed(document)
 
-		outcome.status shouldBe RenewFileStatus.Status.RENEWED
-		renewed.parts() shouldContainAll document.parts()
+			outcome.status shouldBe RenewFileStatus.Status.RENEWED
+			renewed.parts() shouldContainAll document.parts()
+		}
+	}
+
+	test("a renewal skips a document that only speaks of signatures") {
+		val document = plain.updated(plain.start(), content = "(1 0 obj <</Type/Sig/ByteRange[0 1 2 3]>>)")
+
+		val (outcome, left) = renewed(document)
+
+		outcome.status shouldBe RenewFileStatus.Status.SKIPPED
+		left shouldBe document
 	}
 })

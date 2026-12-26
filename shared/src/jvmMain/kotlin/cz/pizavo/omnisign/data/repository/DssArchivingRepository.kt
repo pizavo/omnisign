@@ -516,6 +516,9 @@ class DssArchivingRepository(
 
 			if (signatures.isEmpty()) {
 				renewalCheckCache.remove(filePath)
+				if (documentInputErrorDetector.hidesSignature(file.readBytes())) {
+					return ArchivingError.breaksWhenChanged().left()
+				}
 				return RenewalAssessment.noSignature().right()
 			}
 

@@ -175,6 +175,17 @@ class DocumentInputErrorDetectorTest : FunSpec({
 		detector.losesObjectsInUpdate(soundPdf).shouldBeFalse()
 	}
 
+	test("a signature that a document does not show is told from the mere word for one") {
+		val signed = HandwrittenPdf(
+			3 to "<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]/X 5 0 R>>", 5 to "<</ByteRange[0 1 2 3]/Contents<00>>>",
+		).plain()
+		val cutShort = signed.copyOf(signed.toString(Charsets.ISO_8859_1).lastIndexOf("endobj"))
+
+		detector.hidesSignature(signed).shouldBeFalse()
+		detector.hidesSignature(cutShort).shouldBeTrue()
+		detector.hidesSignature(soundPdf.copyOf(soundPdf.size - 40)).shouldBeFalse()
+	}
+
 	test("a document that cannot be opened loses nothing to an update, as opening it fails first") {
 		listOf(damagedPdf, text, ByteArray(0), forPassword, forCertificate).forEach { bytes ->
 			detector.losesObjectsInUpdate(bytes).shouldBeFalse()

@@ -36,7 +36,7 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
 	/** The objects that the cross-reference of the document lists, to some of which there are references before it. */
 	private var listed = emptySet<COSObjectKey>()
 
-	private val found = objectsIn(pdf)
+	private val objectsInFile = objectsIn(pdf)
 
 	/** Whether all objects have been counted, so that one which is read again for what DSS makes of it is not. */
 	private var isAllCounted = false
@@ -49,23 +49,22 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
 	/**
 	 * Read the whole document.
 	 *
-	 * @return The objects that the document refers to and has, but that no cross-reference lists, of which there are
-	 *   none in a sound one. PDFBox finds those that are not packed by searching the file for them.
+	 * @return The objects that the document refers to, but that no cross-reference lists.
 	 * @throws ObjectsTooLargeException When [meter] has enough.
 	 */
-	fun count(): Set<COSObjectKey> {
-		meter.add(ENTRY * found)
-		val hidden = mutableSetOf<COSObjectKey>()
-		(attempt { parse() } ?: return emptySet()).use {
+	fun count(): UnlistedObjects {
+		meter.add(ENTRY * objectsInFile)
+		val found = mutableSetOf<COSObjectKey>()
+		(attempt { parse() } ?: return UnlistedObjects.NONE).use {
 			document.xrefTable.entries.map { it.key to it.value }.forEach { (key, place) ->
 				if (place < 0) countPacked(-place, key) else read(key)
 			}
-			while (unread.isNotEmpty()) unread.removeFirst().let { if (read(it)) hidden += it }
+			while (unread.isNotEmpty()) unread.removeFirst().let { if (read(it)) found += it }
 			isAllCounted = true
 			keptByDss.sources.forEach { attempt { keptByDss.count(it) } }
 		}
-		objectStreams.values.forEach { packed -> packed.keys.filterTo(hidden) { it in unlisted } }
-		return hidden - listed
+		objectStreams.values.forEach { packed -> packed.keys.filterTo(found) { it in unlisted } }
+		return UnlistedObjects(found - listed, missing = unlisted - found - listed)
 	}
 
 	/**

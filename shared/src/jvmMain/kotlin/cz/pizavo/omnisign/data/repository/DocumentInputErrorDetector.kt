@@ -3,7 +3,9 @@ package cz.pizavo.omnisign.data.repository
 import cz.pizavo.omnisign.data.pdf.CountingParser
 import cz.pizavo.omnisign.data.pdf.DocumentOutline
 import cz.pizavo.omnisign.data.pdf.ObjectMeter
+import cz.pizavo.omnisign.data.pdf.PdfText
 import cz.pizavo.omnisign.data.pdf.RepairedDocumentParser
+import cz.pizavo.omnisign.data.pdf.UnlistedObjects
 import cz.pizavo.omnisign.data.pdf.UnpackingBudget
 import cz.pizavo.omnisign.data.pdf.UpdateComparison
 import cz.pizavo.omnisign.data.pdf.WorkCheckingBytes
@@ -13,7 +15,6 @@ import eu.europa.esig.dss.pades.exception.ProtectedDocumentException
 import eu.europa.esig.dss.spi.exception.IllegalInputException
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.cos.COSName
-import org.apache.pdfbox.cos.COSObjectKey
 import org.apache.pdfbox.io.RandomAccessRead
 import org.apache.pdfbox.pdfparser.PDFParser
 import org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException as PdfBoxInvalidPasswordException
@@ -147,6 +148,15 @@ class DocumentInputErrorDetector {
 	}
 
 	/**
+	 * Whether the PDF [bytes], which shows no signature, holds one all the same, because it is damaged in the way that
+	 * [losesObjectsInUpdate] tells of. The value of a signature is never packed, so its text tells that there is one.
+	 */
+	fun hidesSignature(bytes: ByteArray): Boolean {
+		val text = PdfText(bytes)
+		return (0 until text.size).any { text.has(BYTE_RANGE, it) } && losesObjectsInUpdate(bytes)
+	}
+
+	/**
 	 * What one reading of the PDF [bytes] tells of it before anything is spent on an operation: what
 	 * [losesObjectsInUpdate] does, whether it is signed, and whether it may forbid a signature. For a document that is
 	 * too damaged to be opened, or encrypted for the holders of certificates, none of it is so.
@@ -182,7 +192,7 @@ class DocumentInputErrorDetector {
 		return try {
 			PDFParser(WorkCheckingBytes(original)).parse().use { before ->
 				PDFParser(WorkCheckingBytes(changed)).parse().use { after ->
-					UpdateComparison(before.document, after.document, unlisted).keepsAll()
+					UpdateComparison(before.document, after.document, unlisted.found).keepsAll()
 				}
 			}
 		} catch (_: IOException) {
@@ -190,8 +200,8 @@ class DocumentInputErrorDetector {
 		}
 	}
 
-	/** The objects that the PDF [bytes] refers to and has, but that no cross-reference lists ([CountingParser]). */
-	private fun unlistedObjectsIn(bytes: ByteArray): Set<COSObjectKey> =
+	/** The objects that the PDF [bytes] refers to, but that no cross-reference lists ([CountingParser]). */
+	private fun unlistedObjectsIn(bytes: ByteArray): UnlistedObjects =
 		UnpackingBudget.current?.countObjects(InMemoryDocument(bytes))
 			?: CountingParser(bytes, ObjectMeter(Long.MAX_VALUE)).count()
 
@@ -251,6 +261,9 @@ class DocumentInputErrorDetector {
 	companion object {
 		/** The header every PDF starts with. */
 		private const val PDF_HEADER = "%PDF-"
+
+		/** What says in the value of a signature which bytes of the file it covers. */
+		private const val BYTE_RANGE = "/ByteRange"
 
 		/** The PDF specification allows the `%PDF-` header anywhere within the first 1 KB of the file. */
 		private const val PDF_HEADER_SEARCH_LIMIT = 1024
