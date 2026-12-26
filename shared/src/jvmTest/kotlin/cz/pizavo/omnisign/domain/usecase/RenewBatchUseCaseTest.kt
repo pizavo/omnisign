@@ -33,7 +33,6 @@ import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.RenewBatchResult
 import cz.pizavo.omnisign.domain.model.result.RenewFileStatus
 import cz.pizavo.omnisign.domain.model.result.RenewalAssessment
-import cz.pizavo.omnisign.domain.model.result.RenewalNeed
 import cz.pizavo.omnisign.domain.model.result.RenewalReason
 import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
@@ -83,7 +82,6 @@ import java.nio.file.AccessDeniedException
 import java.nio.file.FileSystemException
 import java.nio.file.FileSystems
 import java.nio.file.attribute.BasicFileAttributeView
-import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.DosFileAttributeView
 import java.nio.file.attribute.DosFileAttributes
 import java.nio.file.attribute.FileTime
@@ -106,7 +104,6 @@ import kotlin.io.path.setPosixFilePermissions
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
-import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -168,16 +165,17 @@ class RenewBatchUseCaseTest : FunSpec({
 
     fun globDir(dir: File) = dir.absolutePath.replace('\\', '/') + "/*.pdf"
 
-    /** Give this file the times of one that was made and written [age] ago, where that can be done. */
+    /** Give this file the times of one that was made and written [age] ago, as far as the system lets a program. */
     fun File.aged(age: Duration): File = apply {
         val time = FileTime.fromMillis((Clock.System.now() - age).toEpochMilliseconds())
         toPath().fileAttributesView<BasicFileAttributeView>().setTimes(time, null, time)
     }
 
-    /** Whether a file can be made to look old, as Windows and macOS let a program do, but Linux does not. */
-    val ageable = File(tmpDir, "probe-age").apply { createNewFile() }.aged(1.days).toPath()
-        .readAttributes<BasicFileAttributes>().creationTime().toMillis() <
-        (Clock.System.now() - 1.hours).toEpochMilliseconds()
+    /**
+     * Whether a file can be made to look old. Linux and macOS keep when it last changed in any way, which no program
+     * can set, and a run goes by that too.
+     */
+    val ageable = windows
 
     val baseGlobal = GlobalConfig(
         defaultHashAlgorithm = HashAlgorithm.SHA256,
