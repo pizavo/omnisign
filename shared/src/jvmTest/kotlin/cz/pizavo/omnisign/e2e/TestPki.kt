@@ -35,7 +35,6 @@ import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import org.bouncycastle.operator.jcajce.JcaDigestCalculatorProviderBuilder
 import java.io.ByteArrayOutputStream
 import java.math.BigInteger
-import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.Security
@@ -119,9 +118,9 @@ class TestPki(
 		password: String = "test1234",
 		ocspSigning: Boolean = false,
 		certificateAuthority: Boolean = false,
-		keySize: Int = RSA_KEY_SIZE,
+		keySize: Int = TEST_KEY_SIZE,
 	): Leaf {
-		val keyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(keySize) }.generateKeyPair()
+		val keyPair = testKeyPair(keySize)
 		val builder = JcaX509v3CertificateBuilder(
 			JcaX509CertificateHolder(caCert).subject,
 			BigInteger.valueOf(System.nanoTime()),
@@ -251,7 +250,6 @@ class TestPki(
 	private companion object {
 		const val BC = "BC"
 		const val SIGNATURE_ALGORITHM = "SHA256withRSA"
-		const val RSA_KEY_SIZE = 4096
 
 		/**
 		 * The CRL distribution point a leaf names unless told otherwise — the same address the

@@ -69,6 +69,16 @@ MockK keeps every mock, with all that it was called with, for as long as the JVM
 `io.kotest.provided.ProjectConfig`, which Kotest finds by its name, clears all mocks there once a spec
 is over. A mock must therefore not be shared between specs.
 
+Making an RSA key takes longer than most of what the specs of `shared` do with it. `testKeyPair()` in
+`TestKeys.kt`, from which `TestPki` and `RevocationLab` take theirs, therefore keeps every key pair it
+made: each spec is given a pair once, and the next spec in the same JVM is given the same ones again. So
+no spec may read what another one signed.
+
+Everything the specs log goes into their reports. The debug output of DSS, HttpClient, PDFBox and MockK
+made some of those larger than 100 MB, so `shared/src/jvmTest/resources/logback-test.xml` lets the
+libraries log from `INFO` up. Set the logger of a library to `DEBUG` there while you look for the reason
+of a failure.
+
 ### Running a single spec
 
 On the four JVM test tasks, Gradle's `--tests` filter selects specs by fully qualified class name,

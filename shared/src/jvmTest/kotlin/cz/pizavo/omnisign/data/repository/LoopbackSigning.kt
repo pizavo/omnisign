@@ -35,6 +35,7 @@ import cz.pizavo.omnisign.domain.usecase.CheckArchivalRenewalUseCase
 import cz.pizavo.omnisign.domain.usecase.ExtendDocumentUseCase
 import cz.pizavo.omnisign.domain.usecase.RenewBatchUseCase
 import cz.pizavo.omnisign.e2e.LocalTestTsa
+import cz.pizavo.omnisign.e2e.TEST_KEY_SIZE
 import cz.pizavo.omnisign.e2e.TestPki
 import eu.europa.esig.dss.token.Pkcs12SignatureToken
 import io.mockk.coEvery
@@ -219,7 +220,7 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 		commonName: String,
 		crl: String = SIGNER_CRL,
 		authority: TestPki.Leaf = signers,
-		keySize: Int = 4096,
+		keySize: Int = TEST_KEY_SIZE,
 		validForDays: Int = 365,
 		validTo: Date = daysFromNow(validForDays),
 		ocsp: String? = null,

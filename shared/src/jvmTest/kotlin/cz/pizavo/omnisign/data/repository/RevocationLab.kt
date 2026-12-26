@@ -15,6 +15,7 @@ import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
 import cz.pizavo.omnisign.domain.service.TimestampHashAlgorithmGuard
 import cz.pizavo.omnisign.e2e.LocalTestTsa
 import cz.pizavo.omnisign.e2e.TestPki
+import cz.pizavo.omnisign.e2e.testKeyPair
 import eu.europa.esig.dss.enumerations.Context
 import eu.europa.esig.dss.enumerations.DigestAlgorithm
 import eu.europa.esig.dss.enumerations.SignatureLevel
@@ -92,7 +93,6 @@ import java.io.File
 import java.math.BigInteger
 import java.net.InetSocketAddress
 import java.security.KeyPair
-import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.cert.X509Certificate
@@ -187,8 +187,8 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 		return url(listPath(issuer))
 	}
 
-	/** A new key pair. */
-	fun newKey(): KeyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(3072) }.generateKeyPair()
+	/** A key pair that this spec has not used yet. */
+	fun newKey(): KeyPair = testKeyPair()
 
 	/** [certificate] with the key of [key] and the certificates of [issuer] above it. */
 	private fun leaf(certificate: X509Certificate, key: KeyPair, issuer: TestPki.Leaf?): TestPki.Leaf {
