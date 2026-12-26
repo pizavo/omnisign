@@ -7,7 +7,9 @@ import java.io.IOException
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import kotlin.io.path.deleteIfExists
+import kotlin.io.path.getAttribute
 import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.readAttributes
 import kotlin.time.Duration
@@ -42,8 +44,9 @@ private val REPLACEMENT = Regex("""\.omnisign-[1-9a-f][0-9a-f]{11,15}\.tmp""")
  * No other file may ever be deleted here, one of a renewal that is still running on another computer as little as one
  * of the user's. So a file goes only when everything says what it is. It has exactly the name a renewal gives, for one
  * of the [documents] where the name holds one, and is no document of the job itself. It is a plain file, not a link, a
- * folder or a placeholder of cloud storage. And it was both made and last written longer than [LEFTOVER_AGE] ago.
- * Whatever cannot be read or told leaves the file where it is.
+ * folder or a placeholder of cloud storage. And every time the file system keeps of it, when it was made, last written
+ * and last changed in any way, is longer than [LEFTOVER_AGE] ago. Whatever cannot be read or told leaves the file where
+ * it is.
  *
  * The files the desktop app and the CLI write their results through have the names of [newReplacement] as well, so
  * those of a killed app that lie beside the documents go too.
@@ -95,12 +98,27 @@ private fun fileSystemTime(directory: Path): Instant? = try {
 }
 
 /**
- * How long before [now] the plain file [candidate] was made or last written, whichever is later, or `null` when it is
- * no plain file or its attributes cannot be read.
+ * How long before [now] the plain file [candidate] was made, last written or last changed ([changeTimeOf]), whichever
+ * is the latest, or `null` when it is no plain file or its attributes cannot be read.
  */
 private fun ageOf(candidate: Path, now: Instant): Duration? = try {
 	candidate.readAttributes<BasicFileAttributes>(LinkOption.NOFOLLOW_LINKS).takeIf { it.isRegularFile }
-		?.let { now - Instant.fromEpochMilliseconds(maxOf(it.creationTime(), it.lastModifiedTime()).toMillis()) }
+		?.let { listOfNotNull(it.creationTime(), it.lastModifiedTime(), changeTimeOf(candidate)).max() }
+		?.let { now - Instant.fromEpochMilliseconds(it.toMillis()) }
 } catch (_: IOException) {
 	null
 }
+
+/**
+ * When [file] or anything the file system says of it last changed, or `null` on Windows, where Java cannot tell.
+ *
+ * It is the one time that no program can set. macOS moves the time a file was made back along with the time it was last
+ * written, and a file system that keeps no time of making shows that of writing for it. A file put here a moment ago
+ * with the times of its original, as by a backup program, would so look as old as that original.
+ */
+private fun changeTimeOf(file: Path): FileTime? =
+	if ("unix" in file.fileSystem.supportedFileAttributeViews()) {
+		file.getAttribute("unix:ctime", LinkOption.NOFOLLOW_LINKS) as FileTime
+	} else {
+		null
+	}

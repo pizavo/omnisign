@@ -23,8 +23,8 @@ import kotlin.time.Instant
  * Verifies what [deleteRenewalLeftovers] deletes, and above all what it does not: a file goes only when its name, its
  * kind, its age and the document it belongs to all say that a killed renewal left it.
  *
- * Linux lets no program say when a file was made, so instead of making old files, the specs have the clock of the file
- * system go on after they have made them.
+ * Linux lets no program say when a file was made, nor macOS when it last changed, so instead of making old files, the
+ * specs have the clock of the file system go on after they have made them.
  */
 class RenewalLeftoversTest : FunSpec({
 
