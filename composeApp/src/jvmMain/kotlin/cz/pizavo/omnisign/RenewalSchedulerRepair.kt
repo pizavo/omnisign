@@ -20,10 +20,11 @@ private val logger = KotlinLogging.logger {}
  *
  * The job is registered again for [currentProgram], the program the Settings dialog would save now, with the run
  * time and log file the configuration saved, and that program is then saved in place of the one that is gone, so
- * that the next start leaves the job alone. Nothing changes when the saved program exists, when the configuration
- * names no program, when it has no renewal jobs or the job is not registered, when the program the app runs from is
- * not known, as under `java -jar`, or when the configuration cannot be read. A job that cannot be registered, and a
- * configuration that cannot be saved, are logged, and the app starts all the same.
+ * that the next start leaves the job alone. A job the user switched off in the OS scheduler starts the new program
+ * once they switch it on again, and stays off until then. Nothing changes when the saved program exists, when the
+ * configuration names no program, when it has no renewal jobs or the job is not registered, when the program the app
+ * runs from is not known, as under `java -jar`, or when the configuration cannot be read. A job that cannot be
+ * registered, and a configuration that cannot be saved, are logged, and the app starts all the same.
  *
  * @param configRepository The configuration, which names the program the job starts.
  * @param schedulerPort The OS scheduler that keeps the job.

@@ -146,6 +146,18 @@ class RenewalSchedulerRepairTest : FunSpec({
 		verify(exactly = 1) { schedulerPort.install(runningProgram, 5, 30, null, false) }
 	}
 
+	test("registers a job the user switched off for the running program too, and does not switch it on") {
+		val saved = configNaming(goneProgram)
+		configRepository.saveConfig(saved).shouldBeRight()
+		every { schedulerPort.status() } returns SchedulerStatus.SWITCHED_OFF
+
+		repair()
+
+		verify(exactly = 1) { schedulerPort.install(runningProgram, 5, 30, logFile, false) }
+		configRepository.loadConfig().shouldBeRight() shouldBe
+			saved.copy(schedulerConfig = saved.schedulerConfig.copy(cliExecutablePath = runningProgram))
+	}
+
 	test("takes a saved program that is no path the file system can take for one that is gone") {
 		configRepository.saveConfig(configNaming("C:/Omni${Char(0)}Sign/OmniSign.exe")).shouldBeRight()
 

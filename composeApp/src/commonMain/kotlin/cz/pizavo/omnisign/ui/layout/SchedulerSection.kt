@@ -11,6 +11,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import cz.pizavo.omnisign.domain.model.result.RenewalRunError
 import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
+import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.lumo.components.*
 import cz.pizavo.omnisign.lumo.components.textfield.UnderlinedTextField
@@ -41,6 +42,10 @@ import org.jetbrains.compose.resources.stringResource
  * installed and stops running while the user is logged out, as
  * [GlobalConfigEditState.schedulerNeedsLingering] tells, and says how to keep it running.
  *
+ * Where the user switched the job off with the tools of their system, a warning says that renewal does not run
+ * instead, with a checkbox, empty at first, that has the next save switch the job on again, as long as that save
+ * keeps the job ([GlobalConfigEditState.canSwitchSchedulerOn]).
+ *
  * @param state Current global config edit state containing scheduler fields.
  * @param onFieldChange Called with a transform to update the edit state.
  * @param isLinux Whether the app runs on Linux, and so hands the job to systemd rather than to Task
@@ -59,20 +64,35 @@ fun SchedulerSection(
 		Icon(
 			painter = painterResource(Res.drawable.icon_circle_filled),
 			contentDescription = null,
-			tint = if (state.schedulerInstalled) LumoTheme.colors.success
-			else LumoTheme.colors.textDisabled,
+			tint = when (state.schedulerStatus) {
+				SchedulerStatus.NOT_INSTALLED -> LumoTheme.colors.textDisabled
+				SchedulerStatus.INSTALLED -> LumoTheme.colors.success
+				SchedulerStatus.SWITCHED_OFF -> LumoTheme.colors.warning
+			},
 			modifier = Modifier.size(10.dp),
 		)
 		Text(
-			text = if (state.schedulerInstalled) stringResource(Res.string.scheduler_installed)
-			else stringResource(Res.string.scheduler_not_installed),
+			text = stringResource(
+				when (state.schedulerStatus) {
+					SchedulerStatus.NOT_INSTALLED -> Res.string.scheduler_not_installed
+					SchedulerStatus.INSTALLED -> Res.string.scheduler_installed
+					SchedulerStatus.SWITCHED_OFF -> Res.string.scheduler_switched_off
+				}
+			),
 			style = LumoTheme.typography.label1,
-			color = if (state.schedulerInstalled) LumoTheme.colors.success
-			else LumoTheme.colors.textSecondary,
+			color = when (state.schedulerStatus) {
+				SchedulerStatus.NOT_INSTALLED -> LumoTheme.colors.textSecondary
+				SchedulerStatus.INSTALLED -> LumoTheme.colors.success
+				SchedulerStatus.SWITCHED_OFF -> LumoTheme.colors.warning
+			},
 		)
 		InfoTooltip(
 			text = stringResource(Res.string.scheduler_auto_install_tooltip),
 		)
+	}
+
+	if (state.schedulerStatus == SchedulerStatus.SWITCHED_OFF) {
+		SwitchedOffNotice(state, onFieldChange)
 	}
 
 	loggedOutNotice(state, isLinux)?.let { notice ->
@@ -105,7 +125,7 @@ fun SchedulerSection(
 	}
 
 	state.renewalRunRecord?.let { record ->
-		if (state.renewalJobs.isNotEmpty() || state.schedulerInstalled) {
+		if (state.renewalJobs.isNotEmpty() || state.schedulerStatus.isSetUp) {
 			Spacer(modifier = Modifier.height(12.dp))
 			Text(
 				text = stringResource(
@@ -401,8 +421,56 @@ fun SchedulerSection(
 }
 
 /**
+ * What the scheduler section says about a scheduler job the user switched off: that renewal does not run, and,
+ * where the next save keeps the job, a checkbox to have that save switch it on again.
+ *
+ * @param state Current global config edit state containing scheduler fields.
+ * @param onFieldChange Called with a transform to update the edit state.
+ */
+@Composable
+private fun SwitchedOffNotice(
+	state: GlobalConfigEditState,
+	onFieldChange: ((GlobalConfigEditState) -> GlobalConfigEditState) -> Unit,
+) {
+	Spacer(modifier = Modifier.height(8.dp))
+	Row(
+		verticalAlignment = Alignment.CenterVertically,
+		horizontalArrangement = Arrangement.spacedBy(4.dp),
+	) {
+		Icon(
+			painter = painterResource(Res.drawable.icon_alert_warning),
+			contentDescription = null,
+			tint = LumoTheme.colors.warning,
+			modifier = Modifier.size(14.dp),
+		)
+		Text(
+			text = stringResource(Res.string.scheduler_switched_off_notice),
+			style = LumoTheme.typography.body2,
+			color = LumoTheme.colors.warning,
+		)
+	}
+	if (!state.canSwitchSchedulerOn) return
+	Spacer(modifier = Modifier.height(8.dp))
+	Row(
+		verticalAlignment = Alignment.CenterVertically,
+		horizontalArrangement = Arrangement.spacedBy(4.dp),
+	) {
+		Checkbox(
+			checked = state.schedulerSwitchOn,
+			onCheckedChange = { value -> onFieldChange { it.copy(schedulerSwitchOn = value) } },
+		)
+		Text(
+			text = stringResource(Res.string.scheduler_switch_on_label),
+			style = LumoTheme.typography.body2,
+		)
+		InfoTooltip(text = stringResource(Res.string.scheduler_switch_on_tooltip))
+	}
+}
+
+/**
  * What the scheduler section says about renewal while the user is logged out, or `null` where there is
- * nothing to say: without renewal jobs, as long as no job is installed either.
+ * nothing to say: without renewal jobs, as long as no job is installed either, and about a job the user
+ * switched off, which does not run while they are logged in either.
  *
  * Task Scheduler and launchd start the job only while the user is logged in. A systemd user timer also runs
  * while they are logged out when lingering is enabled for their account, which is asked only about an
@@ -413,9 +481,10 @@ fun SchedulerSection(
  * @param isLinux Whether the app runs on Linux.
  */
 internal fun loggedOutNotice(state: GlobalConfigEditState, isLinux: Boolean): StringResource? = when {
-	state.renewalJobs.isEmpty() && !state.schedulerInstalled -> null
+	state.schedulerStatus == SchedulerStatus.SWITCHED_OFF -> null
+	state.renewalJobs.isEmpty() && !state.schedulerStatus.isSetUp -> null
 	!isLinux -> Res.string.scheduler_runs_while_logged_in
-	state.schedulerInstalled -> null
+	state.schedulerStatus.isSetUp -> null
 	else -> Res.string.scheduler_runs_with_lingering
 }
 

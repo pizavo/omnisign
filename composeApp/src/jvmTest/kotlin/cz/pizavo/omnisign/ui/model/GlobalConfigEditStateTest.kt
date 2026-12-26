@@ -11,6 +11,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
+import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.domain.model.value.Sensitive
@@ -79,6 +80,12 @@ class GlobalConfigEditStateTest : FunSpec({
 		val a = GlobalConfigEditState(addSignatureTimestamp = false)
 		val b = GlobalConfigEditState(addSignatureTimestamp = true)
 		a.contentEquals(b) shouldBe false
+	}
+
+	test("asking for the scheduler to be switched on is a change to save, its status is not") {
+		val state = GlobalConfigEditState()
+		state.contentEquals(state.copy(schedulerSwitchOn = true)) shouldBe false
+		state.contentEquals(state.copy(schedulerStatus = SchedulerStatus.SWITCHED_OFF)) shouldBe true
 	}
 
 	test("contentEquals ignores transient fields") {

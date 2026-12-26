@@ -707,7 +707,7 @@ class SigningViewModel(
 			withContext(ioDispatcher) {
 				renewalJobAssigner?.assignToExistingJob(jobName, offer.outputFile)?.fold(
 					ifLeft = { error -> _pendingRenewalOffer.value = offer.copy(error = error) },
-					ifRight = { name -> _pendingRenewalOffer.value = offer.copy(assignedJobName = name, error = null) },
+					ifRight = { assignment -> _pendingRenewalOffer.value = offer.assignedTo(assignment) },
 				)
 			}
 		}
@@ -727,7 +727,7 @@ class SigningViewModel(
 			withContext(ioDispatcher) {
 				renewalJobAssigner?.createNewJob(job)?.fold(
 					ifLeft = { error -> _pendingRenewalOffer.value = offer.copy(error = error) },
-					ifRight = { name -> _pendingRenewalOffer.value = offer.copy(assignedJobName = name, error = null) },
+					ifRight = { assignment -> _pendingRenewalOffer.value = offer.assignedTo(assignment) },
 				)
 			}
 		}

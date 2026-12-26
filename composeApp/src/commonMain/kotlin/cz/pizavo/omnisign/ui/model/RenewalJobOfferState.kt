@@ -13,6 +13,9 @@ import cz.pizavo.omnisign.domain.model.config.RenewalJob
  * @property coveringJob The existing job whose glob patterns already match [outputFile],
  *   or `null` when no such job exists.
  * @property assignedJobName Name of the job the file was assigned to, set after a successful assignment.
+ * @property schedulerSwitchedOff Whether the user switched off the OS scheduler job that runs the renewal
+ *   jobs, so that neither [coveringJob] nor the assigned job runs before it is switched on again. Known
+ *   only once the file has such a job.
  * @property error The error from the last failed assignment attempt, or `null`.
  */
 data class RenewalJobOfferState(
@@ -22,6 +25,18 @@ data class RenewalJobOfferState(
 	val activeProfile: String? = null,
 	val coveringJob: RenewalJob? = null,
 	val assignedJobName: String? = null,
+	val schedulerSwitchedOff: Boolean = false,
 	val error: RenewalOfferError? = null,
-)
+) {
+
+	/**
+	 * This offer once the file is assigned to a job, as [assignment] tells, without the error of an earlier
+	 * attempt.
+	 */
+	fun assignedTo(assignment: RenewalJobAssignment): RenewalJobOfferState = copy(
+		assignedJobName = assignment.jobName,
+		schedulerSwitchedOff = assignment.schedulerSwitchedOff,
+		error = null,
+	)
+}
 

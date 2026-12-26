@@ -36,6 +36,9 @@ import org.jetbrains.compose.resources.stringResource
  * opened already covers (a glob pattern matches the output path). When a job added since then
  * covers it, an informational message is shown instead of the assignment form.
  *
+ * Both that message and the confirmation of an assignment say so when the user switched the OS scheduler
+ * job off ([RenewalJobOfferState.schedulerSwitchedOff]), as the renewal job does not run then.
+ *
  * @param state Current [RenewalJobOfferState] with available jobs, profiles, and coverage info.
  * @param onAssignExisting Called with the job name when the user assigns to an existing job.
  * @param onCreateNew Called with a new [RenewalJob] when the user creates a new job.
@@ -61,9 +64,9 @@ fun RenewalJobOfferDialog(
 
 			Box(modifier = Modifier.weight(1f)) {
 				if (state.assignedJobName != null) {
-					RenewalOfferAssignedContent(state.assignedJobName)
+					RenewalOfferAssignedContent(state.assignedJobName, state.schedulerSwitchedOff)
 				} else if (state.coveringJob != null) {
-					RenewalOfferAlreadyCoveredContent(state.coveringJob)
+					RenewalOfferAlreadyCoveredContent(state.coveringJob, state.schedulerSwitchedOff)
 				} else {
 					RenewalOfferFormContent(
 						state = state,
@@ -115,9 +118,10 @@ private fun RenewalOfferHeader(onClose: () -> Unit) {
  * Content shown when the file was successfully assigned to a renewal job.
  *
  * @param jobName Name of the job the file was assigned to.
+ * @param schedulerSwitchedOff Whether the user switched off the OS scheduler job that runs it.
  */
 @Composable
-private fun RenewalOfferAssignedContent(jobName: String) {
+private fun RenewalOfferAssignedContent(jobName: String, schedulerSwitchedOff: Boolean) {
 	Column(
 		modifier = Modifier
 			.fillMaxSize()
@@ -142,6 +146,7 @@ private fun RenewalOfferAssignedContent(jobName: String) {
 			style = LumoTheme.typography.body2,
 			color = LumoTheme.colors.textSecondary,
 		)
+		if (schedulerSwitchedOff) RenewalOfferSwitchedOffWarning()
 	}
 }
 
@@ -149,9 +154,10 @@ private fun RenewalOfferAssignedContent(jobName: String) {
  * Content shown when an existing job already covers the file.
  *
  * @param coveringJob The job that already covers the file.
+ * @param schedulerSwitchedOff Whether the user switched off the OS scheduler job that runs it.
  */
 @Composable
-private fun RenewalOfferAlreadyCoveredContent(coveringJob: RenewalJob) {
+private fun RenewalOfferAlreadyCoveredContent(coveringJob: RenewalJob, schedulerSwitchedOff: Boolean) {
 	Column(
 		modifier = Modifier
 			.fillMaxSize()
@@ -175,6 +181,28 @@ private fun RenewalOfferAlreadyCoveredContent(coveringJob: RenewalJob) {
 			text = stringResource(Res.string.renewaloffer_covered_message, coveringJob.name),
 			style = LumoTheme.typography.body2,
 			color = LumoTheme.colors.textSecondary,
+		)
+		if (schedulerSwitchedOff) RenewalOfferSwitchedOffWarning()
+	}
+}
+
+/** The warning that no renewal job runs, as the user switched the OS scheduler job off, and where to switch it on. */
+@Composable
+private fun RenewalOfferSwitchedOffWarning() {
+	Row(
+		horizontalArrangement = Arrangement.spacedBy(4.dp),
+		verticalAlignment = Alignment.CenterVertically,
+	) {
+		Icon(
+			painter = painterResource(Res.drawable.icon_alert_warning),
+			contentDescription = null,
+			modifier = Modifier.size(14.dp),
+			tint = LumoTheme.colors.warning,
+		)
+		Text(
+			text = stringResource(Res.string.renewaloffer_scheduler_switched_off),
+			style = LumoTheme.typography.body2,
+			color = LumoTheme.colors.warning,
 		)
 	}
 }

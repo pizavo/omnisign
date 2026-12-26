@@ -14,6 +14,7 @@ import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.localizableText
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
@@ -60,7 +61,9 @@ import kotlin.time.Instant
  * When a [SchedulerPort] is available, the OS-level renewal scheduler is
  * automatically installed or removed on save, and when a configuration archive is
  * imported, depending on whether renewal jobs are configured and an executable path
- * is available (auto-detected or manual).
+ * is available (auto-detected or manual). A scheduler job the user switched off with the tools
+ * of their system stays off through all of this, until they ask for it to be switched on with
+ * [GlobalConfigEditState.schedulerSwitchOn].
  *
  * @param getConfigUseCase Use-case for reading the current application configuration.
  * @param setGlobalConfigUseCase Use-case for updating and persisting the global configuration.
@@ -260,8 +263,8 @@ class SettingsViewModel(
                 ifRight = { appConfig ->
                     val hasStored = withContext(ioDispatcher) { hasStoredTsaPassword(appConfig.global) }
                     val hasStoredProxy = withContext(ioDispatcher) { hasStoredProxyPassword(appConfig.global) }
-                    val installed = withContext(ioDispatcher) { schedulerInstalled() }
-                    val needsLingering = schedulerNeedsLingering(installed)
+                    val schedulerStatus = withContext(ioDispatcher) { schedulerStatus() }
+                    val needsLingering = schedulerNeedsLingering(schedulerStatus)
                     val runRecord = withContext(ioDispatcher) {
                         try { renewalRunRecordStore?.load() } catch (_: Exception) { null }
                     }
@@ -277,11 +280,11 @@ class SettingsViewModel(
                         availableProfiles = appConfig.profiles.keys.sorted(),
                         activeProfile = appConfig.activeProfile,
                         schedulerConfig = appConfig.schedulerConfig,
-                        schedulerInstalled = installed,
+                        schedulerStatus = schedulerStatus,
                         schedulerAutoDetectedPath = autoDetectedExecutablePath,
                         trustedCertificates = listedCerts?.getOrNull().orEmpty(),
                     ).let {
-                        val missing = !installed && it.renewalJobs.isNotEmpty() &&
+                        val missing = !schedulerStatus.isSetUp && it.renewalJobs.isNotEmpty() &&
                                 it.effectiveSchedulerExecutablePath != null
                         it.copy(
                             trustedCertsAvailable = trustStore != null,
@@ -458,15 +461,18 @@ class SettingsViewModel(
      * job at all, as on Linux without a systemd user instance. A changed choice of the title bar that
      * cannot be saved stays unsaved in the form too, and is the error unless the scheduler gave one.
      * Whether the job, once registered, stops running while the user is logged out is read again, as
-     * [GlobalConfigEditState.schedulerNeedsLingering] tells. When [session] has ended since, as
-     * [updateStateWithin] tells, the form, its baseline and [onSuccess] are left alone, as [save] tells.
+     * [GlobalConfigEditState.schedulerNeedsLingering] tells. A request to switch the job on is done with
+     * once the job is no longer switched off, and stays in the form, unsaved, while it still is. When
+     * [session] has ended since, as [updateStateWithin] tells, the form, its baseline and [onSuccess] are
+     * left alone, as [save] tells.
      */
     private suspend fun finishSave(saved: GlobalConfigEditState, session: Job?, onSuccess: () -> Unit) {
-        val (schedulerError, installed) = withContext(ioDispatcher) {
+        val (schedulerError, schedulerStatus) = withContext(ioDispatcher) {
             val err = syncScheduler(saved)
-            err to schedulerInstalled()
+            err to schedulerStatus()
         }
-        val needsLingering = schedulerNeedsLingering(installed)
+        val stillSwitchedOff = schedulerStatus == SchedulerStatus.SWITCHED_OFF
+        val needsLingering = schedulerNeedsLingering(schedulerStatus)
         val titleBarBefore = _initialState.value?.useNativeTitleBar ?: saved.useNativeTitleBar
         val titleBarSaved = !isLinuxDesktop || saveUseNativeTitleBar(saved.useNativeTitleBar) ||
             saved.useNativeTitleBar == titleBarBefore
@@ -489,7 +495,8 @@ class SettingsViewModel(
                 it.copy(
                     saving = false,
                     error = SettingsError.Domain(certError.localizableText()),
-                    schedulerInstalled = installed,
+                    schedulerStatus = schedulerStatus,
+                    schedulerSwitchOn = it.schedulerSwitchOn && stillSwitchedOff,
                     schedulerInstallPending = schedulerInstallPending,
                     schedulerNeedsLingering = needsLingering,
                 )
@@ -508,7 +515,8 @@ class SettingsViewModel(
             saving = false,
             error = error,
             useNativeTitleBar = if (titleBarSaved) saved.useNativeTitleBar else titleBarBefore,
-            schedulerInstalled = installed,
+            schedulerStatus = schedulerStatus,
+            schedulerSwitchOn = false,
             schedulerNeedsLingering = needsLingering,
             hasStoredPassword = passwordStored,
             loadedTimestampServer = savedServer,
@@ -523,7 +531,8 @@ class SettingsViewModel(
             live.copy(
                 saving = false,
                 error = error,
-                schedulerInstalled = installed,
+                schedulerStatus = schedulerStatus,
+                schedulerSwitchOn = live.schedulerSwitchOn && stillSwitchedOff,
                 schedulerInstallPending = schedulerInstallPending,
                 schedulerNeedsLingering = needsLingering,
                 hasStoredPassword = passwordStored,
@@ -713,8 +722,10 @@ class SettingsViewModel(
      * manually entered), the scheduler is installed (or updated), unless its run time or log file
      * is one a save refuses, as [GlobalConfigEditState.schedulerFieldError] tells: that error is
      * returned instead, and the scheduler is left as it was. A save refuses such a field before it
-     * gets here, so only an import meets it. Otherwise, the scheduler is uninstalled, as
-     * [removeFromScheduler] does. If the [schedulerPort] is not available the method is a no-op.
+     * gets here, so only an import meets it. A job the user switched off is updated but stays off,
+     * unless [GlobalConfigEditState.schedulerSwitchOn] asks for it to be on. Otherwise, the scheduler
+     * is uninstalled, as [removeFromScheduler] does. If the [schedulerPort] is not available the
+     * method is a no-op.
      *
      * @return The error of a run time or log file a save refuses, a
      *   [SettingsError.SchedulerInstallFailed] when the scheduler install failed, a
@@ -732,7 +743,7 @@ class SettingsViewModel(
                     runAtHour = editState.schedulerHour.toIntOrNull()?.coerceIn(0, 23) ?: defaults.runAtHour,
                     runAtMinute = editState.schedulerMinute.toIntOrNull()?.coerceIn(0, 59) ?: defaults.runAtMinute,
                     logFilePath = editState.schedulerLogFile.trim().ifBlank { null },
-                    switchOn = false,
+                    switchOn = editState.schedulerSwitchOn,
                 )
                 null
             } catch (e: Exception) {
@@ -755,7 +766,7 @@ class SettingsViewModel(
      *   reason where one is given, or `null`.
      */
     private fun removeFromScheduler(port: SchedulerPort): SettingsError? {
-        val wasInstalled = schedulerInstalled()
+        val wasSetUp = schedulerStatus().isSetUp
         val failure = try {
             port.uninstall()
             null
@@ -763,16 +774,17 @@ class SettingsViewModel(
             e
         }
         return SettingsError.SchedulerRemovalFailed(failure?.message)
-            .takeIf { wasInstalled && (failure != null || schedulerInstalled()) }
+            .takeIf { wasSetUp && (failure != null || schedulerStatus().isSetUp) }
     }
 
     /**
-     * Whether the OS scheduler has the renewal job registered, as [SchedulerPort.status] tells:
-     * `false` without a [schedulerPort], and when asking fails. Asking may start a process, so callers
-     * run it on [ioDispatcher].
+     * Whether the OS scheduler has the renewal job registered, and whether the user switched it off
+     * there, as [SchedulerPort.status] tells: [SchedulerStatus.NOT_INSTALLED] without a
+     * [schedulerPort], and when asking fails. Asking may start a process, so callers run it on
+     * [ioDispatcher].
      */
-    private fun schedulerInstalled(): Boolean =
-        try { schedulerPort?.status()?.isSetUp == true } catch (_: Exception) { false }
+    private fun schedulerStatus(): SchedulerStatus =
+        try { schedulerPort?.status() } catch (_: Exception) { null } ?: SchedulerStatus.NOT_INSTALLED
 
     /**
      * Whether the OS scheduler can register the renewal job on this system at all, as
@@ -784,13 +796,13 @@ class SettingsViewModel(
     }
 
     /**
-     * Whether the OS scheduler job, when [installed], stops running while the user is logged out, as
+     * Whether the OS scheduler job stops running while the user is logged out, as
      * [SchedulerPort.needsLingering] tells, asked on the [ioDispatcher] as finding out may start a
-     * process: `false` while the job is not installed, without a [schedulerPort], and when asking
-     * fails.
+     * process: `false` while the job, whose [status] this is, is not installed or switched off, without
+     * a [schedulerPort], and when asking fails.
      */
-    private suspend fun schedulerNeedsLingering(installed: Boolean): Boolean =
-        installed && withContext(ioDispatcher) {
+    private suspend fun schedulerNeedsLingering(status: SchedulerStatus): Boolean =
+        status == SchedulerStatus.INSTALLED && withContext(ioDispatcher) {
             try { schedulerPort?.needsLingering() == true } catch (_: Exception) { false }
         }
 

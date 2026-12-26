@@ -1,6 +1,10 @@
 <resources>
 	<string name="scheduler_installed">Plánovač je nainstalován</string>
 	<string name="scheduler_not_installed">Plánovač není nainstalován</string>
+	<string name="scheduler_switched_off">Plánovač je vypnutý</string>
+	<string name="scheduler_switched_off_notice">Obnova neběží, protože úloha plánovače na tomto počítači je vypnutá.</string>
+	<string name="scheduler_switch_on_label">Při uložení plánovač zapnout</string>
+	<string name="scheduler_switch_on_tooltip">Úloha plánovače byla vypnuta mimo OmniSign: volbou „Zakázat“ v Plánovači úloh ve Windows, příkazem „launchctl disable“ v macOS nebo „systemctl --user disable“ v Linuxu. Uložení úlohu aktualizuje, ale nechá ji vypnutou, pokud toto políčko nezaškrtnete.</string>
 	<string name="scheduler_needs_lingering">Obnova běží jen tehdy, když jste přihlášeni, takže běh zmeškaný v době, kdy jste odhlášeni, počká na vaše další přihlášení. Aby běžela i po odhlášení, spusťte v terminálu příkaz „loginctl enable-linger“.</string>
 	<string name="scheduler_runs_while_logged_in">Obnova běží jen tehdy, když jste přihlášeni k tomuto počítači.</string>
 	<string name="scheduler_runs_with_lingering">Když jste odhlášeni, obnova běží jen tehdy, pokud byl pro váš účet spuštěn příkaz „loginctl enable-linger“.</string>
