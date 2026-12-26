@@ -13,8 +13,9 @@ import cz.pizavo.omnisign.domain.model.text.MessageKey
  * The error's own message names no option, since the desktop app and the server show it too, so
  * [failWith] prints the hint after it: for signing at a level that carries a timestamp without a
  * timestamp server, the options that configure one; for a hash algorithm or a signing key whose
- * expiration date has passed under a FAIL level, the options that lower the level; and for a certificate alias that
- * is missing or matches no certificate, the commands that list the aliases; and for a new profile named
+ * expiration date has passed under a FAIL level, the options that lower the level; for a signing certificate that
+ * has expired, the option that signs with it all the same; for a certificate alias that is missing or matches
+ * no certificate, the commands that list the aliases; and for a new profile named
  * `none`, why the name is refused and how an import takes another.
  */
 fun OperationError.cliHint(): String? = when {
@@ -25,6 +26,10 @@ fun OperationError.cliHint(): String? = when {
 		"Lower the algorithm expiration level to WARN with --algo-expiration-level, or with " +
 			"--algo-expiration-level-after-update for an algorithm that expires after the policy update, " +
 			"in 'omnisign config set' or 'omnisign config profile edit'."
+
+	this is SigningError.ExpiredCertificate ->
+		"Add --allow-expired-certificate to sign with this certificate all the same. Such a signature fails " +
+			"validation."
 
 	messageKey == MessageKey.SIGNING_KEYSTORE_CERT_REQUIRED ->
 		"Run 'omnisign certificates list --keystore <file>' to see the aliases of its certificates, and pass " +

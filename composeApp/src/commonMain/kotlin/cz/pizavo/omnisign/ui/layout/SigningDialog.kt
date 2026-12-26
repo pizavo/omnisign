@@ -15,6 +15,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo
 import cz.pizavo.omnisign.domain.repository.LockedTokenInfo
 import cz.pizavo.omnisign.domain.repository.TokenDiscoveryWarning
@@ -330,7 +331,7 @@ private fun SigningFormContent(
 						tint = LumoTheme.colors.warning,
 					)
 					Text(
-						text = warnings.first().tokenName,
+						text = shownInReport(warnings.first().tokenName),
 						style = LumoTheme.typography.body2,
 						color = LumoTheme.colors.textSecondary,
 					)
@@ -366,10 +367,10 @@ private fun SigningFormContent(
 					itemLabel = { alias ->
 						val cert = state.certificates.find { it.alias == alias }
 						if (cert != null) {
-							val source = cert.tokenName.takeIf { it.isNotBlank() }?.let { "; $it" } ?: ""
+							val source = shownInReport(cert.tokenName).let { if (it.isNotBlank()) "; $it" else "" }
 							stringResource(Res.string.signing_cert_dropdown_item_label, cert.commonName(), cert.validTo.formattedDate(), source)
 						} else {
-							alias
+							shownInReport(alias)
 						}
 					},
 					itemContent = { alias ->
@@ -820,7 +821,7 @@ private fun LockedTokensAccordion(
 							verticalAlignment = Alignment.CenterVertically,
 						) {
 							Text(
-								text = locked.tokenName,
+								text = shownInReport(locked.tokenName),
 								style = LumoTheme.typography.body2,
 								color = LumoTheme.colors.textSecondary,
 								modifier = Modifier.weight(1f),
@@ -867,7 +868,8 @@ private fun LockedTokensAccordion(
  * Underneath, in a smaller secondary style, the expiry is shown as `valid until <date>`,
  * followed by `; <source>` when the source token name is known so the same certificate
  * present on more than one source stays distinguishable. When [cert] is `null` (alias not
- * yet matched to a loaded certificate) only the raw [alias] string is shown.
+ * yet matched to a loaded certificate) only the [alias] string is shown. Every name is written
+ * with [shownInReport].
  *
  * @param alias Raw alias string used as a fallback when [cert] is unavailable.
  * @param cert The matched [AvailableCertificateInfo], or `null` if not yet resolved.
@@ -875,7 +877,7 @@ private fun LockedTokensAccordion(
 @Composable
 private fun CertDropdownRow(alias: String, cert: AvailableCertificateInfo?) {
 	if (cert == null) {
-		Text(text = alias, style = LumoTheme.typography.body2)
+		Text(text = shownInReport(alias), style = LumoTheme.typography.body2)
 		return
 	}
 	Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -917,8 +919,12 @@ private fun CertDropdownRow(alias: String, cert: AvailableCertificateInfo?) {
 			}
 		}
 		val expiry = stringResource(Res.string.signing_cert_valid_until, cert.validTo.formattedDate())
+		val source = shownInReport(cert.tokenName)
 		Text(
-			text = if (cert.tokenName.isNotBlank()) stringResource(Res.string.signing_cert_valid_until_source, expiry, cert.tokenName) else expiry,
+			text = when {
+				source.isNotBlank() -> stringResource(Res.string.signing_cert_valid_until_source, expiry, source)
+				else -> expiry
+			},
 			style = LumoTheme.typography.body3,
 			color = LumoTheme.colors.textSecondary,
 			maxLines = 1,

@@ -1,6 +1,14 @@
 package cz.pizavo.omnisign.data.repository
 
+import cz.pizavo.omnisign.data.pdf.CountingParser
+import cz.pizavo.omnisign.data.pdf.DocumentOutline
+import cz.pizavo.omnisign.data.pdf.ObjectMeter
+import cz.pizavo.omnisign.data.pdf.PdfText
+import cz.pizavo.omnisign.data.pdf.RepairedDocumentParser
+import cz.pizavo.omnisign.data.pdf.TrialSignature
+import cz.pizavo.omnisign.data.pdf.UnlistedObjects
 import cz.pizavo.omnisign.data.pdf.UnpackingBudget
+import cz.pizavo.omnisign.data.pdf.UpdateComparison
 import cz.pizavo.omnisign.data.pdf.WorkCheckingBytes
 import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.pades.exception.InvalidPasswordException
@@ -13,6 +21,7 @@ import org.apache.pdfbox.pdfparser.PDFParser
 import org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException as PdfBoxInvalidPasswordException
 import org.apache.pdfbox.pdmodel.encryption.StandardSecurityHandler
 import java.io.IOException
+import java.util.Arrays
 
 /**
  * Classifies input-document failures that arise during a PAdES operation (signing, extension or
@@ -85,6 +94,12 @@ class DocumentInputErrorDetector {
 	}
 
 	/**
+	 * Whether something else comes before the PDF header that [looksLikePdf] finds in [bytes]. PDFBox opens such a
+	 * document, but DSS takes only what starts with the header for a PDF, and so neither signs nor extends it.
+	 */
+	fun hasBytesBeforeHeader(bytes: ByteArray): Boolean = looksLikePdf(bytes) && !startsWithPdfHeader(bytes)
+
+	/**
 	 * Whether [exception], with which the validation of the document [bytes] ended, is the document's
 	 * own fault: it is not a PDF, or it is a PDF that cannot be read, being damaged or needing a
 	 * password.
@@ -117,7 +132,96 @@ class DocumentInputErrorDetector {
 	 * first.
 	 */
 	fun isDamaged(exception: Throwable, bytes: ByteArray): Boolean =
-		hasInputOutputError(exception) && !opensInMemory(bytes)
+		hasInputOutputError(exception) && openingFailure(bytes) is IOException
+
+	/**
+	 * Whether the PDF [bytes] is damaged in such a way that it opens, but would lose something of what it has once
+	 * signing or extending appends to it: pages, attachments, earlier signatures or its encryption. That is so when
+	 * PDFBox misses something of it ([RepairedDocumentParser]), or drops something when it adds a signature
+	 * ([TrialSignature]). Ask before anything is spent on such an operation, and [keepsAll] once it is done.
+	 *
+	 * It is `false` for a document that cannot be opened at all. The operation then fails, and [isEncrypted] and
+	 * [isDamaged] tell why.
+	 */
+	fun losesObjectsInUpdate(bytes: ByteArray): Boolean = try {
+		outline(bytes).losesObjectsInUpdate
+	} catch (_: InvalidPasswordException) {
+		false
+	}
+
+	/**
+	 * Whether the PDF [bytes], which shows no signature, holds one all the same, because PDFBox misses something of it
+	 * ([RepairedDocumentParser]). The value of a signature is never packed, so its text tells that there is one.
+	 *
+	 * @throws InvalidPasswordException when the document needs a password to be opened.
+	 */
+	fun hidesSignature(bytes: ByteArray): Boolean {
+		val text = PdfText(bytes)
+		return (0 until text.size).any { text.has(BYTE_RANGE, it) } &&
+			shownOutline(bytes, unlistedObjectsIn(bytes)).losesObjectsInUpdate
+	}
+
+	/**
+	 * What one reading of the PDF [bytes] tells of it before anything is spent on an operation: what
+	 * [losesObjectsInUpdate] does, whether it is signed, and whether it may forbid a signature. For a document that is
+	 * too damaged to be opened, or encrypted for the holders of certificates, none of it is so.
+	 *
+	 * This counts towards the limits of the operation on computing time and memory, and throws what the operation
+	 * would throw once it goes over one of them.
+	 *
+	 * @throws InvalidPasswordException when the document needs a password to be opened, with the message with which DSS
+	 *   refuses such a document.
+	 */
+	internal fun outline(bytes: ByteArray): DocumentOutline {
+		val unlisted = unlistedObjectsIn(bytes)
+		val outline = shownOutline(bytes, unlisted)
+		if (outline.losesObjectsInUpdate) return outline
+		val signed = TrialSignature(bytes).signed() ?: return outline
+		return outline.copy(losesObjectsInUpdate = !hasAllOf(bytes, signed, unlisted))
+	}
+
+	/**
+	 * What reading the PDF [bytes] tells of it, whose [unlisted] objects are known, or nothing if it does not open.
+	 *
+	 * @throws InvalidPasswordException when it needs a password to be opened, as [outline] says.
+	 */
+	private fun shownOutline(bytes: ByteArray, unlisted: UnlistedObjects): DocumentOutline = try {
+		RepairedDocumentParser(bytes, unlisted).outline()
+	} catch (e: PdfBoxInvalidPasswordException) {
+		throw InvalidPasswordException("Encrypted document : ${e.message}")
+	} catch (_: IOException) {
+		DocumentOutline(losesObjectsInUpdate = false, isSigned = false, mayForbidSignature = false)
+	}
+
+	/**
+	 * Whether [changed], which signing or extending has made of the PDF [original] by appending to it, opens and still
+	 * has all that the original has ([UpdateComparison]). DSS writes such a document without reading it back, so ask
+	 * this before one is handed out or takes the place of the original, whatever [losesObjectsInUpdate] has said.
+	 *
+	 * This counts towards the limits of the operation, as [outline] does.
+	 */
+	fun keepsAll(original: ByteArray, changed: ByteArray): Boolean {
+		if (Arrays.mismatch(original, changed) in original.indices) return false
+		val unlisted = unlistedObjectsIn(original)
+		UnpackingBudget.current?.countObjects(InMemoryDocument(changed))
+		return hasAllOf(original, changed, unlisted)
+	}
+
+	/** Whether [changed] opens and has all of [original], whose [unlisted] objects are known ([UpdateComparison]). */
+	private fun hasAllOf(original: ByteArray, changed: ByteArray, unlisted: UnlistedObjects): Boolean = try {
+		PDFParser(WorkCheckingBytes(original)).parse().use { before ->
+			PDFParser(WorkCheckingBytes(changed)).parse().use { after ->
+				UpdateComparison(before.document, after.document, unlisted.found).keepsAll()
+			}
+		}
+	} catch (_: IOException) {
+		false
+	}
+
+	/** The objects that the PDF [bytes] refers to, but that no cross-reference lists ([CountingParser]). */
+	private fun unlistedObjectsIn(bytes: ByteArray): UnlistedObjects =
+		UnpackingBudget.current?.countObjects(InMemoryDocument(bytes))
+			?: CountingParser(bytes, ObjectMeter(Long.MAX_VALUE)).count()
 
 	/** Whether [exception], or any exception in its cause chain, is an `IOException`. */
 	private fun hasInputOutputError(exception: Throwable): Boolean =
@@ -127,9 +231,12 @@ class DocumentInputErrorDetector {
 	private fun startsWithPdfHeader(bytes: ByteArray): Boolean =
 		bytes.decodeToString(0, minOf(bytes.size, PDF_HEADER.length)) == PDF_HEADER
 
-	/** Whether PDFBox can parse the PDF [bytes] without a file to work in, so that only they can fail it. */
-	private fun opensInMemory(bytes: ByteArray): Boolean =
-		reading(bytes) { Loader.loadPDF(it).close() }.exceptionOrNull() !is IOException
+	/**
+	 * What PDFBox ends with when it parses the PDF [bytes] without a file to work in, so that only they can fail it, or
+	 * `null` when it can parse them.
+	 */
+	private fun openingFailure(bytes: ByteArray): Throwable? =
+		reading(bytes) { Loader.loadPDF(it).close() }.exceptionOrNull()
 
 	/**
 	 * What [read] makes of the PDF [bytes], which an operation has failed on. This counts towards the limits of that
@@ -172,6 +279,9 @@ class DocumentInputErrorDetector {
 	companion object {
 		/** The header every PDF starts with. */
 		private const val PDF_HEADER = "%PDF-"
+
+		/** What says in the value of a signature which bytes of the file it covers. */
+		private const val BYTE_RANGE = "/ByteRange"
 
 		/** The PDF specification allows the `%PDF-` header anywhere within the first 1 KB of the file. */
 		private const val PDF_HEADER_SEARCH_LIMIT = 1024

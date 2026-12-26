@@ -8,6 +8,7 @@ import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.CertificateEntry
@@ -400,7 +401,7 @@ class DssTokenService(
 		if (password?.value.isNullOrEmpty()) {
 			return SigningError.loadCertificatesFromTokenFailed(
 				tokenInfo.name,
-				details = "PIN required for PKCS#11 token '${tokenInfo.name}'",
+				details = "PIN required for PKCS#11 token '${shownInReport(tokenInfo.name)}'",
 			).left()
 		}
 		return tokenLocks.withLock(tokenInfo.id) {
@@ -647,7 +648,7 @@ class DssTokenService(
 			val filePath = tokenInfo.path
 				?: throw IllegalArgumentException("Path required for file token '${tokenInfo.name}'")
 			val pwd = password ?: error("Password required for file token '${tokenInfo.name}'")
-			Pkcs12SignatureToken(File(filePath).inputStream(), KeyStore.PasswordProtection(pwd.value.toCharArray()))
+			KeystoreFileToken(File(filePath).inputStream(), KeyStore.PasswordProtection(pwd.value.toCharArray()))
 		}
 		TokenType.WINDOWS_MY -> MSCAPISignatureToken()
 		TokenType.MACOS_KEYCHAIN -> AppleSignatureToken()

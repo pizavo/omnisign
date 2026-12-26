@@ -35,6 +35,12 @@ import kotlin.time.Instant
  *   to speak of.
  * @property signaturesBelowLt The DSS identifiers of the other signatures that are below B-LT, also when they
  *   are not what [reason] is about: an archive timestamp that is due comes before them.
+ * @property expiredSigners The names in the signing certificates whose expiry set a deadline that is final
+ *   ([deadlineIsFinal]) and has passed. Empty when none has, and when a verdict that an earlier version kept is
+ *   replayed.
+ * @property sealsRefresh Whether the step of [RenewalReason.LT_REFRESH_NEEDED] has to seal the new data as well,
+ *   rather than leave that to a next one. An extension to any level first adds a timestamp to a document that holds a
+ *   signature without one, also when that signature is given up, and that timestamp would seal the old data.
  */
 data class RenewalAssessment(
     val need: RenewalNeed,
@@ -45,10 +51,15 @@ data class RenewalAssessment(
     val unreadPolicyFile: String? = null,
     val lostSignatures: List<LostSignature> = emptyList(),
     val signaturesBelowLt: Set<String> = emptySet(),
+    val expiredSigners: List<String> = emptyList(),
+    val sealsRefresh: Boolean = false,
 ) {
-    /** The DSS identifiers of all signatures that are lost or below B-LT. */
+    /**
+     * The DSS identifiers of all signatures that are lost or below B-LT, without those that do not verify
+     * ([LostSignature.isBroken]), which an extension passes over.
+     */
     val unpreserved: Set<String>
-        get() = signaturesBelowLt + lostSignatures.map { it.id }
+        get() = signaturesBelowLt + lostSignatures.filterNot { it.isBroken }.map { it.id }
 
     companion object {
         /** The document needs no action; nothing is due. */
@@ -73,9 +84,17 @@ data class RenewalAssessment(
         /**
          * The step implied by [reason] can no longer be performed, its deadline [dueAt] having
          * passed. Reported once rather than retried, since no later attempt can succeed.
+         *
+         * @param expiredSigners Whose signing certificates expired by that deadline or after it.
          */
-        fun unrecoverable(reason: RenewalReason, dueAt: Instant? = null): RenewalAssessment =
-            RenewalAssessment(RenewalNeed.UNRECOVERABLE, reason, dueAt, deadlineIsFinal = true)
+        fun unrecoverable(
+            reason: RenewalReason,
+            dueAt: Instant? = null,
+            expiredSigners: List<String> = emptyList(),
+        ): RenewalAssessment =
+            RenewalAssessment(
+                RenewalNeed.UNRECOVERABLE, reason, dueAt, deadlineIsFinal = true, expiredSigners = expiredSigners,
+            )
 
         /** The document carries no signature for signature-scoped renewal to extend. */
         fun noSignature(): RenewalAssessment = RenewalAssessment(RenewalNeed.NO_SIGNATURE)

@@ -86,6 +86,29 @@ class DssWarningSanitizerTest : FunSpec({
 		result.raw.shouldContainExactly(own.english())
 	}
 
+	test("what DSS logs of a broken signature is left out only when OmniSign names the signature itself") {
+		val raw = listOf(
+			"Determining signing certificate from certificate candidates list failed: " +
+				"[Best candidate validation failed : Unable to validate CMS Signature]",
+			"Some completely unknown DSS message",
+		)
+		val unknown = LocalizableText.Literal(raw.last())
+		val told = listOf(
+			LocalizableText.of(MessageKey.WARNING_SIGNATURE_BROKEN, "Jane"),
+			LocalizableText.of(MessageKey.WARNING_SIGNATURE_UNVERIFIABLE),
+		)
+		val other = LocalizableText.of(MessageKey.SIGNING_ALGORITHM_EXPIRED, "RIPEMD160", "2014-08-01")
+
+		told.forEach { broken ->
+			val named = sanitizer.sanitize(raw, ownWarnings = listOf(broken))
+
+			named.annotatedSummaries.map { it.summary }.shouldContainExactly(broken, unknown)
+			named.raw.shouldContainExactly(listOf(broken.english()) + raw)
+		}
+		sanitizer.sanitize(raw, ownWarnings = listOf(other)).annotatedSummaries.map { it.summary }
+			.shouldContainExactly(other, LocalizableText.Literal(raw.first()), unknown)
+	}
+
 	test("REVOCATION_NOT_FOUND groups multiple certificates") {
 		val raw = listOf(
 			"No revocation found for the certificate C-AAAA1111BBBB2222CCCC3333DDDD4444EEEE5555FFFF6666",
@@ -111,7 +134,7 @@ class DssWarningSanitizerTest : FunSpec({
 		)
 		val result = sanitizer.sanitize(raw)
 		result.summaries shouldHaveSize 1
-		result.summaries[0] shouldContain "untrusted chain"
+		result.summaries[0] shouldContain "chain ends at no trusted certificate"
 	}
 
 	test("REVOCATION_STATUS_UNKNOWN patterns are matched") {
@@ -397,7 +420,7 @@ class DssWarningSanitizerTest : FunSpec({
 		)
 		val result = sanitizer.sanitize(raw)
 		result.summaries shouldHaveSize 1
-		result.summaries[0] shouldContain "untrusted chain"
+		result.summaries[0] shouldContain "chain ends at no trusted certificate"
 	}
 
 	test("a missing-revocation status naming missing data beside an untrusted chain reports both, in either order") {
@@ -1111,27 +1134,61 @@ class DssWarningSanitizerTest : FunSpec({
 		result.raw.shouldContainExactly(listOf(own.english()) + raw)
 	}
 
-	test("a missing issuer is not reported beside an untrusted chain that names the same certificate") {
-		val asked = mutableListOf<Set<String>>()
+	test("a missing issuer is not reported beside an untrusted chain that names the same certificate, but told of") {
 		val raw = listOf(
 			"Issuer not found for certificate C-BBBB2222",
 			"Revocation data is missing for one or more certificate(s). [C-BBBB2222: $untrustedChainDetail]",
 		)
 
-		val result = sanitizer.sanitize(raw, withoutIssuer = { ids -> ids.associateWith { it }.also { asked += ids } })
+		val result =
+			sanitizer.sanitize(raw, withoutIssuer = { mapOf("C-BBBB2222" to IssuerlessCertificate("Bob", true)) })
 
 		keyedIds(result) shouldContainExactly
 			listOf(MessageKey.WARNING_REVOCATION_UNTRUSTED_CHAIN to listOf("C-BBBB2222"))
-		asked.shouldBeEmpty()
+		result.withoutAuthority shouldBe mapOf("C-BBBB2222" to "Bob")
+	}
+
+	test("nobody is asked for the names of certificates without an issuer when there are none") {
+		sanitizer.sanitize(
+			listOf("No revocation found for the certificate C-AAAA1111"),
+			withoutIssuer = { error("There is none to ask about.") },
+		).withoutAuthority shouldBe emptyMap()
+	}
+
+	listOf(
+		"Signature field with name 'Approval' does not contain a signature",
+		"Signature field with name 'Two\nlines' does not contain a signature",
+		"Cannot access the image metadata : Cannot read image metadata. MimeType or image name must be specified!. " +
+			"Returns default info.",
+		"No AIA certificates have been retrieved for a certificate with Id 'C-AAAA1111'",
+	).forEach { line ->
+		test("'${line.take(40)}', which nobody can do anything about, stays among the raw warnings") {
+			val other = "Unable to retrieve AIA certificates with URL 'http://127.0.0.1/ca' : no answer"
+
+			val result = sanitizer.sanitize(listOf(line, other))
+
+			result.annotatedSummaries shouldContainExactly listOf(AnnotatedWarning(LocalizableText.Literal(other)))
+			result.raw shouldContainExactly listOf(line, other)
+		}
+	}
+
+	test("a sentence about skipped revocation checks holds whether or not an authority is trusted") {
+		val summary = sanitizer
+			.sanitize(listOf("External revocation check is skipped for untrusted certificate : C-AAAA1111"))
+			.summaries.single()
+
+		summary shouldBe "Revocation checks were skipped for 1 certificate whose chain ends at no trusted " +
+			"certificate. Trust the certificate authority, directly or through a trusted list, to have them made."
 	}
 
 	test("of the certificates without an issuer, only those the caller names are reported") {
 		val raw = listOf("C-AAAA1111", "C-BBBB2222").map { "Issuer not found for certificate $it" }
 
-		val result = sanitizer.sanitize(raw, withoutIssuer = { mapOf("C-BBBB2222" to "Bob") })
+		val result = sanitizer.sanitize(raw, withoutIssuer = { mapOf("C-BBBB2222" to IssuerlessCertificate("Bob")) })
 
 		result.annotatedSummaries.map { it.summary } shouldContainExactly
 			listOf(LocalizableText.of(MessageKey.WARNING_ISSUER_NOT_FOUND, "Bob"))
+		result.withoutAuthority shouldBe emptyMap()
 	}
 
 	test("a missing issuer is reported only for the certificates the summary is asked for") {

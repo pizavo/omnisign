@@ -50,6 +50,7 @@ import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldEndWith
+import io.kotest.matchers.string.shouldStartWith
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.every
@@ -439,6 +440,27 @@ class DssSigningRepositoryRevokedCertificateTest : FunSpec({
 				.shouldBeLeft().shouldBeInstanceOf<SigningError.CertificateRevoked>()
 
 			error.details!! shouldEndWith "; revoked on: unknown; reason: unspecified"
+		} finally {
+			unmockkStatic(::signingChainRevocation)
+		}
+	}
+
+	test("a line break in the name of a revoked certificate shows as an escape in the message and the details") {
+		val eve = ca.issueLeaf("Eve\nreason: none", Date(now - 3 * day), Date(now + 365 * day))
+		val revocation = mockk<RevocationToken<*>> {
+			every { relatedCertificate } returns CertificateToken(eve.certificate)
+			every { revocationDate } returns null
+			every { reason } returns null
+		}
+		mockkStatic(::signingChainRevocation)
+		try {
+			every { signingChainRevocation(any(), any()) } returns revocation
+			val error = repository(revokedSigner, listOf(crlRevoking()))
+				.sign(revokedSigner, SignatureLevel.PADES_BASELINE_B)
+				.shouldBeLeft().shouldBeInstanceOf<SigningError.CertificateRevoked>()
+
+			error.message shouldStartWith "The certificate issued to Eve\\u000areason: none has been revoked"
+			error.details!! shouldStartWith "Subject: CN=Eve\\u000areason: none; serial number: "
 		} finally {
 			unmockkStatic(::signingChainRevocation)
 		}

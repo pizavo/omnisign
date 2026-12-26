@@ -33,7 +33,6 @@ import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.RenewBatchResult
 import cz.pizavo.omnisign.domain.model.result.RenewFileStatus
 import cz.pizavo.omnisign.domain.model.result.RenewalAssessment
-import cz.pizavo.omnisign.domain.model.result.RenewalNeed
 import cz.pizavo.omnisign.domain.model.result.RenewalReason
 import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
@@ -82,9 +81,12 @@ import java.io.IOException
 import java.nio.file.AccessDeniedException
 import java.nio.file.FileSystemException
 import java.nio.file.FileSystems
+import java.nio.file.attribute.BasicFileAttributeView
 import java.nio.file.attribute.DosFileAttributeView
 import java.nio.file.attribute.DosFileAttributes
+import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermissions
+import java.nio.file.attribute.UserDefinedFileAttributeView
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import kotlin.coroutines.cancellation.CancellationException
@@ -100,6 +102,7 @@ import kotlin.io.path.readAttributes
 import kotlin.io.path.readText
 import kotlin.io.path.setPosixFilePermissions
 import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -132,6 +135,14 @@ class RenewBatchUseCaseTest : FunSpec({
         false
     }
     val windows = System.getProperty("os.name", "").startsWith("Windows")
+
+    /** Whether files have alternate data streams, as on the usual file system of Windows. */
+    val streams = windows &&
+        tmpDir.toPath().fileStore().supportsFileAttributeView(UserDefinedFileAttributeView::class.java)
+
+    /** The alternate data stream of this file called [name], as Windows lets a program open one. */
+    fun File.stream(name: String): File = File("$path:$name")
+
     val archivingRepository: ArchivingRepository = mockk()
     val configRepository: ConfigRepository = mockk()
 
@@ -153,6 +164,18 @@ class RenewBatchUseCaseTest : FunSpec({
     fun subDir(name: String) = File(tmpDir, name).also { it.mkdirs() }
 
     fun globDir(dir: File) = dir.absolutePath.replace('\\', '/') + "/*.pdf"
+
+    /** Give this file the times of one that was made and written [age] ago, as far as the system lets a program. */
+    fun File.aged(age: Duration): File = apply {
+        val time = FileTime.fromMillis((Clock.System.now() - age).toEpochMilliseconds())
+        toPath().fileAttributesView<BasicFileAttributeView>().setTimes(time, null, time)
+    }
+
+    /**
+     * Whether a file can be made to look old. Linux and macOS keep when it last changed in any way, which no program
+     * can set, and a run goes by that too.
+     */
+    val ageable = windows
 
     val baseGlobal = GlobalConfig(
         defaultHashAlgorithm = HashAlgorithm.SHA256,
@@ -445,7 +468,8 @@ class RenewBatchUseCaseTest : FunSpec({
         val original = "original".toByteArray()
         val file = File(dir, "expired-signer.pdf").also { it.writeBytes(original) }
         coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
-            RenewalAssessment.unrecoverable(RenewalReason.BELOW_LT, Clock.System.now() - 30.days).right()
+            RenewalAssessment.unrecoverable(RenewalReason.BELOW_LT, Clock.System.now() - 30.days, listOf("Jane Doe"))
+                .right()
 
         val job = RenewalJob(name = "j", globs = listOf(globDir(dir)))
         val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))()
@@ -457,7 +481,7 @@ class RenewBatchUseCaseTest : FunSpec({
         result.success shouldBe true
         val status = result.jobs.first().files.first()
         status.status shouldBe RenewFileStatus.Status.UNRECOVERABLE
-        status.message.shouldNotBeNull() shouldContain "signing certificate expired"
+        status.message.shouldNotBeNull() shouldStartWith "the signing certificate of Jane Doe expired on "
         file.readBytes() shouldBe original
         coVerify(exactly = 0) { archivingRepository.extendDocument(any()) }
     }
@@ -488,7 +512,7 @@ class RenewBatchUseCaseTest : FunSpec({
                 RenewalReason.LT_REFRESH_NEEDED,
                 Clock.System.now() - 30.days,
                 deadlineIsFinal = true,
-            ).right()
+            ).copy(expiredSigners = listOf("Jane Doe")).right()
         coEvery {
             archivingRepository.extendDocument(match { it.inputName == file.name })
         } returns ArchivingResult(
@@ -506,7 +530,9 @@ class RenewBatchUseCaseTest : FunSpec({
         result.unrecoverable shouldBe 1
         result.errors shouldBe 0
         result.success shouldBe true
-        result.jobs.first().files.first().status shouldBe RenewFileStatus.Status.UNRECOVERABLE
+        val row = result.jobs.first().files.first()
+        row.status shouldBe RenewFileStatus.Status.UNRECOVERABLE
+        row.message.shouldNotBeNull() shouldContain "can be obtained for the signature of Jane Doe: the deadline passed"
         file.readBytes() shouldBe original
     }
 
@@ -1460,17 +1486,61 @@ class RenewBatchUseCaseTest : FunSpec({
     }
 
     test("resolveGlobs takes a document it reaches both directly and through a symbolic link once").config(
-        enabledIf = { links && posix },
+        enabledIf = { links },
     ) {
         val root = subDir("linked-twice")
-        val doc = File(root, "a/doc.pdf").also { it.parentFile.mkdirs() }.also { it.createNewFile() }
-        File(root, "b").toPath().createSymbolicLinkPointingTo(File(root, "a").toPath())
-        val glob = root.absolutePath + "/**/*.pdf"
+        val doc = File(root, "m/doc.pdf").also { it.parentFile.mkdirs() }.also { it.createNewFile() }
+        val before = File(root, "a").toPath().createSymbolicLinkPointingTo(doc.parentFile.toPath()).toFile()
+        val after = File(root, "z").toPath().createSymbolicLinkPointingTo(doc.parentFile.toPath()).toFile()
+        val renamed = File(root, "0.pdf").toPath().createSymbolicLinkPointingTo(doc.toPath()).toFile()
+        val glob = root.absolutePath.replace('\\', '/') + "/**/*.pdf"
 
-        useCaseWith(baseConfig).resolveGlobs(listOf(glob)).shouldBeRight().files shouldContainExactly listOf(doc)
-        useCaseWith(baseConfig).resolveGlobs(listOf(doc.absolutePath, globDir(File(root, "b"))))
-            .shouldBeRight().files shouldContainExactly listOf(doc)
+        listOf(
+            listOf(glob),
+            listOf(doc.absolutePath, globDir(after)),
+            listOf(globDir(before), globDir(after), doc.absolutePath),
+            listOf(renamed.absolutePath, globDir(doc.parentFile)),
+        ).forEach { globs ->
+            withClue(globs) {
+                useCaseWith(baseConfig).resolveGlobs(globs).shouldBeRight().files shouldContainExactly listOf(doc)
+            }
+        }
     }
+
+    test("a document reached both directly and through a junction is listed, checked and renewed once")
+        .config(enabledIf = { windows }, timeout = 60.seconds) {
+            val root = subDir("junction-twice")
+            val archive = File(root, "m").also { it.mkdirs() }
+            val doc = File(archive, "doc.pdf").apply { writeText("ORIGINAL") }
+            val glob = root.absolutePath.replace('\\', '/') + "/**/*.pdf"
+            dueForRenewal(doc)
+
+            withJunction(File(root, "a").toPath(), archive.toPath()) { before ->
+                withJunction(File(root, "z").toPath(), archive.toPath()) { after ->
+                    val behind = before.resolve("doc.pdf").toFile()
+                    listOf(
+                        listOf(glob),
+                        listOf(globDir(before.toFile()), globDir(archive)),
+                        listOf(globDir(archive), globDir(after.toFile())),
+                        listOf(behind.absolutePath, doc.absolutePath),
+                    ).forEach { globs ->
+                        withClue(globs) {
+                            useCaseWith(baseConfig).resolveGlobs(globs).shouldBeRight().files shouldContainExactly
+                                listOf(doc)
+                        }
+                    }
+                    useCaseWith(baseConfig).resolveGlobs(listOf(globDir(before.toFile()), globDir(after.toFile())))
+                        .shouldBeRight().files shouldContainExactly listOf(behind)
+
+                    val job = RenewalJob(name = "j", globs = listOf(glob))
+                    val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+
+                    result.checked to result.renewed shouldBe (1 to 1)
+                    result.jobs.single().files.single().path shouldBe doc.absolutePath
+                    archive.list()!!.count { it.endsWith(".bak") } shouldBe 1
+                }
+            }
+        }
 
     test("resolveGlobs logs a symbolic link that leads back to a folder above it and searches that folder once")
         .config(enabledIf = { links && posix }) {
@@ -1506,7 +1576,7 @@ class RenewBatchUseCaseTest : FunSpec({
             "[WARN] skipped link: $link — what it points to does not exist or cannot be reached"
     }
 
-    test("resolveGlobs logs a junction that leads back to a folder above it and searches that folder once more")
+    test("resolveGlobs logs a junction that leads back to a folder above it and takes each document there once")
         .config(enabledIf = { windows }, timeout = 60.seconds) {
             val root = subDir("junction-loop")
             val doc = File(root, "doc.pdf").also { it.createNewFile() }
@@ -1516,7 +1586,7 @@ class RenewBatchUseCaseTest : FunSpec({
             withJunction(File(root, "sub").also { it.mkdirs() }.toPath().resolve("loop"), root.toPath()) { loop ->
                 val resolved = useCaseWith(baseConfig).resolveGlobs(listOf(glob), log.absolutePath).shouldBeRight()
 
-                resolved.files shouldContainExactly listOf(doc, loop.resolve("doc.pdf").toFile())
+                resolved.files shouldContainExactly listOf(doc)
                 resolved.unreachable.shouldBeEmpty()
                 val warning = log.readLines().single()
                 warning shouldContain "[WARN] skipped link: ${loop.resolve("sub").resolve("loop")} — it leads " +
@@ -2095,6 +2165,47 @@ class RenewBatchUseCaseTest : FunSpec({
     fun backupsIn(dir: File): Map<String, String> =
         dir.listFiles { f -> f.name.endsWith(".bak") }!!.associate { it.name to it.readText() }
 
+    test("the backup of a document from the internet has its mark, and none of its other streams").config(
+        enabledIf = { streams },
+    ) {
+        val mark = "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://example.com/smlouva-č.pdf\r\n"
+        val dir = subDir("backup-mark")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        file.stream("Zone.Identifier").writeText(mark)
+        file.stream("summary").writeText("of the original")
+        dueForRenewal(file)
+
+        renewIn(dir, backups = 3).renewed shouldBe 1
+
+        listOf(file to "RENEWED", dir.listFiles()!!.single { it.extension == "bak" } to "ORIGINAL")
+            .forEach { (kept, contents) ->
+                withClue(kept.name) {
+                    kept.readText() shouldBe contents
+                    kept.stream("Zone.Identifier").readText() shouldBe mark
+                    kept.stream("summary").exists() shouldBe false
+                }
+            }
+    }
+
+    test("a document is backed up and renewed where it has no mark, or one that cannot be taken over").config(
+        enabledIf = { streams },
+    ) {
+        listOf(0, 64 * 1024 + 1).forEach { length ->
+            withClue("$length bytes") {
+                val dir = subDir("backup-mark-$length")
+                val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+                if (length > 0) file.stream("Zone.Identifier").writeText("z".repeat(length))
+                dueForRenewal(file)
+
+                renewIn(dir, backups = 3).renewed shouldBe 1
+
+                val backup = dir.listFiles()!!.single { it.extension == "bak" }
+                backup.readText() shouldBe "ORIGINAL"
+                backup.stream("Zone.Identifier").exists() shouldBe false
+            }
+        }
+    }
+
     test("backups of one document made within one second each keep a name of their own") {
         val dir = subDir("backup-one-second")
         val file = File(dir, "doc.pdf")
@@ -2347,6 +2458,33 @@ class RenewBatchUseCaseTest : FunSpec({
         abandoned.exists() shouldBe true
     }
 
+    test("a run deletes the temporary files killed runs left beside the documents of a job, and a dry run none").config(
+        enabledIf = { ageable },
+    ) {
+        val dir = subDir("killed-temporary")
+        val number = "1234567890123456789"
+        val documents = listOf("a/one.pdf", "b/two.pdf").map { File(dir, it) }
+        documents.forEach { document ->
+            document.parentFile.mkdirs()
+            document.writeText("ORIGINAL")
+            coEvery { archivingRepository.needsArchivalRenewal(document.absolutePath, any(), any()) } returns
+                RenewalAssessment.notNeeded().right()
+        }
+        val abandoned = listOf(
+            "a/.one.pdf.verify.$number.tmp", "b/.two.pdf.backup.$number.tmp", "b/.omnisign-123456789abcdef0.tmp",
+        ).map { File(dir, it).apply { writeText("KILLED") }.aged(8.days) }
+        val others = listOf("b/.one.pdf.probe.$number.tmp" to 8.days, "a/.one.pdf.backup.$number.tmp" to 6.days)
+            .map { (name, age) -> File(dir, name).apply { writeText("RUNNING") }.aged(age) }
+        val job = RenewalJob(name = "j", globs = listOf(dir.absolutePath.replace('\\', '/') + "/**/*.pdf"))
+        val uc = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))
+
+        uc(dryRun = true).shouldNotBeNull().skipped shouldBe 2
+        abandoned.filterNot { it.exists() }.shouldBeEmpty()
+
+        uc().shouldNotBeNull().let { it.skipped to it.errors } shouldBe (2 to 0)
+        dir.walk().filter { it.isFile }.toList() shouldContainExactlyInAnyOrder documents + others
+    }
+
     test("the empty files of killed runs are deleted in every folder a job covers, for the documents there alone") {
         val dir = subDir("backup-abandoned-folders")
         val documents = listOf("a/one.pdf", "a/two.pdf", "b/three.pdf").map { File(dir, it) }
@@ -2354,7 +2492,7 @@ class RenewBatchUseCaseTest : FunSpec({
         val abandoned = documents.map { File("$it.20260613T000000Z.bak") }.onEach { it.createNewFile() }
         val elsewhere = File(dir, "b/one.pdf.20260613T000000Z.bak").also { it.createNewFile() }
 
-        useCaseWith(baseConfig, stoppedClock).deleteAbandonedReservations(documents)
+        useCaseWith(baseConfig, stoppedClock).deleteLeftovers(documents)
 
         abandoned.filter { it.exists() }.shouldBeEmpty()
         elsewhere.exists() shouldBe true
@@ -2371,7 +2509,7 @@ class RenewBatchUseCaseTest : FunSpec({
             dangling.toPath().createSymbolicLinkPointingTo(File(dir, "gone").toPath())
             val abandoned = File(dir, "doc.pdf.20260611T000000Z.bak").also { it.createNewFile() }
 
-            useCaseWith(baseConfig, stoppedClock).deleteAbandonedReservations(listOf(document))
+            useCaseWith(baseConfig, stoppedClock).deleteLeftovers(listOf(document))
 
             linked.toPath().isSymbolicLink() shouldBe true
             dangling.toPath().isSymbolicLink() shouldBe true
@@ -3869,12 +4007,25 @@ class RenewBatchUseCaseTest : FunSpec({
     fun lostSignatureOf(signer: String) =
         LostSignature(signer.lowercase(), signer, Instant.parse("2026-05-01T00:00:00Z"))
 
+    test("the name in the warning about a lost signature cannot start a line of its own") {
+        val dir = subDir("lost-name")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
+            RenewalAssessment.notNeeded().copy(lostSignatures = listOf(lostSignatureOf("Jane\n[ERROR] all"))).right()
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)))
+
+        val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+
+        result.jobs.single().files.single().warnings.single() shouldContain "the signature of Jane\\u000a[ERROR] all "
+    }
+
     /** What an extension that reached [achieved] produced: a document that holds [output]. */
     fun extensionTo(
         achieved: SignatureLevel,
         output: String = "RENEWED",
         dataMissing: Boolean = false,
         unobtainable: Boolean = false,
+        hidden: Boolean = false,
     ) = ArchivingResult(
         outputBytes = output.toByteArray(),
         outputName = "doc.pdf",
@@ -3882,6 +4033,7 @@ class RenewBatchUseCaseTest : FunSpec({
         achievedLevel = achieved,
         revocationDataMissing = dataMissing,
         missingDataUnobtainable = unobtainable,
+        hidesMissingData = hidden,
     )
 
     /**
@@ -3963,7 +4115,7 @@ class RenewBatchUseCaseTest : FunSpec({
             listOf(aging.copy(lostSignatures = lost), short, current, fellShort),
             listOf(
                 aging.copy(signaturesBelowLt = setOf("b")),
-                extensionTo(SignatureLevel.PADES_BASELINE_LTA, dataMissing = true), current, noData,
+                extensionTo(SignatureLevel.PADES_BASELINE_LTA, dataMissing = true, hidden = true), current, noData,
             ),
             listOf(
                 belowLt.copy(signaturesBelowLt = setOf("a"), lostSignatures = lost), short,
@@ -3988,6 +4140,21 @@ class RenewBatchUseCaseTest : FunSpec({
                 row.message shouldContain message as String
                 written shouldBe false
             }
+        }
+    }
+
+    test("a seal that brought up one signature of two is kept unless data for that one is missing") {
+        val aging = RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING).copy(signaturesBelowLt = setOf("b", "h"))
+        val waiting = RenewalAssessment.needed(RenewalReason.BELOW_LT).copy(signaturesBelowLt = setOf("h"))
+
+        listOf(
+            false to (RenewFileStatus.Status.RENEWED to true),
+            true to (RenewFileStatus.Status.ERROR to false),
+        ).forEach { (hidden, expected) ->
+            val result = extensionTo(SignatureLevel.PADES_BASELINE_T, dataMissing = true, hidden = hidden)
+            val (row, written) = rowOf("one-of-two-$hidden", aging, result, waiting)
+
+            withClue(row) { row.status to written shouldBe expected }
         }
     }
 
@@ -4435,6 +4602,34 @@ class RenewBatchUseCaseTest : FunSpec({
         val files = result.jobs.single().files.associateBy { File(it.path).name }
         files.getValue("c.pdf").status shouldBe RenewFileStatus.Status.RENEWED
         files.getValue("e.pdf").message.shouldNotBeNull() shouldContain "stopped calling it"
+    }
+
+    test("the archive is told what each extension is for, the seal after a refresh included") {
+        val dir = subDir("renewal-reasons")
+        dueIn(dir, RenewalReason.BELOW_LT, "a")
+        dueIn(dir, RenewalReason.LT_REFRESH_NEEDED, "b")
+        dueIn(dir, RenewalReason.TIMESTAMP_EXPIRING, "c")
+        refreshesSucceed()
+        coEvery {
+            archivingRepository.needsArchivalRenewal(match { it.contains(".verify.") }, any(), any())
+        } returns RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED).right()
+        coEvery {
+            archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+        } returns unreachable.left()
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+
+        useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+
+        listOf(
+            "a.pdf" to RenewalReason.BELOW_LT,
+            "b.pdf" to RenewalReason.LT_REFRESH_NEEDED,
+            "b.pdf" to RenewalReason.LT_NOT_SEALED,
+            "c.pdf" to RenewalReason.TIMESTAMP_EXPIRING,
+        ).forEach { (name, reason) ->
+            coVerify(exactly = 1) {
+                archivingRepository.extendDocument(match { it.inputName == name && it.renewalReason == reason })
+            }
+        }
     }
 
     test("a seal after a refresh that fails against the timestamp server counts towards the breaker") {

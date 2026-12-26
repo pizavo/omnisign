@@ -86,7 +86,8 @@ change one of the toggles.
 global value; **Enable** lets a signature be produced even when the signing
 certificate has expired; **Disable** forbids it even when allowed globally. Such signatures **fail
 validation**, so reserve this for narrow cases. The flag follows the same operation → profile → global
-merge as every other setting.
+merge as every other setting. While it is off, signing with an expired certificate stops with an error
+that names the certificate, the date it expired on and this setting.
 
 ### Timestamp server
 

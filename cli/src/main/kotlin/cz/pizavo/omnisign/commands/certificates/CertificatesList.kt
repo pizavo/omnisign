@@ -26,6 +26,7 @@ import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.domain.model.value.CertificateTrustTier
 import cz.pizavo.omnisign.domain.model.value.formatDate
 import cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo
@@ -151,12 +152,14 @@ class CertificatesList : CliktCommand(name = "list"), KoinComponent {
 	}
 
 	/**
-	 * Print per-token access warnings to stderr so they do not pollute stdout pipelines.
+	 * Print per-token access warnings to stderr so they do not pollute stdout pipelines. The name and the details
+	 * come from the token and its driver, so they are written with [shownInReport].
 	 */
 	private fun printTokenWarnings(result: CertificateDiscoveryResult) {
 		result.tokenWarnings.forEach { warning ->
-			echo("⚠️  Could not read token '${warning.tokenName}': ${warning.message.english()}", err = true)
-			warning.details?.let { echo("   └─ $it", err = true) }
+			val token = shownInReport(warning.tokenName)
+			echo("⚠️  Could not read token '$token': ${warning.message.english()}", err = true)
+			warning.details?.let { echo("   └─ ${shownInReport(it)}", err = true) }
 		}
 	}
 
@@ -174,7 +177,7 @@ class CertificatesList : CliktCommand(name = "list"), KoinComponent {
 		val noun = if (result.lockedTokens.size == 1) "token" else "tokens"
 		echo("🔒 ${result.lockedTokens.size} $noun locked — PIN entry was cancelled or unavailable:", err = true)
 		result.lockedTokens.forEach { locked ->
-			echo("   • ${locked.tokenName} (${locked.tokenTypeName})", err = true)
+			echo("   • ${shownInReport(locked.tokenName)} (${locked.tokenTypeName})", err = true)
 		}
 	}
 
@@ -202,11 +205,12 @@ class CertificatesList : CliktCommand(name = "list"), KoinComponent {
 
 	/**
 	 * Print a formatted table of available certificates to stdout, ending with [signUsage], the `sign` options
-	 * that pick one of them.
+	 * that pick one of them. Alias, subject and issuer are written with [shownInReport], as the names in them are what
+	 * a certificate says they are; `sign` takes an alias in that form too.
 	 */
 	private fun printCertificatesTable(certificates: List<AvailableCertificateInfo>, signUsage: String) {
-		val aliasWidth = maxOf(certificates.maxOf { it.alias.length }, 5)
-		val subjectWidth = maxOf(certificates.maxOf { it.subjectDN.length }, 7)
+		val aliasWidth = maxOf(certificates.maxOf { shownInReport(it.alias).length }, 5)
+		val subjectWidth = maxOf(certificates.maxOf { shownInReport(it.subjectDN).length }, 7)
 		val tokenWidth = maxOf(certificates.maxOf { it.tokenType.length }, 5)
 
 		echo("═".repeat(aliasWidth + subjectWidth + tokenWidth + 16))
@@ -216,9 +220,9 @@ class CertificatesList : CliktCommand(name = "list"), KoinComponent {
 		val dateFormat = loadFormatPreferences().dateFormat
 		certificates.forEachIndexed { index, cert ->
 			echo("")
-			echo("  [${index + 1}] Alias      : ${cert.alias}")
-			echo("      Subject    : ${cert.subjectDN}")
-			echo("      Issuer     : ${cert.issuerDN}")
+			echo("  [${index + 1}] Alias      : ${shownInReport(cert.alias)}")
+			echo("      Subject    : ${shownInReport(cert.subjectDN)}")
+			echo("      Issuer     : ${shownInReport(cert.issuerDN)}")
 			echo("      Valid from : ${cert.validFrom.formatDate(dateFormat = dateFormat)}")
 			echo("      Valid to   : ${cert.validTo.formatDate(dateFormat = dateFormat)}")
 			echo("      Token type : ${cert.tokenType}")

@@ -8,6 +8,7 @@ import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
 import eu.europa.esig.dss.pades.validation.ByteRange
 import eu.europa.esig.dss.pades.validation.PAdESSignature
+import eu.europa.esig.dss.pades.validation.PdfRevision
 import eu.europa.esig.dss.pades.validation.timestamp.PdfTimestampToken
 import eu.europa.esig.dss.pdf.PdfCMSRevision
 import eu.europa.esig.dss.pdf.PdfDocTimestampRevision
@@ -16,6 +17,7 @@ import eu.europa.esig.dss.pdf.modifications.PdfModificationDetection
 import eu.europa.esig.dss.pdf.modifications.PdfObjectModificationsFinder
 import eu.europa.esig.dss.spi.x509.tsp.TimestampToken
 import io.kotest.assertions.assertSoftly
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -24,11 +26,16 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import io.mockk.verify
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Verifies that a [WorkCheckingPdfSignatureService] has the objects of every state of a document counted before it is
- * opened, and what it says of a signature and of a document timestamp whose state it cannot compare with the document,
- * or cannot even read.
+ * opened, that it sees whether there is time for the document before it looks for a signer, and what it says of a
+ * signature and of a document timestamp whose state it cannot compare with the document, or cannot even read.
  */
 class WorkCheckingPdfSignatureServiceTest : FunSpec({
 
@@ -45,13 +52,14 @@ class WorkCheckingPdfSignatureServiceTest : FunSpec({
 		every { it.modificationDetection = any() } answers { found = firstArg() }
 	}
 
-	/** A signature with [id] that covers [signed] and has these document [timestamps] after it. */
+	/** A signature with [id] by a known signer, which covers [signed] and has these document [timestamps] after it. */
 	fun signature(id: String, signed: ByteArray, timestamps: List<TimestampToken> = emptyList()) =
 		mockk<PAdESSignature> {
 			val revision = covering(signed, mockk<PdfSignatureRevision>())
 			every { this@mockk.id } returns id
 			every { pdfRevision } returns revision
 			every { documentTimestamps } returns timestamps
+			every { candidatesForSigningCertificate.theBestCandidate.certificateToken } returns mockk()
 		}
 
 	/** A document timestamp with [id] that covers [signed]. */
@@ -80,6 +88,24 @@ class WorkCheckingPdfSignatureServiceTest : FunSpec({
 					withClue("$arrays, $index") { budget.exceeded shouldBe isRefused }
 				}
 			}
+		}
+	}
+
+	test("no signer is looked for in a document that takes too long to check") {
+		val document = InMemoryDocument(CostlyDocuments().strangers(count = 600, timestamps = 0))
+		val service = WorkCheckingPdfObjectFactory().newPAdESSignatureService()
+		mockkStatic(List<PdfRevision>::withoutDataOfUnknownSigners)
+		try {
+			shouldThrow<DocumentTooCostlyError> {
+				DocumentWork(DocumentWorkLimits(5.milliseconds), WorkClock())
+					.run { service.getRevisions(document, null) }
+			}
+			verify(exactly = 0) { any<List<PdfRevision>>().withoutDataOfUnknownSigners() }
+
+			DocumentWork(DocumentWorkLimits(1.seconds), WorkClock()).run { service.getRevisions(document, null) }
+			verify(exactly = 1) { any<List<PdfRevision>>().withoutDataOfUnknownSigners() }
+		} finally {
+			unmockkStatic(List<PdfRevision>::withoutDataOfUnknownSigners)
 		}
 	}
 

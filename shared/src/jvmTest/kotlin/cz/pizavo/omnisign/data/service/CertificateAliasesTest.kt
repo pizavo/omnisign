@@ -199,6 +199,33 @@ class CertificateAliasesTest : FunSpec({
 			)
 	}
 
+	test("an alias with a line break in it names its certificate in the form a list shows, too") {
+		val broken = certificate(DERUTF8String("Jan\nSubject: Eva"), "First CA")
+		val shown = "Jan\\u000aSubject: Eva-1f@pkcs11-5A3C"
+		val alone = CertificateAliases.of(listOf(janOfFirst, broken), card)
+
+		alone.last().listed shouldBe "Jan\nSubject: Eva-1f@pkcs11-5A3C"
+		for (alias in listOf(alone.last().listed, shown)) {
+			listOf(janOfFirst, broken).zip(alone).namedBy(alias) { it.second }.shouldBeRight()?.first shouldBe broken
+		}
+	}
+
+	test("the shown form of an alias names the certificate that really has it, or none when two are shown alike") {
+		val broken = certificate(DERUTF8String("Jan\nSubject: Eva"), "First CA")
+		val brokenToo = certificate(DERUTF8String("Jan\nSubject: Eva"), "Second CA")
+		val written = certificate(DERUTF8String("Jan\\u000aSubject: Eva"), "First CA")
+		val shown = "Jan\\u000aSubject: Eva-1f@pkcs11-5A3C"
+
+		val withWritten = listOf(broken, written)
+		withWritten.zip(CertificateAliases.of(withWritten, card)).namedBy(shown) { it.second }
+			.shouldBeRight()?.first shouldBe written
+		val both = listOf(broken, brokenToo)
+		val aliases = both.zip(CertificateAliases.of(both, card))
+		aliases.namedBy(shown) { it.second }.shouldBeLeft()
+		aliases.namedBy("Jan\\u000aSubject: Eva-1f.${fingerprintOf(brokenToo)}@pkcs11-5A3C") { it.second }
+			.shouldBeRight()?.first shouldBe brokenToo
+	}
+
 	test("two certificates whose fingerprints begin alike are told apart by the whole ones") {
 		val certificates = certificatesWithFingerprintsAlike()
 		val digits = fingerprintOf(certificates.first())

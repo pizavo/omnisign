@@ -134,6 +134,20 @@ class OcspResponderVerifierTest : FunSpec({
 		judged(late, responder) shouldBe (false to true)
 	}
 
+	test("it knows whom a responder has answered for, also through others and when no answer counts") {
+		val other = lab.certificate("Other responder", issuing, ocspSigning = true)
+		val verifier = verifierWith(rule(), validation(issuing))
+		val (id, otherId) = listOf(responder, other).map { token(it).dssIdAsString }
+
+		verifier.answeredFor(id).shouldBeEmpty()
+		listOf(signer to responder, responder to responder, responder to other).forEach { (subject, by) ->
+			verifier.isAcceptable(read(lab.ocspResponse(subject, issuing, by), subject), Date()) shouldBe false
+		}
+
+		listOf(id, otherId).forEach { verifier.answeredFor(it) shouldBe setOf(id, token(signer).dssIdAsString) }
+		verifier.answeredFor(token(signer).dssIdAsString).shouldBeEmpty()
+	}
+
 	test("an answer that DSS itself refuses stays refused") {
 		val late = lab.certificate("Late responder", issuing, ocspSigning = true, until = lab.day(-1))
 

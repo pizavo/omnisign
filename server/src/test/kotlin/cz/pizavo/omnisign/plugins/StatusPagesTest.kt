@@ -105,7 +105,7 @@ class StatusPagesTest : FunSpec({
 			val body = Json.decodeFromString<ApiError>(response.bodyAsText())
 			body.error shouldBe "LOCKED_DOCUMENT"
 			body.message shouldBe "The PDF does not accept further signatures: it was certified with no changes " +
-					"allowed, or an earlier signature locked it"
+					"allowed, or an earlier signature locked it. Ask its author for a copy without this restriction"
 			body.details shouldBe "Reason : DocMDP dictionary"
 		}
 	}

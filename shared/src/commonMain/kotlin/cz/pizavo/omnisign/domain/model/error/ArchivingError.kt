@@ -56,6 +56,15 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 	) : ArchivingError
 
 	/**
+	 * The extension was refused because no signature of the document verifies, so that it would preserve nothing.
+	 */
+	data class SignaturesBroken(
+		override val text: LocalizableText,
+		override val details: String? = null,
+		override val cause: Throwable? = null,
+	) : ArchivingError
+
+	/**
 	 * The timestamp server could not be reached or returned an error during extension.
 	 *
 	 * @property kind How the request failed, or `null` when the caller did not classify it. A batch
@@ -100,8 +109,10 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 	/**
 	 * The input is not a PDF: it carries no `%PDF-` header, so it is rejected before DSS is invoked
 	 * (`DocumentInputErrorDetector.looksLikePdf`), or it carries one and is too damaged to open
-	 * (`DocumentInputErrorDetector.isDamaged`). A document that opens and is unextendable for another reason
-	 * surfaces as the generic [ExtensionFailed] instead.
+	 * (`DocumentInputErrorDetector.isDamaged`), or it opens but would not any more, or would lose a part, once an
+	 * extension adds to it ([breaksWhenChanged]), or it has something else before that header, to which DSS adds
+	 * nothing ([bytesBeforePdf]). A document that opens and is unextendable for another reason surfaces as the
+	 * generic [ExtensionFailed] instead.
 	 */
 	data class MalformedDocument(
 		override val text: LocalizableText,
@@ -148,6 +159,10 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 		fun longTermDataLost(cause: Throwable? = null): LongTermDataLost =
 			LongTermDataLost(LocalizableText.of(MessageKey.ARCHIVING_LONG_TERM_DATA_LOST), cause = cause)
 
+		/** No signature of the document verifies; [details] name them. */
+		fun signaturesBroken(details: String? = null, cause: Throwable? = null): SignaturesBroken =
+			SignaturesBroken(LocalizableText.of(MessageKey.ARCHIVING_SIGNATURES_BROKEN), details, cause)
+
 		/** Extension to [targetLevel] needs a timestamp server, but none is configured. */
 		fun timestampServerRequired(targetLevel: String): ExtensionFailed =
 			ExtensionFailed(LocalizableText.of(MessageKey.ARCHIVING_TSA_REQUIRED, targetLevel))
@@ -164,9 +179,38 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 		fun malformedPdf(details: String? = null, cause: Throwable? = null): MalformedDocument =
 			MalformedDocument(LocalizableText.of(MessageKey.ARCHIVING_MALFORMED_PDF), details, cause)
 
+		/** The input is a damaged PDF that opens, but would not any more, or would lose a part, once it is extended. */
+		fun breaksWhenChanged(): MalformedDocument =
+			MalformedDocument(LocalizableText.of(MessageKey.DOCUMENT_BREAKS_WHEN_CHANGED))
+
+		/** The input is a PDF with something else before it in the file, so nothing can be added to it. */
+		fun bytesBeforePdf(): MalformedDocument =
+			MalformedDocument(LocalizableText.of(MessageKey.DOCUMENT_HAS_BYTES_BEFORE_PDF))
+
 		/** Revocation information for the signature could not be obtained. */
 		fun revocationInfoFailed(details: String? = null, cause: Throwable? = null): RevocationInfoError =
 			RevocationInfoError(LocalizableText.of(MessageKey.ARCHIVING_REVOCATION_INFO_FAILED), details, cause)
+
+		/**
+		 * The document would still lack revocation data for the signatures of [signers], or for their timestamps, that
+		 * may be had later, and a renewal does not extend it then (`ArchivingParameters.renewalReason`).
+		 */
+		fun revocationDataAwaited(signers: String): RevocationInfoError =
+			RevocationInfoError(LocalizableText.of(MessageKey.ARCHIVING_REVOCATION_DATA_AWAITED, signers))
+
+		/**
+		 * No revocation data is looked for that the signatures of [signers] need, as their certificates or those of
+		 * their timestamps lead to nothing that is trusted, and a renewal does not extend the document then.
+		 */
+		fun chainUntrusted(signers: String): RevocationInfoError =
+			RevocationInfoError(LocalizableText.of(MessageKey.ARCHIVING_CHAIN_UNTRUSTED, signers))
+
+		/**
+		 * The certificate of the timestamp server, issued to [server], is not trusted or could not be checked for
+		 * revocation, so a renewal that needs its timestamp to hold does not ask it for one.
+		 */
+		fun timestampServerDoubted(server: String): RevocationInfoError =
+			RevocationInfoError(LocalizableText.of(MessageKey.ARCHIVING_TIMESTAMP_SERVER_DOUBTED, server))
 
 		/**
 		 * The document was extended, but not to the level asked for or to an unknown one, as [text] says, and

@@ -185,6 +185,22 @@ class StatusPagesDetailsTest : FunSpec({
 			ApiError(error = "EXPIRED_KEY", message = expired.message, details = "Sign with another certificate")
 	}
 
+	test("a certificate outside its dates cannot be signed with, and an expired one names the setting that allows it") {
+		val expired = SigningError.certificateExpired("Example Seal", "2026-10-01, 10:00:00 (+02:00)")
+		val notYetValid = SigningError.certificateNotYetValid("Example Seal", "2027-10-01, 10:00:00 (+02:00)")
+
+		val (response, logged) = answerTo(OperationException(expired))
+		val (tooEarly, _) = answerTo(OperationException(notYetValid))
+
+		response.status shouldBe HttpStatusCode.UnprocessableEntity
+		response.error() shouldBe ApiError(
+			error = "CERTIFICATE_EXPIRED", message = expired.message, details = SERVER_EXPIRED_CERTIFICATE_SETTING,
+		)
+		logged.single().formattedMessage shouldBe "CERTIFICATE_EXPIRED: ${expired.message}"
+		tooEarly.status shouldBe HttpStatusCode.UnprocessableEntity
+		tooEarly.error() shouldBe ApiError(error = "CERTIFICATE_NOT_YET_VALID", message = notYetValid.message)
+	}
+
 	test("a level that would add nothing to the document is refused as unprocessable, with a code of its own") {
 		listOf(ArchivingError.signaturesAboveTarget(), ArchivingError.targetLevelNotHigher()).forEach { refusal ->
 			val (response, _) = answerTo(OperationException(refusal))
@@ -201,6 +217,21 @@ class StatusPagesDetailsTest : FunSpec({
 
 		response.status shouldBe HttpStatusCode.UnprocessableEntity
 		response.error() shouldBe ApiError(error = "LONG_TERM_DATA_LOST", message = refusal.message)
+	}
+
+	test("a document whose signatures stand in the way is refused as unprocessable, with a code of its own") {
+		mapOf(
+			ArchivingError.signaturesBroken(details = "Jane") to
+				ApiError("SIGNATURES_BROKEN", ArchivingError.signaturesBroken().message, details = "Jane"),
+			SigningError.earlierCertificateExpired("Jane", "2026-05-01").let {
+				it to ApiError(error = "EARLIER_CERTIFICATE_EXPIRED", message = it.message)
+			},
+		).forEach { (refusal, answer) ->
+			val (response, _) = answerTo(OperationException(refusal))
+
+			response.status shouldBe HttpStatusCode.UnprocessableEntity
+			response.error() shouldBe answer
+		}
 	}
 
 	test("an illegal argument in the server's own code is an error of the server, logged and not sent") {

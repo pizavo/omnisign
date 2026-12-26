@@ -85,7 +85,7 @@ class DssSigningRepositoryLevelShortfallTest : FunSpec({
 		val signerId = CertificateToken(signer.certificate).dssIdAsString
 		result.annotatedWarnings.first().affectedIds shouldContain signerId
 		result.annotatedWarnings.first().idNames[signerId].shouldNotBeNull() shouldContain "OmniSign Test Signer"
-		result.warnings.forEach { it shouldNotContain "This is expected when no trusted list is configured" }
+		result.warnings.forEach { it shouldNotContain "Revocation checks were skipped" }
 	}
 
 	test("a B-LT request whose timestamp server alone is not trusted names the chain as the reason too") {

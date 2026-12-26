@@ -49,6 +49,9 @@ class SigningResultTest : FunSpec({
 			LocalizableText.of(
 				MessageKey.WARNING_LEVEL_CHAIN_UNTRUSTED, "1 certificate", "PADES_BASELINE_T", "PADES_BASELINE_LT",
 			),
+			LocalizableText.of(
+				MessageKey.WARNING_LEVEL_ISSUER_MISSING, "Alice", "PADES_BASELINE_T", "PADES_BASELINE_LT",
+			),
 			LocalizableText.of(MessageKey.WARNING_LEVEL_TIMESTAMP_MISSING, "PADES_BASELINE_LT", "PADES_BASELINE_LTA"),
 			LocalizableText.of(MessageKey.WARNING_LEVEL_UNCONFIRMED, "PADES_BASELINE_B"),
 		).forEach { shortfall ->

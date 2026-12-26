@@ -21,9 +21,14 @@ internal object EnglishMessages {
 	 * desktop and the web, so a placeholder that an argument itself contains, such as a profile named
 	 * `a%2$s`, is shown as written rather than replaced by a later argument. A placeholder without an
 	 * argument stays as it is.
+	 *
+	 * An argument may be a name from a certificate or a token, so each is written with [shownInReport]: a
+	 * line break in it does not start a line of its own, and a terminal acts on no escape sequence in it.
 	 */
 	fun render(key: MessageKey, args: List<String>): String =
-		PLACEHOLDER.replace(template(key)) { match -> args.getOrNull(match.groupValues[1].toInt() - 1) ?: match.value }
+		PLACEHOLDER.replace(template(key)) { match ->
+			args.getOrNull(match.groupValues[1].toInt() - 1)?.let(::shownInReport) ?: match.value
+		}
 
 	/**
 	 * The raw English template for [key], before argument substitution.
@@ -37,6 +42,10 @@ internal object EnglishMessages {
 			"The document was not extended to B-T, because a signature in it that has long-term validation data " +
 				"would lose it: the new timestamp calls for revocation data that an extension to B-T does not add. " +
 				"Extend the document to B-LT or B-LTA instead"
+		MessageKey.ARCHIVING_SIGNATURES_BROKEN ->
+			"The document was not extended, because none of its signatures verifies: the document or the signatures " +
+				"were changed after they were made, or their signing certificates are missing. A timestamp would " +
+				"prove nothing for them. Have an unchanged copy of the document signed again"
 		MessageKey.ARCHIVING_TSA_REQUIRED ->
 			"A timestamp server must be configured for extension to %1\$s"
 		MessageKey.ARCHIVING_PDF_ENCRYPTED ->
@@ -45,6 +54,23 @@ internal object EnglishMessages {
 			"The file is not a valid PDF or could not be parsed"
 		MessageKey.ARCHIVING_REVOCATION_INFO_FAILED ->
 			"Failed to obtain revocation information"
+		MessageKey.ARCHIVING_REVOCATION_DATA_AWAITED ->
+			"The revocation data that the signature of %1\$s needs, for its certificate or for that of a timestamp " +
+				"on it, cannot be obtained at the moment, so no timestamp was requested and the document was left " +
+				"as it was. Check that revocation checking is switched on, that this computer can reach the " +
+				"addresses of the revocation lists and the OCSP responders named in the certificates, and that the " +
+				"certificate authorities still answer there"
+		MessageKey.ARCHIVING_CHAIN_UNTRUSTED ->
+			"The signature of %1\$s cannot be archived, because its certificate, or that of a timestamp on it, " +
+				"leads to no trusted certificate, so no timestamp was requested and the document was left as it " +
+				"was. If you trust the certificate authority that issued it, add its certificate to the trusted " +
+				"ones. If a trusted list names it, check that the list could be loaded"
+		MessageKey.ARCHIVING_TIMESTAMP_SERVER_DOUBTED ->
+			"The certificate of the timestamp server, issued to %1\$s, leads to no trusted certificate, or its " +
+				"revocation data cannot be obtained at the moment. A document with a signature that has no timestamp " +
+				"yet cannot be archived then, so no timestamp was requested and the document was left as it was. If " +
+				"you trust the certificate authority behind the server, add its certificate to the trusted ones, or " +
+				"use another timestamp server"
 		MessageKey.ARCHIVING_EXTENSION_FAILED ->
 			"Document extension failed"
 		MessageKey.ARCHIVING_TIMESTAMP_TOO_LARGE ->
@@ -151,6 +177,16 @@ internal object EnglishMessages {
 		MessageKey.SERVER_KEY_EXPIRED ->
 			"The server refuses to sign with this certificate, as the type and size of its key have expired per " +
 				"ETSI TS 119 312. Choose another certificate"
+		MessageKey.SERVER_CERTIFICATE_EXPIRED ->
+			"The server did not sign the document, as the signing certificate has expired. Choose another " +
+				"certificate, or ask the server's administrator to renew it or to allow expired certificates"
+		MessageKey.SERVER_CERTIFICATE_NOT_YET_VALID ->
+			"The server did not sign the document, as the signing certificate is not valid yet. Choose another " +
+				"certificate, or ask the server's administrator to check the server's clock"
+		MessageKey.SERVER_EARLIER_CERTIFICATE_EXPIRED ->
+			"The server did not sign the document: it already holds a signature whose certificate expired before " +
+				"any timestamp covered it, and signing at B-LT or B-LTA would have to timestamp that signature " +
+				"too. Sign at B-B or B-T instead, or ask the server's administrator to allow expired certificates"
 		MessageKey.SERVER_CERTIFICATE_REVOKED ->
 			"The server did not sign the document: the signing certificate, or a certificate above it in its chain, " +
 				"has been revoked or suspended. Choose another certificate, or ask the server's administrator to " +
@@ -186,11 +222,17 @@ internal object EnglishMessages {
 		MessageKey.SIGNING_CERTIFICATE_REVOKED ->
 			"The certificate issued to %1\$s has been revoked or suspended, so the document was not signed: " +
 					"the signature would not validate. Sign with another certificate"
+		MessageKey.SIGNING_CERTIFICATE_EXPIRED ->
+			"The certificate issued to %1\$s expired on %2\$s, so the document was not signed: " +
+					"the signature would not validate. Sign with another certificate"
+		MessageKey.SIGNING_CERTIFICATE_NOT_YET_VALID ->
+			"The certificate issued to %1\$s is not valid until %2\$s, so the document was not signed. " +
+					"Check the clock of the computer that signs, or sign with another certificate"
 		MessageKey.SIGNING_PDF_ENCRYPTED ->
 			"The PDF is encrypted or password-protected and cannot be signed"
 		MessageKey.SIGNING_PDF_LOCKED ->
 			"The PDF does not accept further signatures: it was certified with no changes allowed, " +
-					"or an earlier signature locked it"
+					"or an earlier signature locked it. Ask its author for a copy without this restriction"
 		MessageKey.SIGNING_MALFORMED_PDF ->
 			"The file is not a valid PDF or could not be parsed"
 		MessageKey.SIGNING_SIGNATURE_TOO_LARGE ->
@@ -210,6 +252,13 @@ internal object EnglishMessages {
 		MessageKey.SIGNING_KEY_EXPIRED ->
 			"The signing key, %1\$s with %2\$s bits, expired on %3\$s per ETSI TS 119 312. " +
 				"Signatures created with a key of this type and size may fail validation."
+		MessageKey.SIGNING_KEY_TYPE_NOT_LISTED ->
+			"The signing key signs with %1\$s, which the validation policy does not list. Validators that go by the " +
+				"ETSI rules, as OmniSign's own does by default, do not accept a signature made with such a key."
+		MessageKey.SIGNING_EARLIER_CERTIFICATE_EXPIRED ->
+			"The document already holds a signature by %1\$s, whose certificate expired on %2\$s before any " +
+				"timestamp covered it. Signing at B-LT or B-LTA would have to timestamp that signature too, which " +
+				"proves nothing any more. Sign at B-B or B-T instead, or allow signing with an expired certificate"
 		MessageKey.TIMESTAMP_ALGORITHM_EXPIRED ->
 			"Timestamp hash algorithm %1\$s expired on %2\$s per ETSI TS 119 312. " +
 				"Timestamps made with it may fail validation."
@@ -252,6 +301,14 @@ internal object EnglishMessages {
 			"The file could not be read: it is not a valid PDF, it is damaged, or it needs a password to open"
 		MessageKey.DOCUMENT_UNPACKS_TOO_LARGE ->
 			"The document would take up too much memory, so it was not processed"
+		MessageKey.DOCUMENT_BREAKS_WHEN_CHANGED ->
+			"The PDF is damaged, usually because its end is cut off. It opens, but it would not open any more, or " +
+				"would lose pages, attachments or earlier signatures, once a signature or a timestamp is added to it. " +
+				"Use an undamaged copy of the document"
+		MessageKey.DOCUMENT_HAS_BYTES_BEFORE_PDF ->
+			"The file does not begin with the PDF: something else comes before it, such as text that a mail or a " +
+				"web server added. The document opens, but no signature or timestamp can be added to it. Use a copy " +
+				"without it"
 		MessageKey.VALIDATION_POLICY_FILE_NOT_SET ->
 			"A custom validation policy is selected, but no policy file is set"
 		MessageKey.VALIDATION_POLICY_FILE_UNREADABLE ->
@@ -514,8 +571,8 @@ internal object EnglishMessages {
 				"while long-term validation data is gathered. Retrying will not change that; a timestamp " +
 				"server whose certificate names an address avoids it."
 		MessageKey.WARNING_REVOCATION_UNTRUSTED_CHAIN ->
-			"Revocation checks were skipped for %1\$s in untrusted chain(s). " +
-				"This is expected when no trusted list is configured."
+			"Revocation checks were skipped for %1\$s whose chain ends at no trusted certificate. Trust the " +
+				"certificate authority, directly or through a trusted list, to have them made."
 		MessageKey.WARNING_ISSUER_NOT_FOUND ->
 			"The certificate chain of \"%1\$s\" is incomplete: the certificate of its issuer was not found."
 		MessageKey.WARNING_REVOCATION_STATUS_UNKNOWN ->
@@ -543,6 +600,13 @@ internal object EnglishMessages {
 			"Revocation data for %1\$s in the chain of a signature in this document reports a revocation " +
 				"or suspension that predates the signature's proof-of-existence, or an unknown status, so " +
 				"that signature cannot be trusted."
+		MessageKey.WARNING_SIGNATURE_BROKEN ->
+			"The document already holds a signature that does not verify, by %1\$s: the document or the signature " +
+				"was changed after it was made. Validation calls the document invalid because of it, and nothing " +
+				"added to the document changes that."
+		MessageKey.WARNING_SIGNATURE_UNVERIFIABLE ->
+			"The document already holds a signature that nobody can verify, because its signing certificate is " +
+				"missing. Validation does not accept such a signature."
 		MessageKey.WARNING_TIMESTAMP_BROKEN ->
 			"Verification failed for %1\$s in this document: a timestamp signature does not verify, or " +
 				"the data a timestamp covers was changed or is missing. Such a timestamp proves nothing."
@@ -564,12 +628,20 @@ internal object EnglishMessages {
 			"The signature reached level %2\$s, not the %3\$s asked for, because no revocation data was embedded " +
 				"for %1\$s whose chain ends at no trusted certificate. Trust the certificate authority that issued " +
 				"the certificate of the signer or of the timestamp server, or settle for %2\$s."
+		MessageKey.WARNING_LEVEL_ISSUER_MISSING ->
+			"The signature reached level %2\$s, not the %3\$s asked for, because a certificate chain is incomplete: " +
+				"the certificate of the issuer was not found for %1\$s. Trust the certificate of that issuer, or " +
+				"sign with a PKCS#12 file or a token that holds the whole chain, or settle for %2\$s."
 		MessageKey.WARNING_LEVEL_TIMESTAMP_MISSING ->
 			"The signature reached level %1\$s, not the %2\$s asked for, because the document lacks a timestamp " +
 				"that level needs. Try again, or settle for %1\$s."
 		MessageKey.WARNING_LEVEL_UNCONFIRMED ->
 			"The level the signature reached could not be read back from the document, so it may be below the " +
 				"%1\$s asked for."
+		MessageKey.WARNING_TIMESTAMP_FIELD_LOCKED ->
+			"A signature in this document locks its form fields, and the timestamp comes with a field of its own. " +
+				"The PDF standard does not count that as a change, but a program that checks the document, OmniSign " +
+				"included, may report a change that the signature does not allow."
 		MessageKey.WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE ->
 			"Could not refresh %1\$s (%2\$s). Qualification assessment for certificates from these " +
 				"sources may be incomplete."

@@ -63,6 +63,16 @@ class UnpackingBudgetTest : FunSpec({
 		budget.exceeded shouldBe false
 	}
 
+	test("the objects that a document does not list are known however often it is opened") {
+		val budget = budget(objects = 50_000)
+		val document = InMemoryDocument(
+			HandwrittenPdf(3 to "<</Type/Page/Parent 2 0 R/X 5 0 R>>", 5 to "<<>>").plain(unlisted = setOf(5)),
+		)
+
+		repeat(2) { budget.countObjects(document).found.map { it.number } shouldBe listOf(5L) }
+		budget.countObjects(document(1)) shouldBe UnlistedObjects.NONE
+	}
+
 	test("a document that is not in memory counts too") {
 		val pdf = document(1_000).bytes
 		val stored = object : CommonDocument() {

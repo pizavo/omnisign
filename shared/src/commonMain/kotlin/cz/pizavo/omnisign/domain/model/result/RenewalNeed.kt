@@ -25,9 +25,10 @@ enum class RenewalNeed {
     NO_SIGNATURE,
 
     /**
-     * The step the document needs can no longer be performed: its deadline has passed.
+     * The step the document needs can no longer be performed: its deadline has passed, or none of its signatures
+     * verifies ([RenewalReason.SIGNATURES_BROKEN]).
      *
-     * Reached when every signature of the document is lost ([LostSignature]) and below B-LT, with an expired
+     * The first is reached when every signature that verifies is lost ([LostSignature]) and below B-LT, with an expired
      * signing certificate for which no acceptable revocation data can be obtained any more. Also reached
      * while another signature is worth keeping when DSS refuses every extension of the document, as it does
      * once the certificate of a signature that was never timestamped has expired. Reported once and then

@@ -22,6 +22,9 @@ enum class MessageKey {
 	/** The timestamp of an extension to B-T would take a signature's long-term validation data away. */
 	ARCHIVING_LONG_TERM_DATA_LOST,
 
+	/** No signature of the document verifies, so an extension would preserve nothing. */
+	ARCHIVING_SIGNATURES_BROKEN,
+
 	/** Extension to the requested level needs a timestamp server, but none is configured (arg: target level). */
 	ARCHIVING_TSA_REQUIRED,
 
@@ -33,6 +36,15 @@ enum class MessageKey {
 
 	/** Revocation information for the signature could not be obtained. */
 	ARCHIVING_REVOCATION_INFO_FAILED,
+
+	/** A renewal would lack revocation data that may be had later, so it asked for no timestamp (arg: signers). */
+	ARCHIVING_REVOCATION_DATA_AWAITED,
+
+	/** A renewal found signatures that lead to nothing trusted, so it asked for no timestamp (arg: signers). */
+	ARCHIVING_CHAIN_UNTRUSTED,
+
+	/** A renewal could not check the certificate of the timestamp server, so it did not ask it (arg: its name). */
+	ARCHIVING_TIMESTAMP_SERVER_DOUBTED,
 
 	/** A document extension failed for an unclassified reason. */
 	ARCHIVING_EXTENSION_FAILED,
@@ -172,6 +184,18 @@ enum class MessageKey {
 	/** Web target: the server refused to sign with a certificate whose key is of an expired type and size. */
 	SERVER_KEY_EXPIRED,
 
+	/** Web target: the server refused to sign with a certificate that has expired. */
+	SERVER_CERTIFICATE_EXPIRED,
+
+	/** Web target: the server refused to sign with a certificate that is not valid yet. */
+	SERVER_CERTIFICATE_NOT_YET_VALID,
+
+	/**
+	 * Web target: the server refused to sign at B-LT or higher, as the certificate of an earlier signature expired
+	 * before any timestamp covered it.
+	 */
+	SERVER_EARLIER_CERTIFICATE_EXPIRED,
+
 	/** Web target: the server refused to sign, as a certificate in the signing chain is revoked or suspended. */
 	SERVER_CERTIFICATE_REVOKED,
 
@@ -220,6 +244,12 @@ enum class MessageKey {
 	 */
 	SIGNING_CERTIFICATE_REVOKED,
 
+	/** The signing certificate has expired (args: its common name, when it expired). */
+	SIGNING_CERTIFICATE_EXPIRED,
+
+	/** The signing certificate is not valid yet (args: its common name, from when on it is valid). */
+	SIGNING_CERTIFICATE_NOT_YET_VALID,
+
 	/** The input PDF is encrypted or password-protected, so it cannot be signed without its password. */
 	SIGNING_PDF_ENCRYPTED,
 
@@ -249,6 +279,19 @@ enum class MessageKey {
 	 * key, its size in bits, expiration date).
 	 */
 	SIGNING_KEY_EXPIRED,
+
+	/**
+	 * The validation policy does not list the algorithm the signing key signs with, so validators do not
+	 * accept its signature (arg: the algorithm).
+	 */
+	SIGNING_KEY_TYPE_NOT_LISTED,
+
+	/**
+	 * The certificate of a signature the document already holds expired before any timestamp covered it, so the
+	 * document gets no timestamp any more, which signing at B-LT or higher would add (args: name of the signer, end
+	 * of the certificate's validity).
+	 */
+	SIGNING_EARLIER_CERTIFICATE_EXPIRED,
 
 	/**
 	 * The ETSI TS 119 312 expiration date of the timestamp server's hash algorithm has passed (args:
@@ -309,6 +352,12 @@ enum class MessageKey {
 
 	/** The document would take up more memory than one document may, unpacked or as objects. */
 	DOCUMENT_UNPACKS_TOO_LARGE,
+
+	/** The PDF opens, but would not any more, or would lose a part, once a signature or a timestamp is added to it. */
+	DOCUMENT_BREAKS_WHEN_CHANGED,
+
+	/** Something else comes before the PDF in the file, so no signature or timestamp can be added to it. */
+	DOCUMENT_HAS_BYTES_BEFORE_PDF,
 
 	/** The custom validation policy is selected, but no policy file is set. */
 	VALIDATION_POLICY_FILE_NOT_SET,
@@ -728,6 +777,12 @@ enum class MessageKey {
 	 */
 	WARNING_CERTIFICATE_REVOKED,
 
+	/** A signature the document already holds does not verify (arg: name of the signer). */
+	WARNING_SIGNATURE_BROKEN,
+
+	/** A signature the document already holds cannot be verified by anyone, as its signing certificate is missing. */
+	WARNING_SIGNATURE_UNVERIFIABLE,
+
 	/** Sanitized warning: a timestamp in the document fails verification (arg: affected-count phrase). */
 	WARNING_TIMESTAMP_BROKEN,
 
@@ -754,6 +809,13 @@ enum class MessageKey {
 	WARNING_LEVEL_CHAIN_UNTRUSTED,
 
 	/**
+	 * Signing: the signature is below the level asked for, because the certificate of the issuer of a signer
+	 * or of a timestamp server was not found (args: the names of the holders of the certificates without an
+	 * issuer, level reached, level asked for).
+	 */
+	WARNING_LEVEL_ISSUER_MISSING,
+
+	/**
 	 * Signing: the signature is below the level asked for, because the document lacks a timestamp (args:
 	 * level reached, level asked for).
 	 */
@@ -761,6 +823,12 @@ enum class MessageKey {
 
 	/** Signing: the level the signature reached could not be read back from the document (arg: level asked for). */
 	WARNING_LEVEL_UNCONFIRMED,
+
+	/**
+	 * Extending: a signature locks the fields that the document does not have yet, so a program may take the
+	 * field of the timestamp for a change that the signature forbids.
+	 */
+	WARNING_TIMESTAMP_FIELD_LOCKED,
 
 	/** Trusted-list loading: one or more trusted lists could not be refreshed (arg: count phrase; arg: failed hosts). */
 	WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE,

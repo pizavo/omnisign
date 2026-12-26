@@ -40,8 +40,8 @@ fun CliktCommand.storeTimestampPassword(
 	val key = TimestampServerConfig.credentialKeyFor(url, username)
 	credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key, password).getOrElse { error ->
 		echo("❌ ${error.message}, so nothing was saved.", err = true)
-		error.details?.let { echo("Details: $it", err = true) }
-		error.cause?.message?.takeIf { it != error.details }?.let { echo("Cause: $it", err = true) }
+		error.details?.let { echo("Details: ${shownLines(it)}", err = true) }
+		error.cause?.message?.takeIf { it != error.details }?.let { echo("Cause: ${shownLines(it)}", err = true) }
 		echo("If the keyring is locked, unlock it and run the command again.", err = true)
 		echo(
 			"Otherwise, save the other settings without --timestamp-password, and pass the password on each " +

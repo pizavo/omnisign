@@ -1,7 +1,12 @@
 package cz.pizavo.omnisign.ades.policy
 
+import cz.pizavo.omnisign.data.file.isReadableDataFile
 import cz.pizavo.omnisign.data.util.toKotlinInstant
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
+import cz.pizavo.omnisign.domain.model.config.ValidationConfig
+import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import eu.europa.esig.dss.enumerations.Context
 import eu.europa.esig.dss.enumerations.EncryptionAlgorithm
 import eu.europa.esig.dss.enumerations.Level
@@ -11,6 +16,7 @@ import eu.europa.esig.dss.validation.policy.CryptographicSuiteUtils
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import java.util.Date
+import kotlin.io.path.Path
 import kotlin.time.Clock
 
 /**
@@ -20,8 +26,10 @@ import kotlin.time.Clock
  *
  * The dates and levels are those of the suite [AdESPolicy.cryptographicSuite] builds for signatures: the
  * default ETSI policy's, with the user's overrides (`RSA`, `RSA:1900`) and levels on top. A custom
- * validation policy file is not read, as the check of the hash algorithm does not read it either
+ * validation policy file is not read for them, as the check of the hash algorithm does not read it either
  * ([cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker]).
+ *
+ * Whether a policy lists the key's algorithm at all is another question, which [unlistedWarning] answers.
  *
  * @param adesPolicy Builds the suite.
  * @param clock Tells the time a key is judged at.
@@ -38,8 +46,9 @@ class SigningKeyExpirationChecker(
 	 * As in validation, a key expires at 00:00 UTC of its date, and the level is the one for algorithms
 	 * that expired after the policy's update when the date is later than that update, and otherwise the
 	 * one for those that expired before it. FAIL refuses the key, WARN lets it sign with a warning, and
-	 * the weaker levels say nothing. A type of key the policy sets no date for, as EdDSA, never expires, and
-	 * a key whose size is not known, for which DSS gives 0 or a negative number, is not judged.
+	 * the weaker levels say nothing. A key that signs with an algorithm the policy does not list, as EdDSA, has
+	 * no date to expire on, which does not make its signature acceptable ([unlistedWarning]). A key whose size
+	 * is not known, for which DSS gives 0 or a negative number, is not judged.
 	 */
 	@Suppress("ReturnCount")
 	fun expiredKey(
@@ -61,6 +70,32 @@ class SigningKeyExpirationChecker(
 			date = expiry.toKotlinInstant().toLocalDateTime(TimeZone.UTC).date,
 			refused = level == Level.FAIL,
 		)
+	}
+
+	/**
+	 * The warning that validators do not accept a signature made with [algorithm], or `null` when the validation
+	 * policy that [validation] names lists it.
+	 *
+	 * DSS rejects a signature whose algorithm its policy does not list, however good the key is, and the default
+	 * ETSI policy does not list EdDSA. Unlike the dates, the list is read from the user's own policy file, where
+	 * one is set and can be read. Nothing is said when that file lists the algorithm, or gives its list a level
+	 * weaker than WARN, so that validation says nothing about it either.
+	 */
+	fun unlistedWarning(algorithm: EncryptionAlgorithm, validation: ValidationConfig): LocalizableText? {
+		val suite = customSuite(validation) ?: adesPolicy.cryptographicSuite(context = Context.SIGNATURE)
+		val level = suite?.acceptableSignatureAlgorithmsLevel
+		if (level != Level.FAIL && level != Level.WARN) return null
+		if (suite.acceptableSignatureAlgorithms.keys.any { it.encryptionAlgorithm == algorithm }) return null
+		return LocalizableText.of(MessageKey.SIGNING_KEY_TYPE_NOT_LISTED, algorithm.getName())
+	}
+
+	/** The suite of the policy file [validation] chooses, or `null` when it chooses none or one that cannot be used. */
+	private fun customSuite(validation: ValidationConfig): CryptographicSuite? {
+		if (validation.policyType != ValidationPolicyType.CUSTOM_FILE) return null
+		return runCatching {
+			Path(validation.customPolicyPath.orEmpty()).takeIf { it.isReadableDataFile() }
+				?.let { adesPolicy.cryptographicSuite(policyFile = it.toFile(), context = Context.SIGNATURE) }
+		}.getOrNull()
 	}
 
 	/**

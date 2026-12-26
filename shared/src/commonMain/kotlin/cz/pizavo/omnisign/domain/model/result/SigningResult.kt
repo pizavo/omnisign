@@ -23,8 +23,9 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
  *   `PADES_BASELINE_B`), read back out of the produced bytes rather than echoed from the request, so
  *   that a B-LT request whose revocation data could not be embedded is reported as the B-T it is.
  *   The signatures the document carried before do not count, whatever their level. [UNKNOWN_LEVEL]
- *   when the level could not be established, because the document cannot be re-parsed or the signature
- *   has none of the four PAdES baseline levels: the level asked for is never claimed on trust.
+ *   when the level could not be established, because reading the signature back failed or it has none of
+ *   the four PAdES baseline levels: the level asked for is never claimed on trust. The document opens all
+ *   the same, as one that does not is never returned.
  *   [achievedLevel] is the same, typed.
  * @property annotatedWarnings Warnings enriched with affected entity IDs for tooltip display. When the
  *   signature is below the level asked for, or its level is not known, the first says so, and why

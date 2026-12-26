@@ -26,13 +26,13 @@ omnisign sign -f <input> -o <output> (-c <alias> | --keystore <file>) [options]
 | `--allow-expired-certificate` | Sign even if the signing certificate has expired. **Such signatures fail validation.** Env: `OMNISIGN_SIGN_ALLOW_EXPIRED_CERTIFICATE` |
 | `--profile <name>`          | Use a named configuration profile for this operation; one that does not exist is refused |
 | `--visible`                 | Add a visible signature appearance                                  |
-| `--vis-page <n>`            | Page for the visible signature (default: `1`)                       |
-| `--vis-x <n>`               | Distance of the box's left edge from the page's left edge, in PDF user units (required with `--visible`) |
-| `--vis-y <n>`               | Distance of the box's top edge from the page's top edge, in PDF user units (required with `--visible`) |
-| `--vis-width <n>`           | Width in PDF user units (required with `--visible`)                 |
-| `--vis-height <n>`          | Height in PDF user units (required with `--visible`)                |
-| `--vis-text <text>`         | Text inside the visible signature (default: who signed and when, unless `--vis-image` is given) |
-| `--vis-image <path>`        | Path to an image for the visible signature                          |
+| `--vis-page <n>`            | Page for the visible signature, from 1 to the number of pages (default: `1`) |
+| `--vis-x <n>`               | Distance of the box's left edge from the left edge of the page as it is shown, in PDF user units (required with `--visible`) |
+| `--vis-y <n>`               | Distance of the box's top edge from the top edge of the page as it is shown, in PDF user units (required with `--visible`) |
+| `--vis-width <n>`           | Width in PDF user units, or `0` for the width of the text or the image (required with `--visible`) |
+| `--vis-height <n>`          | Height in PDF user units, or `0` for the height of the text or the image (required with `--visible`) |
+| `--vis-text <text>`         | Text inside the visible signature, in Latin, Greek or Cyrillic letters (default: who signed and when, unless `--vis-image` is given) |
+| `--vis-image <path>`        | Path to a PNG or JPEG image for the visible signature               |
 
 All [config overrides](../configuration/config-overrides) are supported.
 
@@ -67,8 +67,9 @@ in process listings.
 
 ## Expired certificates
 
-By default, `sign` refuses to use a signing certificate that is past its `notAfter` date. Pass
-`--allow-expired-certificate` to sign anyway:
+By default, `sign` refuses to use a signing certificate that is past its `notAfter` date, with an error
+that names the certificate and the date. A token that lists its certificates without a login is
+refused before you are asked for its PIN. Pass `--allow-expired-certificate` to sign anyway:
 
 ```bash
 omnisign sign -f doc.pdf -o doc-signed.pdf -c "My Certificate" --allow-expired-certificate
@@ -83,6 +84,10 @@ Use this only for narrow cases such as testing or a tolerated grace window.
 The same behavior can also be enabled per-profile or globally in the configuration (it lives under
 `validation.allowExpiredCertificate`); the flag turns it on for a single run.
 
+A certificate that is not valid yet, by the clock of your computer, is refused in the same way, and no
+option signs with it. Check the clock first: a certificate that has just been issued is often valid
+from that minute on.
+
 ## Revoked certificates
 
 While revocation checking is on (`config set --check-revocation`, on by default), `sign` first asks
@@ -96,6 +101,52 @@ issuer does not confirm does not stop the signing: when no revocation data can b
 responder answers *unknown*, or the chain leads to no trusted certificate, `sign` goes ahead, though
 B-LT and B-LTA then [cannot be reached](#when-the-level-is-not-reached). With revocation checking off,
 the check is skipped along with every other revocation lookup.
+
+## Documents that are signed already
+
+**An earlier signature does not verify**, because the document or the signature was changed after it
+was made. It does not stop the new one, at any level, but a warning names its signer. Validation calls
+the whole document invalid because of it, and nothing that is added changes that, so sign an unchanged
+copy of the document if you can get one. The same goes for a signature whose signing certificate is
+missing from the document, which nobody can verify: the warning says so, as it has no signer to name.
+
+**The certificate of an earlier signature has expired, and no timestamp proves that the signature was
+made before.** At B-LT and B-LTA, `sign` brings the signatures the document already holds up to the
+same level along with the new one, and no timestamp can be added to such a document any more. It
+writes nothing then and exits with status 1, before it asks for a PIN or a timestamp:
+
+```text
+❌ Signing Error: The document already holds a signature by Jane Doe, whose certificate expired on
+2026-05-01 before any timestamp covered it. …
+```
+
+Sign with `--signature-level PADES_BASELINE_B` or `PADES_BASELINE_T` instead, which leave the earlier
+signature as it is, or [allow expired certificates](#expired-certificates).
+
+## Damaged documents
+
+Some damaged PDFs still open, because the programs that read them repair them silently. `sign` signs
+such a document too, unless the signature would break it: the signed file would not open any more, or
+would lack something the document has, such as pages, attachments, earlier signatures or its
+encryption. That can happen when the end of the file is cut off or followed by much that does not
+belong there, or when the file's own list of what it holds is incomplete or out of date. `sign` then
+writes nothing and exits with status 1, before it asks for a PIN or a timestamp:
+
+```text
+❌ Signing Error: The PDF is damaged, usually because its end is cut off. It opens, but it would not
+open any more, or would lose pages, attachments or earlier signatures, once a signature or a timestamp
+is added to it. Use an undamaged copy of the document
+```
+
+`sign` also compares each signed document with the original before it writes it, and ends with the same
+error if anything is missing.
+
+A file in which something else comes before the PDF, such as text that a mail or a web server added,
+usually opens as well, but nothing can be added to it. `sign` refuses it at the same point, with an
+error that says so. Use a copy that begins with the PDF.
+
+[`timestamp`](timestamp) and [`renew`](renew) refuse to extend such documents too. A renewal leaves the
+file as it is and reports an error.
 
 ## Examples
 
@@ -148,6 +199,9 @@ certificate and of the CA certificates above them. That data is missing when:
   so. Trust the CA that issued the certificate with
   [`config trust add`](../configuration/trust), or turn on the EU trusted
   lists if a CA on them issued it.
+- **The certificate of an issuer is missing.** The error names the certificate whose issuer was not
+  found. Trust the certificate of that issuer, or sign with a PKCS#12 file or a token that holds the
+  whole chain. For a document that is signed already, only the first helps.
 - **Revocation checking is off.** Turn it on with `config set --check-revocation`.
 
 To get the document without that data, ask for the level the error names, usually
@@ -163,12 +217,27 @@ page's top-left corner, so `--vis-y` counts down from the top of the page, where
 usually count up from the bottom: on an A4 page, which is 842 units high, `--vis-y 700` with
 `--vis-height 50` puts the box near the bottom.
 
+The page counts as your PDF viewer shows it. On a page that is turned or cut to a part of itself, as
+scanners and other programs leave them, the position is still measured from the corner you see, and
+the text and the image are upright there.
+
 `--vis-text` sets the text inside the box, and `--vis-image` an image, such as a logo. Without
 either, the box says who signed and when: "Digitally signed by" and the common name of the
 signing certificate's subject, then "Date:" and the signing time, in ISO 8601 with the UTC
-offset of the computer that signs, sized to fill the box. The box's font has no Greek, Chinese,
-Arabic or Hebrew letters, so a name written in them is left out, and the box says only
+offset of the computer that signs, sized to fill the box. The font of that label has no Greek,
+Chinese, Arabic or Hebrew letters, so a name written in them is left out, and the box says only
 "Digitally signed".
+
+`sign` checks all of this before it opens the token or asks for a PIN, and refuses a signature it
+could not draw with an error that names the option at fault. The box has to lie on a page the
+document has, and must not cover a link, a form field, a note or another signature. A box with text
+has to be more than 10 units wide and high. `--vis-text` may hold Latin, Greek and Cyrillic letters,
+digits, common signs and line breaks. It is always drawn 12 units high, and what does not fit into the
+box is cut off, so give `--vis-width 0 --vis-height 0` for a box as large as the text.
+
+PDF/A-1 allows no transparency, unlike the later parts of PDF/A. When the document says that it conforms
+to PDF/A-1 and the image has an alpha channel, as many PNG files do, `sign` signs it, but warns that the
+signed document does not conform any more. Use an image without transparency there, such as a JPEG file.
 
 ## JSON output
 

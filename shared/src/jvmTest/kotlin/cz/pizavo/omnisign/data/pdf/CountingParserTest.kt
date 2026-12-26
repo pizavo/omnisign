@@ -67,6 +67,24 @@ class CountingParserTest : FunSpec({
 		sizeOf("%PDF-1.7 obj endobj obj\tobj oobj obobj o bj ob\nobj".encodeToByteArray()) shouldBe 4 * 90
 	}
 
+	test("the objects a document has but lists nowhere are told from those it does not have") {
+		/** The numbers of the objects that [pdf] refers to, but does not list: those it has, and those it has not. */
+		fun unlistedIn(pdf: ByteArray): Pair<Set<Long>, Set<Long>> =
+			CountingParser(pdf, ObjectMeter(Long.MAX_VALUE)).count().run {
+				found.mapTo(mutableSetOf()) { it.number } to missing.mapTo(mutableSetOf()) { it.number }
+			}
+
+		val pdf = HandwrittenPdf(
+			3 to "<</Type/Page/Parent 2 0 R/A 5 0 R/B 6 0 R/C 7 0 R/D 20 0 R>>",
+			5 to "<</T(a)>>", 6 to "null", 8 to "<<>>",
+		)
+
+		unlistedIn(pdf.plain()) shouldBe (emptySet<Long>() to setOf(7L, 20L))
+		unlistedIn(pdf.plain(unlisted = setOf(5, 6, 8))) shouldBe (setOf(5L) to setOf(6L, 7L, 20L))
+		unlistedIn(pdf.packed(renamed = 8 to 20)) shouldBe (setOf(20L) to setOf(7L))
+		unlistedIn("%PDF-1.7".encodeToByteArray()) shouldBe (emptySet<Long>() to emptySet())
+	}
+
 	test("objects count alike on their own, in a stream of objects, and where the table names no place for them") {
 		val pdf = HandwrittenPdf(3 to "<</Type/Page/Parent 2 0 R/X 5 0 R>>", 5 to arrays)
 

@@ -14,7 +14,8 @@ import kotlin.time.Instant
  * and ASN.1 error details. This class classifies each raw message into a
  * [WarningCategory], groups them, and emits one human-readable sentence per category.
  * Messages that do not match any known pattern are kept verbatim, so no information is
- * silently lost.
+ * silently lost. The few that nobody can do anything about get no summary and are among the
+ * raw warnings only, as they are in the log.
  *
  * The [sanitize] entry point returns a [SanitizedWarnings] bundle containing both the
  * user-friendly summaries (for display) and the original raw list (for JSON / verbose
@@ -55,7 +56,8 @@ class DssWarningSanitizer {
 	 * @param ownWarnings Warnings OmniSign words itself, such as the one about an expired hash
 	 *   algorithm. Each becomes a summary as it is, never matched against a pattern, so that a
 	 *   frontend can show it in its user's language, and its English comes before [rawWarnings] in
-	 *   [SanitizedWarnings.raw].
+	 *   [SanitizedWarnings.raw]. When one names a signature that does not verify, what DSS logs of such a
+	 *   signature is left out of the summaries.
 	 * @param embeddedFor The identifiers of the certificates for which the finished document holds
 	 *   revocation data that can be used. DSS says of a certificate that no revocation data was found
 	 *   while it works, before it has looked for any or before it found some for another certificate that
@@ -72,13 +74,13 @@ class DssWarningSanitizer {
 	 *   asked only about certificates of both [embeddedFor] and [staleFor] for which a download failed,
 	 *   since telling it can take judging the document as it was. For a certificate it does not give, the
 	 *   failed download is why the document holds old data only, and is reported.
-	 * @param withoutIssuer Gives the names of the holders of those of the certificates it is handed whose
-	 *   missing issuer is worth a warning. DSS logs that it found no issuer for a certificate, once for each
+	 * @param withoutIssuer Gives those of the certificates it is handed whose missing issuer is worth a
+	 *   warning, by their identifiers. DSS logs that it found no issuer for a certificate, once for each
 	 *   time it looks for one, for a trusted certificate too, whose issuer nobody needs (see
-	 *   [holdersWithoutIssuer]). Each certificate it names gets one warning. It is not asked about a
-	 *   certificate that [WarningCategory.REVOCATION_UNTRUSTED_CHAIN] names already, as that says that its
-	 *   chain ends at no trusted certificate, nor when there is none to ask about, since telling the names can
-	 *   take parsing the document.
+	 *   [holdersWithoutIssuer]). Each certificate it gives gets one warning, except one that
+	 *   [WarningCategory.REVOCATION_UNTRUSTED_CHAIN] names already, as that says that its chain ends at no
+	 *   trusted certificate. [SanitizedWarnings.withoutAuthority] tells of it all the same. It is not asked
+	 *   when there is none to ask about, since telling the names can take parsing the document.
 	 * @param concerns Whether to report on the object with the given DSS identifier, or, when that is
 	 *   `null`, on what a message naming no object says. The count, the identifiers and the due time
 	 *   of each summary then cover the reported objects alone, and a category left without any is not
@@ -94,7 +96,8 @@ class DssWarningSanitizer {
 		embeddedFor: Set<String> = emptySet(),
 		staleFor: Set<String> = emptySet(),
 		obtainedFor: (Set<String>) -> Set<String> = { emptySet() },
-		withoutIssuer: (Set<String>) -> Map<String, String> = { ids -> ids.associateWith { certIdNames[it] ?: it } },
+		withoutIssuer: (Set<String>) -> Map<String, IssuerlessCertificate> =
+			{ ids -> ids.associateWith { IssuerlessCertificate(certIdNames[it] ?: it) } },
 		concerns: (String?) -> Boolean = { true },
 	): SanitizedWarnings {
 		if (rawWarnings.isEmpty() && findings.isEmpty() && ownWarnings.isEmpty()) {
@@ -104,6 +107,7 @@ class DssWarningSanitizer {
 		val buckets = mutableMapOf<WarningCategory, MutableMap<String, Instant?>>()
 		val unmatched = mutableListOf<String>()
 		val issuerNotFound = mutableSetOf<String>()
+		val saysWhatIsBroken = ownWarnings.any { it.isAboutBrokenSignature() }
 		val notRefreshed = certificatesNotRefreshed(rawWarnings, embeddedFor intersect staleFor, obtainedFor)
 
 		for ((category, ids) in findings) {
@@ -111,6 +115,8 @@ class DssWarningSanitizer {
 		}
 
 		for (raw in rawWarnings) {
+			if (saysWhatIsBroken && raw.startsWith(SIGNER_NOT_DETERMINED)) continue
+			if (NOTHING_TO_DO.any { it.matches(raw) }) continue
 			val texts = objectTexts(raw)
 			val unclassified = mutableListOf<String>()
 			for (text in texts) {
@@ -149,9 +155,9 @@ class DssWarningSanitizer {
 				idNames = names,
 			)
 		}
+		val issuerless = if (issuerNotFound.isEmpty()) emptyMap() else withoutIssuer(issuerNotFound)
 		annotated += issuerWarnings(
-			issuerNotFound - buckets[WarningCategory.REVOCATION_UNTRUSTED_CHAIN]?.keys.orEmpty(),
-			withoutIssuer,
+			issuerless - buckets[WarningCategory.REVOCATION_UNTRUSTED_CHAIN]?.keys.orEmpty(),
 		)
 		ownWarnings.mapTo(annotated) { AnnotatedWarning(summary = it) }
 		for (raw in unmatched) {
@@ -163,6 +169,7 @@ class DssWarningSanitizer {
 			raw = ownWarnings.map { it.english() } + rawWarnings,
 			categories = buckets.keys.toSet(),
 			suppressed = suppressedCategories,
+			withoutAuthority = issuerless.filterValues { it.isWithoutAuthority }.mapValues { it.value.holder },
 		)
 	}
 	
@@ -182,20 +189,13 @@ class DssWarningSanitizer {
 		return if (inQuestion.isEmpty()) emptySet() else inQuestion - obtainedFor(inQuestion)
 	}
 
-	/**
-	 * One warning for each of the certificates [ids], which DSS found no issuer for, whose holder
-	 * [withoutIssuer] names.
-	 */
-	private fun issuerWarnings(
-		ids: Set<String>,
-		withoutIssuer: (Set<String>) -> Map<String, String>,
-	): List<AnnotatedWarning> =
-		if (ids.isEmpty()) emptyList()
-		else withoutIssuer(ids).map { (id, holder) ->
+	/** One warning for each of the [certificates] DSS found no issuer for, which come by their identifiers. */
+	private fun issuerWarnings(certificates: Map<String, IssuerlessCertificate>): List<AnnotatedWarning> =
+		certificates.map { (id, certificate) ->
 			AnnotatedWarning(
-				summary = LocalizableText.of(MessageKey.WARNING_ISSUER_NOT_FOUND, holder),
+				summary = LocalizableText.of(MessageKey.WARNING_ISSUER_NOT_FOUND, certificate.holder),
 				affectedIds = listOf(id),
-				idNames = mapOf(id to holder),
+				idNames = mapOf(id to certificate.holder),
 			)
 		}
 
@@ -313,8 +313,24 @@ class DssWarningSanitizer {
 		 */
 		private val OBJECT_SEPARATOR = Regex("""; (?=[A-Z]-[A-F0-9]{4,}: )""")
 
+		/**
+		 * What DSS logs of things that are as they should be, or that a user could not change: that a form has a
+		 * signature field nobody has signed yet, that the image of a visible signature does not state its
+		 * resolution, and that the address of a certificate's issuer gave none. A chain that is incomplete because
+		 * of that is reported by the certificate whose issuer was not found (see [ISSUER_NOT_FOUND]).
+		 */
+		private val NOTHING_TO_DO = listOf(
+			Regex("""Signature field with name '.*' does not contain a signature""", RegexOption.DOT_MATCHES_ALL),
+			Regex("""Cannot access the image metadata : .*""", RegexOption.DOT_MATCHES_ALL),
+			Regex("""No AIA certificates have been retrieved for a certificate with Id '$CERT_ID'"""),
+		)
+
 		/** What DSS logs when it finds no certificate of the issuer of a certificate, whose identifier it captures. */
 		private val ISSUER_NOT_FOUND = Regex("""Issuer not found for certificate ($CERT_ID)""")
+
+		/** How the line begins that DSS logs each time it reads a signature that none of its certificates verifies. */
+		private const val SIGNER_NOT_DETERMINED =
+			"Determining signing certificate from certificate candidates list failed"
 
 		/** What DSS logs when it cannot download a certificate's revocation data from an address. */
 		private val FAILED_DOWNLOAD = listOf(
@@ -508,8 +524,8 @@ class DssWarningSanitizer {
 		},
 
 		/**
-		 * Revocation checks were skipped because the certificate chain is not anchored
-		 * in a configured trusted list.
+		 * Revocation checks were skipped because the certificate chain ends at no trusted
+		 * certificate, whether the user trusts one or a trusted list does.
 		 */
 		REVOCATION_UNTRUSTED_CHAIN {
 			override fun toSummary(ids: Set<String>, nextUpdate: Instant?) =

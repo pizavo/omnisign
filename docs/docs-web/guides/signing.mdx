@@ -104,6 +104,15 @@ While the server checks revocation, as it does by default, it refuses to sign wi
 that has been revoked or suspended, and the dialog reports that signing failed. The server's log
 names the certificate.
 
+At B-LT and B-LTA the server brings the signatures the document already holds up to the new level
+too. If the certificate of one has expired and no timestamp proves that the signature was made
+before, it refuses, and the dialog says so: untick **Signature timestamp** to sign at B-B.
+
+If an earlier signature does not verify, because the document was changed after it was made for
+example, the new one is made all the same, and a warning with the result names the signer. Validation
+then calls the document invalid because of the earlier signature. The same goes for an earlier
+signature whose signing certificate is missing, which nobody can verify; the warning says so.
+
 When the server cannot read all of its trusted certificates, it neither signs nor timestamps, as it
 could then miss that a certificate is revoked, and the dialog says so. Only the server's
 administrator can correct that.
@@ -121,8 +130,8 @@ B-LT and B-LTA need the revocation data (CRL/OCSP) of the signing certificate, o
 server's certificate and of the CA certificates above them. When the server cannot obtain it, the
 signature stays at B-T. Try again later if a CRL or OCSP responder could not be reached; you can also
 keep the B-T document and [extend it](timestamping.mdx) afterwards. If the screen says that a chain ends
-at no trusted certificate, or it comes up every time, only the server's administrator can help, by
-trusting the CA that issued the certificate or by turning revocation checking on.
+at no trusted certificate or is incomplete, or it comes up every time, only the server's administrator
+can help, by trusting the CA that issued the certificate or by turning revocation checking on.
 
 ## 6. Save the signed document
 

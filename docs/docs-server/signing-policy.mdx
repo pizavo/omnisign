@@ -198,6 +198,18 @@ without one. With the default settings a 2048-bit RSA key signs with a warning f
 This check goes by the dates of the default policy with your overrides, and does not read a custom
 policy file.
 
+A sign request with a certificate that has expired is refused with `422 CERTIFICATE_EXPIRED`, whose
+message names the certificate and the date and whose details name the setting that allows it:
+`allowExpiredCertificate: true` under `validation`, globally or in a profile. A signature made that way
+fails validation, so renew the certificate instead wherever you can. A certificate that is not valid
+yet by the server's clock is refused with `422 CERTIFICATE_NOT_YET_VALID`, which no setting changes.
+
+The default policy lists neither Ed25519 nor Ed448 keys, and validators that go by the ETSI rules do
+not accept a signature with one. The server signs with such a key, and the `X-OmniSign-Result` header
+then carries a warning, unless your `customPolicyPath` file lists EdDSA or sets a level weaker than
+`WARN` for its list of algorithms. Give the server an RSA or an EC key for signatures that have to be
+accepted.
+
 A `defaultEncryptionAlgorithm`, or a profile's `encryptionAlgorithm`, has to suit the signing key:
 `RSA_SSA_PSS` can take the place of `RSA` on an RSA key, and `PLAIN_ECDSA` that of `ECDSA` on an EC
 key, but a sign request with one of another family is refused, and so is one with `RSA_SSA_PSS` or
@@ -216,7 +228,8 @@ ask for it in its `signatureLevel` field and is then signed at B-T.
 `hasRevocationWarnings`, and as its first warning a message that names both levels and the reason. A
 client that needs the level has to compare `signatureLevel` with the one it asked for; the web app does,
 and asks its user before saving. Most often a CRL or OCSP responder cannot be reached, or the CA that
-issued the certificate of the signer or of the timestamp server is not trusted: declare it under
+issued the certificate of the signer or of the timestamp server is not trusted, or its certificate is
+missing from the token or the PKCS#12 file: declare it under
 [`trustedCertificates`](#trusted-certificates).
 
 **An extended document below the level asked for is returned in the same way** by
@@ -228,6 +241,19 @@ the document, so the lowest one counts.
 the next one signs it. An extension brings each signature below `targetLevel` up to it, and none loses
 the level it has. When every signature is above `targetLevel` already, the extension would add nothing
 and is refused with `422 TARGET_LEVEL_NOT_HIGHER`.
+
+A signature that does not verify, because the document or the signature was changed after it was made,
+stops neither an extension nor signing, also not at B-LT and B-LTA, which cover the earlier signatures
+too: a warning in the header names its signer, and the level in the header does not count it. One whose
+signing certificate is missing from the document, so that nobody can verify it, is treated the same;
+the key of its warning is `WARNING_SIGNATURE_UNVERIFIABLE`, and it names no signer. An extension of a
+document without any signature that verifies is refused with `422 SIGNATURES_BROKEN`, before the
+timestamp server is asked for anything.
+
+Signing at B-LT and B-LTA is refused with `422 EARLIER_CERTIFICATE_EXPIRED`, before the key is used,
+when the certificate of an earlier signature expired before any timestamp covered that signature: no
+timestamp can be added to the document any more then. `PADES_BASELINE_B` and `PADES_BASELINE_T` still
+sign it, and so do all levels with `allowExpiredCertificate: true`.
 
 An extension to B-T adds a timestamp but no revocation data. Over an archival timestamp from another
 timestamp authority, it would take an archived signature back to B-T, since that signature then needs

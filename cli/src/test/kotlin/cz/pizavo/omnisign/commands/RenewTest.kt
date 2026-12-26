@@ -285,7 +285,7 @@ class RenewTest : FunSpec({
 	}
 
 	test("a dry run tells the step each file would take") {
-		val reasons = listOf<RenewalReason?>(null) + RenewalReason.entries
+		val reasons = listOf<RenewalReason?>(null) + (RenewalReason.entries - RenewalReason.SIGNATURES_BROKEN)
 		coEvery { renewBatchUseCase(jobName = null, dryRun = true) } returns RenewBatchResult(
 			checked = reasons.size, renewed = reasons.size, dryRun = true,
 			jobs = listOf(

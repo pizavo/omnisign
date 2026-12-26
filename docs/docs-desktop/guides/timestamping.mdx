@@ -97,6 +97,18 @@ dismissed — and only once the extended bytes exist does a native **Save As** d
 with a suggested name based on the input file (e.g. `contract-extended`). Because the file is written
 only at that final step, cancelling the save writes nothing and returns you to the form.
 
+If one of the signatures does not verify, because the document was changed after it was made for
+example, or because its signing certificate is missing, the document is extended for the others, and a
+warning with the result says so and names the signer if it is known. The dialog goes by the level of
+the others, too. When no signature verifies, the dialog says so, no timestamp is asked for, and nothing
+is changed: have an unchanged copy of the document signed again.
+
+Some damaged PDFs open in the viewer but would not open any more, or would lose pages, attachments or
+signatures, once a timestamp is added to them, usually because the end of the file is cut off. The
+dialog then says so, and nothing is changed. Extend an undamaged copy of the document. The same goes
+for a file in which something else comes before the PDF, such as text that a mail or a web server
+added.
+
 If you save over a file that is there, such as the document you extended, OmniSign writes the new one
 into a file beside it and then puts that file in its place in one step, so a save that fails, on a full
 disk for example, leaves the file there as it was. For that moment the disk holds both files, so it

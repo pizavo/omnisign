@@ -4,6 +4,7 @@ import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.domain.model.value.commonNameOf
 import cz.pizavo.omnisign.domain.service.CertificateEntry
 import cz.pizavo.omnisign.domain.service.TokenInfo
@@ -21,8 +22,9 @@ import java.security.cert.X509Certificate
  *
  * @property listed The alias the certificate is listed under, which no other certificate listed with it has.
  * @property others The further aliases that name this certificate and no other one listed with it: the one with
- *   the fingerprint, which a user may have saved while another certificate shared the alias, and the one that
- *   earlier versions listed it under ([earlierPkcs11CertAlias]).
+ *   the fingerprint, which a user may have saved while another certificate shared the alias, the one that
+ *   earlier versions listed it under ([earlierPkcs11CertAlias]), and those as a screen or a terminal shows them
+ *   ([shownInReport]), where a name with a line break or another control character in it reads differently.
  * @property shared The aliases that name this certificate and another one listed with it, so that neither can be
  *   chosen by them.
  * @property issuer The common name of the certificate's issuer, or its whole distinguished name when it has none,
@@ -49,7 +51,11 @@ internal data class CertificateAliases(
 		val plain: String,
 		val fingerprinted: String,
 		val earlier: String,
-	)
+	) {
+
+		/** [plain] and [fingerprinted] as the user reads them in a list and in a message. */
+		val shown: Set<String> = setOf(shownInReport(plain), shownInReport(fingerprinted))
+	}
 
 	companion object {
 
@@ -73,7 +79,7 @@ internal data class CertificateAliases(
 					distinct.count { own.fingerprinted == it.fingerprinted } == 1 -> own.fingerprinted
 					else -> wholeFingerprintPkcs11CertAlias(certificate, tokenInfo)
 				}
-				val (others, shared) = (setOf(own.plain, own.earlier, own.fingerprinted) - listed)
+				val (others, shared) = (setOf(own.plain, own.earlier, own.fingerprinted) + own.shown - listed)
 					.filter { own in namedBy(it, distinct) }
 					.partition { namedBy(it, distinct).size == 1 }
 				CertificateAliases(
@@ -88,12 +94,13 @@ internal data class CertificateAliases(
 		/**
 		 * The certificates [alias] names among [certificates]: those that earlier versions listed under it, so
 		 * that it keeps naming the one it was saved for, or else those that have it now, without a fingerprint
-		 * or with one.
+		 * or with one, or else those shown under it.
 		 */
 		private fun namedBy(alias: String, certificates: Set<Candidates>): List<Candidates> =
 			certificates.filter { it.earlier == alias }
 				.ifEmpty { certificates.filter { it.plain == alias } }
 				.ifEmpty { certificates.filter { it.fingerprinted == alias } }
+				.ifEmpty { certificates.filter { alias in it.shown } }
 	}
 }
 

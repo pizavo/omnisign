@@ -10,12 +10,16 @@ import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
  * @property categories The set of [DssWarningSanitizer.WarningCategory] buckets that had at least one
  *   match, including the buckets the caller asked to suppress.
  * @property suppressed The categories the caller asked to hide, as passed to [DssWarningSanitizer.sanitize].
+ * @property withoutAuthority The names of the holders of the certificates whose chain holds no authority, since
+ *   their own issuer was not found (see [IssuerlessCertificate.isWithoutAuthority]), by the identifiers of the
+ *   certificates. No level that takes revocation data can be reached with one.
  */
 data class SanitizedWarnings(
 	val annotatedSummaries: List<AnnotatedWarning>,
 	val raw: List<String>,
 	val categories: Set<DssWarningSanitizer.WarningCategory> = emptySet(),
 	val suppressed: Set<DssWarningSanitizer.WarningCategory> = emptySet(),
+	val withoutAuthority: Map<String, String> = emptyMap(),
 ) {
 	/**
 	 * Plain-text English summaries derived from [annotatedSummaries] for backward-compatible

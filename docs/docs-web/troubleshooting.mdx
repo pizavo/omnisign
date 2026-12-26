@@ -103,10 +103,18 @@ instead:
 - when you validate, a file that is not a PDF, is too damaged to read, or needs a password to open;
 - when you open the **Extend Document** dialog, the same three, and when you extend, a PDF that is
   encrypted;
+- when you sign or extend, a damaged PDF, such as one whose end is cut off. The message calls it no
+  valid PDF, though a viewer may still open it: once something is added to it, it would not open any
+  more, or would lose pages, attachments or earlier signatures, so use an undamaged copy. The same goes
+  for a file in which something else comes before the PDF, such as text that a mail or a web server
+  added;
+- when you extend, a document none of whose signatures verifies;
+- when you sign with a timestamp, a document with an earlier signature whose certificate expired before
+  any timestamp covered it;
 - when you sign, a PDF that is encrypted, locked against further signatures, or too damaged to read, or
-  a file that is not a PDF at all, a hash algorithm that has expired, a certificate whose key has
-  expired for its type and size, a certificate that has been revoked or suspended, or a certificate and
-  a hash algorithm that do not fit together.
+  a file that is not a PDF at all, a hash algorithm that has expired, a certificate that has expired or
+  is not valid yet, or whose key has expired for its type and size, a certificate that has been revoked
+  or suspended, or a certificate and a hash algorithm that do not fit together.
 
 A few causes only the server's administrator can put right. The message then says so: signing
 certificates the server cannot access, a validation policy it cannot use, and trusted certificates it

@@ -4,6 +4,7 @@ import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
+import cz.pizavo.omnisign.domain.model.result.RenewalReason
 
 /**
  * Parameters for extending an already-signed PDF to a higher PAdES level, or for renewing the
@@ -31,6 +32,16 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
  *   union-merged server-side. Ignored by the JVM implementation.
  * @property disabledEncryptionAlgorithms Encryption algorithms to additionally disable for this
  *   request, union-merged server-side. Ignored by the JVM implementation.
+ * @property lostSignatures The DSS identifiers of the signatures that a renewal has given up
+ *   ([cz.pizavo.omnisign.domain.model.result.RenewalAssessment.lostSignatures]). They neither stop the
+ *   extension for the others nor count towards what it achieved. Empty unless a renewal extends the
+ *   document: a user who asks for an extension is to learn why one of the signatures stands in its way.
+ *   Ignored by the web client, which renews nothing.
+ * @property renewalReason Why a renewal extends the document. A renewal does not keep a document that still lacks
+ *   what the step for this reason was to bring, and would pay for its timestamps again in every run. So the
+ *   extension to B-LTA then ends, before the timestamp server is asked for anything, when its result would not be
+ *   kept. `null` unless a renewal extends the document: a user who asks for an extension decides about its result.
+ *   Ignored by the web client, too.
  */
 data class ArchivingParameters(
     val inputBytes: ByteArray,
@@ -40,6 +51,8 @@ data class ArchivingParameters(
     val profileName: String? = null,
     val disabledHashAlgorithms: Set<HashAlgorithm> = emptySet(),
     val disabledEncryptionAlgorithms: Set<EncryptionAlgorithm> = emptySet(),
+    val lostSignatures: Set<String> = emptySet(),
+    val renewalReason: RenewalReason? = null,
 ) {
     /**
      * Structural equality that compares [inputBytes] by content rather than by reference.
@@ -53,7 +66,9 @@ data class ArchivingParameters(
                 resolvedConfig == other.resolvedConfig &&
                 profileName == other.profileName &&
                 disabledHashAlgorithms == other.disabledHashAlgorithms &&
-                disabledEncryptionAlgorithms == other.disabledEncryptionAlgorithms
+                disabledEncryptionAlgorithms == other.disabledEncryptionAlgorithms &&
+                lostSignatures == other.lostSignatures &&
+                renewalReason == other.renewalReason
     }
 
     /**
@@ -67,6 +82,8 @@ data class ArchivingParameters(
         result = 31 * result + (profileName?.hashCode() ?: 0)
         result = 31 * result + disabledHashAlgorithms.hashCode()
         result = 31 * result + disabledEncryptionAlgorithms.hashCode()
+        result = 31 * result + lostSignatures.hashCode()
+        result = 31 * result + (renewalReason?.hashCode() ?: 0)
         return result
     }
 }

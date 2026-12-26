@@ -51,6 +51,9 @@ import java.util.Date
  * An offline copy of a verifier shares its check. Such a copy downloads nothing here either, as DSS asks about an
  * answer only where it could download something in its place.
  *
+ * It also remembers whom each signer has answered for ([answeredFor]), which nothing else tells once an answer is
+ * refused.
+ *
  * @param rule Decides who may answer for a certificate.
  * @param authorities Decides whose timestamps may prove how old an answer is.
  * @param online Has the sources that newer data on the signer of an answer is downloaded from, those of the
@@ -80,6 +83,9 @@ internal class OcspResponderVerifier(
 
 	/** The timestamps that may still prove something, or `null` before the first verdict, when any may. */
 	private var accepted: Set<String>? = null
+
+	/** The certificates that each signer of revocation data has answered for, all by their DSS identifiers. */
+	private val answered = mutableMapOf<String, MutableSet<String>>()
 
 	public override fun setValidationContext(validationContext: ValidationContext?) {
 		super.setValidationContext(validationContext)
@@ -121,6 +127,22 @@ internal class OcspResponderVerifier(
 		return agrees
 	}
 
+	/**
+	 * The DSS identifiers of the certificates that the holder of the one with the identifier [signer] has answered for,
+	 * whether or not the answers counted, and of those that these have answered for in turn.
+	 *
+	 * An answer is refused when nothing is known of its signer. DSS takes neither into the document then, so nothing
+	 * there tells whom the signer matters to.
+	 */
+	fun answeredFor(signer: String): Set<String> {
+		val subjects = mutableSetOf<String>()
+		var signers = setOf(signer)
+		while (signers.isNotEmpty()) {
+			signers = signers.flatMap { answered[it].orEmpty() }.filterTo(mutableSetOf()) { subjects.add(it) }
+		}
+		return subjects
+	}
+
 	/** Whether [timestamp] may still prove something by the verdicts so far. */
 	fun mayProve(timestamp: TimestampToken): Boolean = accepted?.contains(timestamp.dssIdAsString) != false
 
@@ -154,8 +176,14 @@ internal class OcspResponderVerifier(
 		issuerCertificateToken: CertificateToken?,
 		certificateChain: List<CertificateToken>,
 		controlTime: Date,
-	): Boolean = mayCount(revocationToken, issuerCertificateToken) &&
-		super.isAcceptable(revocationToken, issuerCertificateToken, certificateChain, controlTime)
+	): Boolean {
+		val subject = revocationToken.relatedCertificate?.dssIdAsString
+		if (issuerCertificateToken != null && subject != null) {
+			answered.getOrPut(issuerCertificateToken.dssIdAsString, ::mutableSetOf) += subject
+		}
+		return mayCount(revocationToken, issuerCertificateToken) &&
+			super.isAcceptable(revocationToken, issuerCertificateToken, certificateChain, controlTime)
+	}
 
 	override fun isRevocationDataFresh(
 		revocationToken: RevocationToken<*>,

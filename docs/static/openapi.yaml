@@ -256,7 +256,10 @@ paths:
           description: >
             Missing file, no certificate alias although the server allows several or its
             keystore holds several keys (`INVALID_PARAMETERS`), an alias that names more than one
-            certificate (`INVALID_PARAMETERS`), a document that is no PDF or is too damaged to read
+            certificate (`INVALID_PARAMETERS`), a document that is no PDF, has something else before the
+            PDF in its file, is too damaged to read, or
+            opens but is so damaged that it would not any more, or would lose pages, attachments or
+            earlier signatures, once it is signed
             (`MALFORMED_DOCUMENT`), an unknown algorithm name (`INVALID_ALGORITHM`) or signature level
             (`INVALID_SIGNATURE_LEVEL`), a `noTimestamp` that is neither `true` nor `false`
             (`INVALID_BOOLEAN`), more than one file part
@@ -316,8 +319,12 @@ paths:
             document may (`OVERSIZED_DOCUMENT`), a level above `PADES_BASELINE_B`, which
             carries a timestamp, while TIMESTAMP is disabled, the hash
             algorithm is past its expiration date under a FAIL level, the signing key is of a type
-            and size past theirs under such a level (`EXPIRED_KEY`), the revocation data shows
+            and size past theirs under such a level (`EXPIRED_KEY`), the signing certificate has
+            expired and the server's configuration does not allow that (`CERTIFICATE_EXPIRED`), or is
+            not valid yet (`CERTIFICATE_NOT_YET_VALID`), the revocation data shows
             the signing certificate, or a certificate above it in its chain, revoked or suspended,
+            signing at `PADES_BASELINE_LT` or `PADES_BASELINE_LTA` a document with an earlier signature
+            whose certificate expired before any timestamp covered it (`EARLIER_CERTIFICATE_EXPIRED`),
             or checking the signatures the document already has takes more than the minute of computing
             time that one document may (`DOCUMENT_TOO_COSTLY`).
           content:
@@ -332,13 +339,19 @@ paths:
                 encrypted:
                   value: { error: ENCRYPTED_DOCUMENT, message: "The PDF is encrypted or password-protected and cannot be signed" }
                 locked:
-                  value: { error: LOCKED_DOCUMENT, message: "The PDF does not accept further signatures: it was certified with no changes allowed, or an earlier signature locked it", details: "The creation of new signatures is not permitted in the current document. Reason : DocMDP dictionary does not permit a new signature creation!" }
+                  value: { error: LOCKED_DOCUMENT, message: "The PDF does not accept further signatures: it was certified with no changes allowed, or an earlier signature locked it. Ask its author for a copy without this restriction", details: "The creation of new signatures is not permitted in the current document. Reason : DocMDP dictionary does not permit a new signature creation!" }
                 expiredAlgorithm:
                   value: { error: EXPIRED_ALGORITHM, message: "Algorithm RIPEMD160 expired on 2014-08-01 per ETSI TS 119 312. Signatures created with this algorithm may fail validation.", details: "Change the hash algorithm, or lower the algorithm expiration level to WARN to override." }
                 expiredKey:
                   value: { error: EXPIRED_KEY, message: "The signing key, RSA with 1024 bits, expired on 2019-10-01 per ETSI TS 119 312. Signatures created with a key of this type and size may fail validation.", details: "Sign with a certificate whose key is larger or of another type, or lower the algorithm expiration level to WARN to override." }
+                certificateExpired:
+                  value: { error: CERTIFICATE_EXPIRED, message: "The certificate issued to Example Seal expired on 2026-10-01, 10:00:00 (+02:00), so the document was not signed: the signature would not validate. Sign with another certificate", details: "The server signs with an expired certificate only when its signing.yml sets validation.allowExpiredCertificate to true, globally or in the profile. Such a signature fails validation." }
+                certificateNotYetValid:
+                  value: { error: CERTIFICATE_NOT_YET_VALID, message: "The certificate issued to Example Seal is not valid until 2027-10-01, 10:00:00 (+02:00), so the document was not signed. Check the clock of the computer that signs, or sign with another certificate" }
                 certificateRevoked:
                   value: { error: CERTIFICATE_REVOKED, message: "The certificate issued to Example Seal has been revoked or suspended, so the document was not signed: the signature would not validate. Sign with another certificate", details: "Subject: CN=Example Seal; serial number: 4660; issuer: CN=Example CA; revoked on: 2026-11-02T08:30:00Z; reason: keyCompromise" }
+                earlierCertificateExpired:
+                  value: { error: EARLIER_CERTIFICATE_EXPIRED, message: "The document already holds a signature by Jane Doe, whose certificate expired on 2026-05-01 before any timestamp covered it. Signing at B-LT or B-LTA would have to timestamp that signature too, which proves nothing any more. Sign at B-B or B-T instead, or allow signing with an expired certificate" }
         '429':
           $ref: '#/components/responses/DocumentRequestsLimited'
         '500':
@@ -505,6 +518,12 @@ paths:
         signature that has long-term validation data back below `PADES_BASELINE_LT`. Ask for
         `PADES_BASELINE_LT` or `PADES_BASELINE_LTA` then.
 
+        A signature that does not verify, because the document or the signature was changed after it
+        was made, does not keep the others from the extension: a warning names its signer, and
+        `newLevel` is the level of the others. The same goes for one whose signing certificate is
+        missing from the document, whose warning names no signer. A document none of whose signatures
+        verifies is refused with `422 SIGNATURES_BROKEN`.
+
         The TSA is always the server's configured one — clients cannot supply TSA credentials. Every
         target needs it, `PADES_BASELINE_LT` included.
       operationId: timestampDocument
@@ -560,7 +579,10 @@ paths:
                 format: binary
         '400':
           description: >
-            Missing file, a document that is no PDF or is too damaged to read
+            Missing file, a document that is no PDF, has something else before the PDF in its file, is
+            too damaged to read, or opens but is so
+            damaged that it would not any more, or would lose pages, attachments or signatures, once it
+            is extended
             (`MALFORMED_DOCUMENT`), an unknown algorithm name
             (`INVALID_ALGORITHM`) or target level (`INVALID_SIGNATURE_LEVEL`), more than one
             file part (`TOO_MANY_FILES`), more than 32 parts (`TOO_MANY_PARTS`), a body that is
@@ -589,10 +611,11 @@ paths:
         '422':
           description: >
             Invalid resolved configuration, an encrypted document, a `targetLevel` that would add
-            nothing to the document (`TARGET_LEVEL_NOT_HIGHER`) or take long-term validation data away
-            from one of its signatures (`LONG_TERM_DATA_LOST`), a document that would take up more of
-            the server's memory than one document may (`OVERSIZED_DOCUMENT`), or one that takes more
-            than the minute of computing time that one document may (`DOCUMENT_TOO_COSTLY`).
+            nothing to the document (`TARGET_LEVEL_NOT_HIGHER`) or take long-term validation data
+            away from one of its signatures (`LONG_TERM_DATA_LOST`), a document none of whose
+            signatures verifies (`SIGNATURES_BROKEN`), a document that would take up more of the
+            server's memory than one document may (`OVERSIZED_DOCUMENT`), or one that takes more than
+            the minute of computing time that one document may (`DOCUMENT_TOO_COSTLY`).
           content:
             application/json:
               schema:
@@ -602,6 +625,8 @@ paths:
                   value: { error: TARGET_LEVEL_NOT_HIGHER, message: "Every signature in the document is already above the level asked for, so there is nothing to extend" }
                 longTermDataLost:
                   value: { error: LONG_TERM_DATA_LOST, message: "The document was not extended to B-T, because a signature in it that has long-term validation data would lose it: the new timestamp calls for revocation data that an extension to B-T does not add. Extend the document to B-LT or B-LTA instead" }
+                signaturesBroken:
+                  value: { error: SIGNATURES_BROKEN, message: "The document was not extended, because none of its signatures verifies: the document or the signatures were changed after they were made, or their signing certificates are missing. A timestamp would prove nothing for them. Have an unchanged copy of the document signed again", details: "Jane Doe" }
                 documentTooCostly:
                   value: { error: DOCUMENT_TOO_COSTLY, message: "The document takes too much computing time to check", details: "It takes more than 1m of computing time to check this document." }
         '429':
@@ -672,7 +697,8 @@ paths:
                 $ref: '#/components/schemas/DocumentTimestampInfo'
         '400':
           description: >
-            A document that is no PDF or is too damaged to read (`MALFORMED_DOCUMENT`), a missing
+            A document that is no PDF, has something else before the PDF in its file or is too damaged
+            to read (`MALFORMED_DOCUMENT`), a missing
             file, more than one file part (`TOO_MANY_FILES`), more than 32 parts
             (`TOO_MANY_PARTS`), a body that is not well-formed multipart or has a part header line
             longer than 8 KiB (`MALFORMED_MULTIPART`), a profile named in the query string
@@ -1739,7 +1765,11 @@ components:
             Warnings of the signing. When the signature is below the level asked for, or its level is
             `UNKNOWN`, the first one says so, names the levels and gives the reason. Its key is
             `WARNING_LEVEL_REVOCATION_DATA_MISSING`, `WARNING_LEVEL_CHAIN_UNTRUSTED`,
-            `WARNING_LEVEL_TIMESTAMP_MISSING` or `WARNING_LEVEL_UNCONFIRMED`.
+            `WARNING_LEVEL_ISSUER_MISSING`, `WARNING_LEVEL_TIMESTAMP_MISSING` or
+            `WARNING_LEVEL_UNCONFIRMED`. One with the key `WARNING_SIGNATURE_BROKEN` names the signer of a
+            signature the document already carried that does not verify, and one with the key
+            `WARNING_SIGNATURE_UNVERIFIABLE` tells of one that nobody can verify, as its signing
+            certificate is missing from the document.
           items:
             $ref: '#/components/schemas/AnnotatedWarning'
         hasRevocationWarnings:
@@ -1784,10 +1814,10 @@ components:
         achievedLevelUnknown:
           type: boolean
           description: >
-            Whether the returned document has no PAdES level that could be read back from it. Either it
-            could not be read, and `newLevel` only repeats the requested level, or its signatures all
-            have another form, such as plain PKCS#7, and `newLevel` is the level whose additions they
-            hold.
+            Whether the returned document has no PAdES level that could be read back from it. Either
+            reading its signatures failed, and `newLevel` only repeats the requested level, or they
+            all have another form, such as plain PKCS#7, and `newLevel` is the level whose additions
+            they hold.
 
     DocumentTimestampInfo:
       type: object

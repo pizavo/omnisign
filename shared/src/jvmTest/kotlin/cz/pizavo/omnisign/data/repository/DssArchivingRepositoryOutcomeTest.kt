@@ -264,11 +264,11 @@ class DssArchivingRepositoryOutcomeTest : FunSpec({
 			}
 		}
 
-		test("an extension to ${level.name} that DSS leaves at B-T says so, and names the untrusted signer") {
+		test("an extension to ${level.name} that DSS leaves at B-T says so, and names the signer without an issuer") {
 			val result = extend(signedBy(signer), level, trust = scene.trusting(scene.timestampCa))
 
 			result.achievedLevel shouldBe PADES_BASELINE_T
-			result.shouldFallShort(PADES_BASELINE_T, level, MessageKey.WARNING_LEVEL_CHAIN_UNTRUSTED)
+			result.shouldFallShort(PADES_BASELINE_T, level, MessageKey.WARNING_LEVEL_ISSUER_MISSING)
 			result.annotatedWarnings.first().affectedIds shouldBe listOf(idOf(signer))
 		}
 
@@ -293,8 +293,8 @@ class DssArchivingRepositoryOutcomeTest : FunSpec({
 			val document = signedBy(signer)
 			mockkStatic(::readPadesLevel, ::readLevelOfAdditions)
 			try {
-				every { readPadesLevel(any(), any(), any()) } returns null
-				every { readLevelOfAdditions(any(), any(), any()) } returns null
+				every { readPadesLevel(any(), any(), any(), any()) } returns null
+				every { readLevelOfAdditions(any(), any(), any(), any()) } returns null
 
 				val result = extend(document, level)
 
@@ -375,9 +375,11 @@ class DssArchivingRepositoryOutcomeTest : FunSpec({
 		publishAnew()
 		val document = signedBy(leaf)
 		val parameters = mockk<ArchivingParameters> {
-			every { inputBytes } returnsMany listOf(document, document, document, document, "no PDF".encodeToByteArray())
+			every { inputBytes } returnsMany List(7) { document } + "no PDF".encodeToByteArray()
 			every { inputName } returns "contract.pdf"
 			every { targetLevel } returns PADES_BASELINE_LT
+			every { lostSignatures } returns emptySet()
+			every { renewalReason } returns null
 			every { resolvedConfig } returns config()
 		}
 

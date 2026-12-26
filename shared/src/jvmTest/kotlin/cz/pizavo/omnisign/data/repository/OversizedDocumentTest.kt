@@ -134,11 +134,14 @@ class OversizedDocumentTest : FunSpec({
 	/** A PDF with [size] / 3 arrays, from the text of a few of them. */
 	fun withArrays(size: Int): ByteArray = HandwrittenPdf(5 to arrays(size)).plain()
 
-	/** A PDF with [size] / 3 arrays in objects that are missing in its cross-reference table. */
+	/**
+	 * A PDF with [size] / 3 arrays in objects that are missing in its cross-reference table, which has one with a higher
+	 * number, so that a signature takes no number of theirs.
+	 */
 	fun withUnlistedArrays(size: Int): ByteArray {
 		val references = holders(size).joinToString(" ") { "$it 0 R" }
 		val page = "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/X[$references]>>"
-		return HandwrittenPdf(3 to page, 5 to arrays(size)).plain(unlisted = holders(size).toSet())
+		return HandwrittenPdf(3 to page, 5 to arrays(size), 1_000_000 to "<<>>").plain(unlisted = holders(size).toSet())
 	}
 
 	/** A PDF whose cross-reference table has [size] / 3 entries for objects that are not there. */

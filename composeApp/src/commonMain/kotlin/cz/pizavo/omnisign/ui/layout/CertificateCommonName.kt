@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.ui.layout
 
+import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.domain.model.value.commonNameOf
 import cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo
 
@@ -18,9 +19,10 @@ import cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo
  * with the signing-critical alias derivation, which reads the same RFC 2253 form of the
  * subject that [AvailableCertificateInfo.subjectDN] holds, so display and identity always
  * agree.  When the subject has no `CN=` RDN, or a blank one, the full subject DN is
- * returned so the label is never blank.
+ * returned so the label is never blank.  Either is written with [shownInReport], so a line break
+ * or a mark that reverses text in a name shows as an escape.
  *
  * @return The subject common name, or the full subject DN when no usable `CN=` is present.
  */
 internal fun AvailableCertificateInfo.commonName(): String =
-	commonNameOf(subjectDN) ?: subjectDN
+	shownInReport(commonNameOf(subjectDN) ?: subjectDN)

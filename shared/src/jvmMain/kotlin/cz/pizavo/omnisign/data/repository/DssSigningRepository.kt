@@ -28,14 +28,15 @@ import cz.pizavo.omnisign.domain.model.error.OperationError
 import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.error.localizableText
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
-import cz.pizavo.omnisign.domain.model.parameters.VisibleSignatureParameters
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.SigningResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.value.Sensitive
+import cz.pizavo.omnisign.domain.model.value.commonNameOf
 import cz.pizavo.omnisign.domain.repository.*
 import cz.pizavo.omnisign.domain.service.*
 import eu.europa.esig.dss.enumerations.DigestAlgorithm
@@ -45,7 +46,6 @@ import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.model.SignatureValue
 import eu.europa.esig.dss.model.ToBeSigned
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
-import eu.europa.esig.dss.pades.SignatureImageParameters
 import eu.europa.esig.dss.pades.signature.PAdESService
 import eu.europa.esig.dss.spi.DSSPKUtils
 import eu.europa.esig.dss.spi.validation.CertificateVerifier
@@ -61,7 +61,6 @@ import java.io.File
 import java.security.PublicKey
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Clock
-import kotlin.time.Instant
 import eu.europa.esig.dss.enumerations.EncryptionAlgorithm as DssEncryptionAlgorithm
 import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
 
@@ -113,6 +112,11 @@ class DssSigningRepository(
 	private val workLimits: DocumentWorkLimits = DocumentWorkLimits.FOR_ANYONES_DOCUMENTS,
 ) : SigningRepository {
 	
+	/**
+	 * The tokens the last discovery found, among which [unlockToken] looks. It is volatile, as an unlock can run on
+	 * another thread than the discovery, and so can several discoveries at once. Each replaces the list as a whole.
+	 */
+	@Volatile
 	private var discoveredTokens: List<TokenInfo> = emptyList()
 	
 	/**
@@ -147,7 +151,11 @@ class DssSigningRepository(
 	 * Fails with [SigningError.ExpiredKey] once the key is known, before it signs, when keys of its type
 	 * and size are past their expiration date under a FAIL level, and signs with a warning when they are
 	 * under a WARN level ([SigningKeyExpirationChecker]). A key on a token that lists its certificates
-	 * without a login is refused before the PIN is asked for ([resolveFromLockedToken]).
+	 * without a login is refused before the PIN is asked for ([resolveFromLockedToken]). A key whose
+	 * algorithm the validation policy does not list, as EdDSA, signs with a warning.
+	 *
+	 * Fails with [SigningError.ExpiredCertificate] or [SigningError.CertificateNotYetValid] when the signing
+	 * certificate is not valid at this time ([certificateDateError]), also before the PIN where a token lists it.
 	 *
 	 * The level, requested or configured, alone decides whether the signature carries a timestamp:
 	 * a [SignatureLevel.PADES_BASELINE_B] signature carries none, needs no timestamp server and never
@@ -189,6 +197,26 @@ class DssSigningRepository(
 	 * server whose URL the resolved configuration gives, and its message names that server, and the
 	 * remedy when the server refused the hash algorithm it is set to. Without a timestamp server in
 	 * the resolved configuration no failure is blamed on one, as none can have caused it.
+	 *
+	 * Fails with [SigningError.MalformedDocument] before any key is looked up when the document has no PDF header,
+	 * when something else comes before that header ([DocumentInputErrorDetector.hasBytesBeforeHeader]), or when it
+	 * is damaged and would lose something to a signature ([DocumentInputErrorDetector.losesObjectsInUpdate]). A signed
+	 * document that lacks something of the original all the same is never returned
+	 * ([DocumentInputErrorDetector.keepsAll]): signing fails with that error then too.
+	 *
+	 * Fails with [SigningError.LockedDocument] when a certification or the lock of an earlier signature forbids a new
+	 * one, and with [SigningError.EncryptedDocument] when the document needs a password or its permissions forbid a
+	 * signature, both before any key is looked up too ([SignatureRestrictionChecker.checkNewSignature]). DSS checks
+	 * the same once more when it prepares the signature.
+	 *
+	 * At B-LT and above, DSS covers the signatures the document already holds along with the new one, so these are
+	 * looked at before any key is looked up. Signing fails with [SigningError.EarlierCertificateExpired] then when DSS
+	 * would add no timestamp to the document because of one of them ([barringTimestamp]), unless the resolved
+	 * configuration allows expired certificates. One that does not verify is passed over ([passOver]). The new
+	 * signature has to pass every check of DSS all the same.
+	 *
+	 * An earlier signature that does not verify stops signing at no level, but a warning names its signer. Below B-LT
+	 * it is found when the finished document is read ([readCreatedSignature]), which takes no reading of its own.
 	 *
 	 * Fails with [SigningError.OversizedDocument] when the document's streams unpack to too much data (see
 	 * [withinUnpackingLimits]).
@@ -255,8 +283,29 @@ class DssSigningRepository(
 			if (!documentInputErrorDetector.looksLikePdf(parameters.inputBytes)) {
 				return SigningError.malformedDocument(details = "input has no %PDF- header").left()
 			}
+			if (documentInputErrorDetector.hasBytesBeforeHeader(parameters.inputBytes)) {
+				return SigningError.bytesBeforePdf().left()
+			}
+			val outline = documentInputErrorDetector.outline(parameters.inputBytes)
+			if (outline.losesObjectsInUpdate) {
+				return SigningError.breaksWhenChanged().left()
+			}
+			if (outline.mayForbidSignature) SignatureRestrictionChecker().checkNewSignature(document)
+			val earlier = if (outline.isSigned && effectiveLevel >= SignatureLevel.PADES_BASELINE_LT) {
+				earlierSignatures(parameters.inputBytes)
+			} else {
+				emptyList()
+			}
+			if (resolvedConfig.validation.allowExpiredCertificate != true) {
+				earlier.barringTimestamp()?.let {
+					return SigningError.earlierCertificateExpired(it.signer, it.lapsedOn.toString()).left()
+				}
+			}
 
 			val anchors = trustStore.resolve(TrustScope.of(resolvedConfig.profileName)).getOrElse { return it.left() }
+			parameters.visibleSignature?.let { look ->
+				visibleSignatureImage(document, look, Clock.System.now()).onLeft { return it.left() }
+			}
 
 			val keyResult = if (parameters.keystoreFile != null) {
 				resolveKeyFromKeystore(parameters)
@@ -279,6 +328,14 @@ class DssSigningRepository(
 				}
 				
 				val privateKey = resolvedKey.privateKey
+				val certificate = privateKey.certificate.certificate
+				certificateDateError(
+					extractSubjectCN(certificate.subjectX500Principal),
+					certificate.notBefore.toKotlinInstant(),
+					certificate.notAfter.toKotlinInstant(),
+					resolvedConfig.validation,
+					Clock.System.now(),
+				)?.let { return it.left() }
 				val signatureAlgorithm = signatureAlgorithmFor(
 					privateKey, effectiveEncryption, effectiveHash,
 					resolvedKey.tokenType, resolvedConfig, expiryWarnings,
@@ -289,6 +346,9 @@ class DssSigningRepository(
 					resolvedConfig,
 					expiryWarnings,
 				)?.let { return it.left() }
+				signingKeyExpirationChecker
+					.unlistedWarning(signatureAlgorithm.encryptionAlgorithm, resolvedConfig.validation)
+					?.let { expiryWarnings += it }
 				val statusAlert = CollectingStatusAlert()
 				val (service, verifier, tlWarnings, revocationDownloads) = buildSigningService(
 					resolvedConfig,
@@ -296,9 +356,20 @@ class DssSigningRepository(
 					dssSignatureLevel,
 					statusAlert
 				)
+				verifier.passOver(earlier.brokenIds())
 				val signatureParams = buildSignatureParameters(
 					privateKey, signatureAlgorithm, dssSignatureLevel, parameters, tsaHashAlgorithm,
-				)
+				).apply { passOver(earlier.brokenIds()) }
+				parameters.visibleSignature?.let { look ->
+					signatureParams.imageParameters = visibleSignatureImage(
+						document,
+						look,
+						signatureParams.bLevel().signingDate.toKotlinInstant(),
+						extractSubjectCN(certificate.subjectX500Principal),
+					).getOrElse { return it.left() }
+					expiryWarnings +=
+						listOfNotNull(transparentImageWarning(document, signatureParams.imageParameters.image))
+				}
 				if (resolvedConfig.validation.checkRevocation != false) {
 					signingChainRevocation(signatureParams, verifier)?.let { return certificateRevokedError(it).left() }
 				}
@@ -320,6 +391,9 @@ class DssSigningRepository(
 						signedDocument.openStream().use { it.readAllBytes() }
 					}
 					
+					if (!documentInputErrorDetector.keepsAll(parameters.inputBytes, outputBytes)) {
+						return SigningError.breaksWhenChanged().left()
+					}
 					val created =
 						readCreatedSignature(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
 					val reachedLevel = created?.level
@@ -328,7 +402,8 @@ class DssSigningRepository(
 						signingWarnings,
 						certIdNames,
 						if (fallsShort) SHORTFALL_SUPPRESSED_CATEGORIES else SIGNING_SUPPRESSED_CATEGORIES,
-						ownWarnings = expiryWarnings + tlWarnings + revocationDownloads.warnings(),
+						ownWarnings = brokenSignatureWarnings(created?.brokenSigners ?: earlier.brokenSigners()) +
+							expiryWarnings + tlWarnings + revocationDownloads.warnings(),
 						withoutIssuer = { certificates ->
 							holdersWithoutIssuer(certificates, verifier, signatureParams.certificateChain) {
 								certificatesIn(outputBytes, dssServiceFactory.buildPdfObjectFactory())
@@ -380,6 +455,17 @@ class DssSigningRepository(
 			SigningError.signingFailed(details = loggedDetailsOf(e), cause = e).left()
 		}
 	}
+
+	/**
+	 * The signatures that the document [inputBytes] holds before it is signed once more, read without any trust anchor,
+	 * as the operation asks of them only what does not depend on one.
+	 */
+	private fun earlierSignatures(inputBytes: ByteArray): List<HeldSignature> =
+		readHeldSignatures(
+			inputBytes,
+			dssServiceFactory.buildLevelInspectionVerifier(config = null).verifier,
+			dssServiceFactory.buildPdfObjectFactory(),
+		)
 
 	/**
 	 * Sign [dataToSign] with the key that [resolved] holds, using [algorithm].
@@ -783,7 +869,7 @@ class DssSigningRepository(
 			anchors
 		) { statusAlert }
 		val service = PAdESService(cv).apply {
-			setPdfObjFactory(dssServiceFactory.buildPdfObjectFactory())
+			setPdfObjFactory(SignatureHidingPdfObjectFactory(dssServiceFactory.buildPdfObjectFactory()))
 			resolvedConfig.timestampServer
 				?.takeIf { signatureLevel != DssSignatureLevel.PAdES_BASELINE_B }
 				?.let { dssServiceFactory.buildTspSource(it) }
@@ -1008,11 +1094,11 @@ class DssSigningRepository(
 	}
 
 	/**
-	 * The error that refuses the key of the certificate [parameters] name as expired under [config], or the one
-	 * that their alias names two certificates, or `null` when nothing refuses it or that certificate is not among
-	 * those the token [listed] without a login. The key is judged again once the token is open, which is also when a
-	 * warning about it is given, and so is the alias, which is left to that when [parameters] say which slot is
-	 * meant.
+	 * The error that refuses the certificate [parameters] name for its dates, or its key as expired under [config],
+	 * or the one that their alias names two certificates, or `null` when nothing refuses it or that certificate is
+	 * not among those the token [listed] without a login. Certificate and key are judged again once the token is
+	 * open, which is also when a warning about the key is given, and so is the alias, which is left to that when
+	 * [parameters] say which slot is meant.
 	 */
 	@Suppress("ReturnCount")
 	private fun refusalBeforePin(
@@ -1022,8 +1108,12 @@ class DssSigningRepository(
 	): OperationError? {
 		val named = listed.chosenBy(parameters)
 			.getOrElse { shared -> return shared.takeIf { parameters.certificateSlotId == null } }
-		val keyAlgorithm = DssEncryptionAlgorithm.forName(named?.keyAlgorithm, null) ?: return null
-		val keySize = named?.keySize ?: return null
+			?: return null
+		val holder = commonNameOf(named.subjectDN) ?: named.subjectDN
+		certificateDateError(holder, named.validFrom, named.validTo, config.validation, Clock.System.now())
+			?.let { return it }
+		val keyAlgorithm = DssEncryptionAlgorithm.forName(named.keyAlgorithm, null) ?: return null
+		val keySize = named.keySize ?: return null
 		val requested = (parameters.encryptionAlgorithm ?: config.encryptionAlgorithm)?.toDss()
 		val algorithm = requested?.takeIf { it.isEquivalent(keyAlgorithm) } ?: keyAlgorithm
 		return expiredKeyError(algorithm, keySize, config, mutableListOf())
@@ -1502,10 +1592,9 @@ class DssSigningRepository(
 	
 	/**
 	 * Build [PAdESSignatureParameters] that sign with [signatureAlgorithm] at [dssLevel], with the
-	 * key in [privateKey] and the reason, location, contact and appearance in [parameters]. A box
-	 * given neither text nor an image names the signer and shows the signing time these parameters
-	 * claim, as [visibleSignatureText] describes. The timestamps they request digest with
-	 * [timestampHashAlgorithm], or with DSS's default when it is `null` and no timestamp server is set.
+	 * key in [privateKey] and the reason, location and contact in [parameters]. The timestamps they
+	 * request digest with [timestampHashAlgorithm], or with DSS's default when it is `null` and no
+	 * timestamp server is set.
 	 *
 	 * The signing certificate is set before the algorithms: setting it resets the encryption
 	 * algorithm to the one the certificate's key implies, which would undo a choice such as RSA-PSS
@@ -1531,13 +1620,6 @@ class DssSigningRepository(
 		parameters.reason?.let { reason = it }
 		parameters.location?.let { location = it }
 		parameters.contactInfo?.let { contactInfo = it }
-		parameters.visibleSignature?.let {
-			imageParameters = buildImageParameters(
-				it,
-				extractSubjectCN(privateKey.certificate.certificate.subjectX500Principal),
-				bLevel().signingDate.toKotlinInstant(),
-			)
-		}
 	}
 
 	/**
@@ -1714,15 +1796,16 @@ class DssSigningRepository(
 	/**
 	 * The refusal to sign under a chain that [revocation] shows a certificate of revoked or
 	 * suspended: [SigningError.CertificateRevoked], naming the certificate by its common name, with
-	 * its subject, serial number and issuer and the revocation's date and reason as the details.
+	 * its subject, serial number and issuer and the revocation's date and reason as the details,
+	 * where the names are written with [shownInReport].
 	 */
 	private fun certificateRevokedError(revocation: RevocationToken<*>): SigningError.CertificateRevoked {
 		val certificate = revocation.relatedCertificate.certificate
 		return SigningError.certificateRevoked(
 			certificate = extractSubjectCN(certificate.subjectX500Principal),
-			details = "Subject: ${certificate.subjectX500Principal.name}; " +
+			details = "Subject: ${shownInReport(certificate.subjectX500Principal.name)}; " +
 					"serial number: ${certificate.serialNumber}; " +
-					"issuer: ${certificate.issuerX500Principal.name}; " +
+					"issuer: ${shownInReport(certificate.issuerX500Principal.name)}; " +
 					"revoked on: ${revocation.revocationDate?.toKotlinInstant() ?: "unknown"}; " +
 					"reason: ${revocation.reason?.shortName ?: "unspecified"}",
 		)
@@ -1768,33 +1851,6 @@ class DssSigningRepository(
 		DssSignatureLevel.PAdES_BASELINE_B -> BARE_SIGNATURE_CONTENT_SIZE
 		else -> TIMESTAMPED_CONTENT_SIZE
 	}
-	
-	/**
-	 * Build DSS [SignatureImageParameters] from our domain [VisibleSignatureParameters], with the
-	 * text [visibleSignatureText] gives a signature by [signerName] at [signingDate].
-	 *
-	 * @param vsp The appearance the signature was asked for.
-	 * @param signerName The name a box without text or image gives the signer.
-	 * @param signingDate The signing time the signature claims, which such a box shows.
-	 */
-	private fun buildImageParameters(
-		vsp: VisibleSignatureParameters,
-		signerName: String,
-		signingDate: Instant,
-	): SignatureImageParameters =
-		SignatureImageParameters().apply {
-			fieldParameters.page = vsp.page
-			fieldParameters.originX = vsp.x
-			fieldParameters.originY = vsp.y
-			fieldParameters.width = vsp.width
-			fieldParameters.height = vsp.height
-			
-			visibleSignatureText(vsp, signerName, signingDate)?.let { textParameters = it }
-			vsp.imagePath?.let { path ->
-				val imgBytes = File(path).readBytes()
-				image = InMemoryDocument(imgBytes)
-			}
-		}
 	
 	/**
 	 * An identifier for a signature that [readCreatedSignature] could not read back out of the

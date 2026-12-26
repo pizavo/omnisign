@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.data.repository
 
 import arrow.core.right
+import cz.pizavo.omnisign.ades.policy.AdESPolicy
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
 import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
 import cz.pizavo.omnisign.data.trust.FileTrustStore
@@ -13,6 +14,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
+import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
@@ -36,8 +38,10 @@ import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldExist
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
@@ -177,7 +181,8 @@ class DssSigningRepositoryEncryptionAlgorithmTest : FunSpec({
 
 	/**
 	 * Resolve a configuration that signs at PAdES-B with [hash] and [encryption], disables
-	 * [disabledHash] and [disabledEncryption], and dates algorithms by [constraints].
+	 * [disabledHash] and [disabledEncryption], dates algorithms by [constraints], and validates under
+	 * [policyFile] when one is given.
 	 */
 	fun resolved(
 		hash: HashAlgorithm = HashAlgorithm.SHA256,
@@ -185,6 +190,7 @@ class DssSigningRepositoryEncryptionAlgorithmTest : FunSpec({
 		disabledHash: Set<HashAlgorithm> = emptySet(),
 		disabledEncryption: Set<EncryptionAlgorithm> = emptySet(),
 		constraints: AlgorithmConstraintsConfig = AlgorithmConstraintsConfig(),
+		policyFile: File? = null,
 	): ResolvedConfig = ResolvedConfig.resolve(
 		GlobalConfig(
 			defaultHashAlgorithm = hash,
@@ -192,7 +198,11 @@ class DssSigningRepositoryEncryptionAlgorithmTest : FunSpec({
 			defaultSignatureLevel = SignatureLevel.PADES_BASELINE_B,
 			disabledHashAlgorithms = disabledHash,
 			disabledEncryptionAlgorithms = disabledEncryption,
-			validation = ValidationConfig(algorithmConstraints = constraints),
+			validation = ValidationConfig(
+				policyType = policyFile?.let { ValidationPolicyType.CUSTOM_FILE },
+				customPolicyPath = policyFile?.absolutePath,
+				algorithmConstraints = constraints,
+			),
 		),
 		profile = null,
 		operationOverrides = null,
@@ -266,6 +276,30 @@ class DssSigningRepositoryEncryptionAlgorithmTest : FunSpec({
 		signatureAlgorithmOf(sign(repository(ed25519), config, EncryptionAlgorithm.EDDSA)) shouldBe
 				SignatureAlgorithm.ED25519
 		signatureAlgorithmOf(sign(repository(ed448), config)) shouldBe SignatureAlgorithm.ED448
+	}
+
+	test("an Ed25519 or Ed448 key signs with a warning that validators do not accept it, and other keys without one") {
+		val notListed = LocalizableText.of(MessageKey.SIGNING_KEY_TYPE_NOT_LISTED, "EdDSA")
+
+		listOf(ed25519, ed448).forEach { keystore ->
+			val signed = sign(repository(keystore)).shouldBeRight()
+
+			signed.annotatedWarnings.map { it.summary } shouldBe listOf(notListed)
+			signed.rawWarnings shouldBe listOf(notListed.english())
+		}
+		listOf(rsa, ec, rsaPss).forEach { keystore ->
+			sign(repository(keystore)).shouldBeRight().annotatedWarnings.shouldBeEmpty()
+		}
+	}
+
+	test("an Ed25519 key signs without that warning when the user's own policy file lists its algorithm") {
+		val xml = AdESPolicy::class.java.getResource("/policy/constraint.xml").shouldNotBeNull().readText()
+		val policy = File(dir, "policy.xml").apply {
+			writeText(xml.replace("<Algo>PLAIN-ECDSA</Algo>", "<Algo>PLAIN-ECDSA</Algo><Algo>EdDSA</Algo>"))
+		}
+		val config = resolved(policyFile = policy)
+
+		sign(repository(ed25519), config).shouldBeRight().annotatedWarnings.shouldBeEmpty()
 	}
 
 	test("an encryption algorithm of another family than the key's is refused, naming both") {

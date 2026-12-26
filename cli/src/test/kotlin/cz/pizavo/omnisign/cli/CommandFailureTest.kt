@@ -58,6 +58,23 @@ class CommandFailureTest : FunSpec({
 		result.errorLines() shouldBe listOf("❌ Failed to save configuration")
 	}
 
+	test("escapes control characters in the details and the cause, and keeps their lines and tabs") {
+		val result = failingWith(
+			ConfigurationError.loadFailed(
+				details = "token 'Card\u001B[2K'\n\tslot 1",
+				cause = RuntimeException("no token\rCard\u0007"),
+			),
+		)
+
+		result.errorLines() shouldBe listOf(
+			"❌ Failed to load configuration",
+			"Details: token 'Card\\u001b[2K'",
+			"        slot 1",
+			"Cause: no token",
+			"Card\\u0007",
+		)
+	}
+
 	test("follows the message with the details and a cause that adds to them") {
 		val result = failingWith(
 			ConfigurationError.loadFailed(
@@ -122,6 +139,26 @@ class CommandFailureTest : FunSpec({
 		lines[1] shouldBe "Details: Sign with another certificate"
 		lines.last() shouldStartWith "Hint: Lower the algorithm expiration level to WARN with --algo-expiration-level"
 		lines.size shouldBe 3
+	}
+
+	test("ends an expired certificate with the option that signs with it all the same") {
+		val error = SigningError.certificateExpired("Jan Novák", "2026-10-01, 10:00:00 (+02:00)")
+
+		failingWith(error).errorLines() shouldBe listOf(
+			"❌ The certificate issued to Jan Novák expired on 2026-10-01, 10:00:00 (+02:00), so the document was not " +
+				"signed: the signature would not validate. Sign with another certificate",
+			"Hint: Add --allow-expired-certificate to sign with this certificate all the same. Such a signature " +
+				"fails validation.",
+		)
+	}
+
+	test("gives no hint for a certificate that is not valid yet, which no option lets sign") {
+		val error = SigningError.certificateNotYetValid("Jan Novák", "2027-10-01, 10:00:00 (+02:00)")
+
+		failingWith(error).errorLines() shouldBe listOf(
+			"❌ The certificate issued to Jan Novák is not valid until 2027-10-01, 10:00:00 (+02:00), so the document " +
+				"was not signed. Check the clock of the computer that signs, or sign with another certificate",
+		)
 	}
 
 	test("gives no hint for a failure the timestamp server reports, which no option remedies") {

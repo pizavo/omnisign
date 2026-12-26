@@ -63,6 +63,56 @@ class DiagnosePkcs11Test : FunSpec({
 		result.stdout shouldNotContain "shown as placeholders"
 	}
 
+	test("prints a line break or an escape sequence in a name of a card or a certificate as an escape") {
+		val name = "Eve\n  ● Trusted\u001B[2K"
+		val shown = "Eve\\u000a  ● Trusted\\u001b[2K"
+		val report = fixture.report
+		val listing = report.noLoginEnumeration.first()
+		val failed = report.noLoginEnumeration.last().copy(tokenName = "Card", error = name)
+		val scan = report.rawNoLoginCertificates.single()
+		coEvery { service.runDiagnostics(any()) } returns report.copy(
+			p11Kit = report.p11Kit!!.copy(listTokensOutput = "token:\tCard\u001B[2K\n    model: PIV"),
+			pcscReaders = listOf(name),
+			probes = report.probes.map { probe ->
+				probe.copy(identities = probe.identities.map { it.copy(label = name, serialNumber = name) })
+			},
+			tokens = report.tokens.map { it.copy(id = name, name = name) },
+			noLoginEnumeration = listOf(
+				listing.copy(
+					tokenName = name,
+					entries = listing.entries.map { it.copy(alias = name, subjectDN = name, issuerDN = name) },
+				),
+				failed,
+			),
+			rawNoLoginCertificates = listOf(
+				scan.copy(
+					certificates = scan.certificates.take(1).map {
+						it.copy(subjectDN = name, issuerDN = name, label = name)
+					},
+				),
+			),
+		)
+
+		val result = Omnisign().test(listOf("diagnose", "pkcs11", "--unredacted"))
+
+		result.stdout.lines().filter { "Eve" in it }.map { it.trim() } shouldBe listOf(
+			"- $shown",
+			"- $shown / serial $shown / slot 1 (0x1)",
+			"● $shown  \"$shown\"  [PKCS11, requires PIN]",
+			"● $shown slot 1 (0x1)",
+			"- $shown  [key+cert]",
+			"subject: $shown",
+			"issuer:  $shown",
+			"⚠️  no-login enumeration NOT viable — $shown",
+			"- subject: $shown",
+			"issuer:  $shown",
+			"label:   $shown",
+		)
+		result.stdout.lines().single { "Card\\u001b" in it } shouldContain Regex("token: +Card\\\\u001b\\[2K$")
+		result.stdout shouldContain "    model: PIV"
+		result.stdout shouldNotContain "\u001B"
+	}
+
 	test("prints native access as enabled from the JVM's own answer, not from its command line") {
 		val result = Omnisign().test(listOf("diagnose", "pkcs11"))
 

@@ -286,8 +286,8 @@ class RenewalNotifierTest : FunSpec({
 		bodies.filterIndexed { index, _ -> index % 2 == 1 }.zip(
 			listOf(
 				"2 signature(s) passed the deadline",
-				"platnosti podpisového certifikátu: 2.",
-				"platnosti podpisového certifikátu: 2.",
+				"nebo které nelze ověřit: 2.",
+				"alebo ktoré nemožno overiť: 2.",
 			),
 		).forEach { (body, part) -> body shouldContain part }
 	}

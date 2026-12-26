@@ -5,6 +5,7 @@ import cz.pizavo.omnisign.domain.model.config.ConfigLayer
 import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.text.shownInReport
 import omnisign.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.PluralStringResource
 import org.jetbrains.compose.resources.StringResource
@@ -18,10 +19,14 @@ internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.ARCHIVING_TARGET_LEVEL_NOT_HIGHER to Res.string.err_archiving_target_level_not_higher,
 	MessageKey.ARCHIVING_SIGNATURES_ABOVE_TARGET to Res.string.err_archiving_signatures_above_target,
 	MessageKey.ARCHIVING_LONG_TERM_DATA_LOST to Res.string.err_archiving_long_term_data_lost,
+	MessageKey.ARCHIVING_SIGNATURES_BROKEN to Res.string.err_archiving_signatures_broken,
 	MessageKey.ARCHIVING_TSA_REQUIRED to Res.string.err_archiving_tsa_required,
 	MessageKey.ARCHIVING_PDF_ENCRYPTED to Res.string.err_archiving_pdf_encrypted,
 	MessageKey.ARCHIVING_MALFORMED_PDF to Res.string.err_archiving_malformed_pdf,
 	MessageKey.ARCHIVING_REVOCATION_INFO_FAILED to Res.string.err_archiving_revocation_info_failed,
+	MessageKey.ARCHIVING_REVOCATION_DATA_AWAITED to Res.string.err_archiving_revocation_data_awaited,
+	MessageKey.ARCHIVING_CHAIN_UNTRUSTED to Res.string.err_archiving_chain_untrusted,
+	MessageKey.ARCHIVING_TIMESTAMP_SERVER_DOUBTED to Res.string.err_archiving_timestamp_server_doubted,
 	MessageKey.ARCHIVING_EXTENSION_FAILED to Res.string.err_archiving_extension_failed,
 	MessageKey.ARCHIVING_TIMESTAMP_TOO_LARGE to Res.string.err_archiving_timestamp_too_large,
 	MessageKey.ARCHIVING_FILE_NOT_FOUND to Res.string.err_archiving_file_not_found,
@@ -68,6 +73,9 @@ internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.SERVER_TIMESTAMP_FAILED to Res.string.err_server_timestamp_failed,
 	MessageKey.SERVER_ALGORITHM_EXPIRED to Res.string.err_server_algorithm_expired,
 	MessageKey.SERVER_KEY_EXPIRED to Res.string.err_server_key_expired,
+	MessageKey.SERVER_CERTIFICATE_EXPIRED to Res.string.err_server_certificate_expired,
+	MessageKey.SERVER_CERTIFICATE_NOT_YET_VALID to Res.string.err_server_certificate_not_yet_valid,
+	MessageKey.SERVER_EARLIER_CERTIFICATE_EXPIRED to Res.string.err_server_earlier_certificate_expired,
 	MessageKey.SERVER_CERTIFICATE_REVOKED to Res.string.err_server_certificate_revoked,
 	MessageKey.SERVER_TOKEN_ACCESS_FAILED to Res.string.err_server_token_access_failed,
 	MessageKey.SERVER_INVALID_PARAMETERS to Res.string.err_server_invalid_parameters,
@@ -82,6 +90,8 @@ internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.SIGNING_ENCRYPTION_KEY_MISMATCH to Res.string.err_signing_encryption_key_mismatch,
 	MessageKey.SIGNING_ENCRYPTION_NOT_SUPPORTED_BY_TOKEN to Res.string.err_signing_encryption_not_supported_by_token,
 	MessageKey.SIGNING_CERTIFICATE_REVOKED to Res.string.err_signing_certificate_revoked,
+	MessageKey.SIGNING_CERTIFICATE_EXPIRED to Res.string.err_signing_certificate_expired,
+	MessageKey.SIGNING_CERTIFICATE_NOT_YET_VALID to Res.string.err_signing_certificate_not_yet_valid,
 	MessageKey.SIGNING_PDF_ENCRYPTED to Res.string.err_signing_pdf_encrypted,
 	MessageKey.SIGNING_PDF_LOCKED to Res.string.err_signing_pdf_locked,
 	MessageKey.SIGNING_MALFORMED_PDF to Res.string.err_signing_malformed_pdf,
@@ -90,6 +100,8 @@ internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.SIGNING_LEVEL_NEEDS_TIMESTAMP to Res.string.err_signing_level_needs_timestamp,
 	MessageKey.SIGNING_ALGORITHM_EXPIRED to Res.string.err_signing_algorithm_expired,
 	MessageKey.SIGNING_KEY_EXPIRED to Res.string.err_signing_key_expired,
+	MessageKey.SIGNING_KEY_TYPE_NOT_LISTED to Res.string.err_signing_key_type_not_listed,
+	MessageKey.SIGNING_EARLIER_CERTIFICATE_EXPIRED to Res.string.err_signing_earlier_certificate_expired,
 	MessageKey.TIMESTAMP_ALGORITHM_EXPIRED to Res.string.err_timestamp_algorithm_expired,
 	MessageKey.TIMESTAMP_SERVER_UNREACHABLE to Res.string.err_timestamp_server_unreachable,
 	MessageKey.TIMESTAMP_PROXY_UNREACHABLE to Res.string.err_timestamp_proxy_unreachable,
@@ -106,6 +118,8 @@ internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.VALIDATION_REMOTE_VALIDATION_FAILED to Res.string.err_validation_remote_validation_failed,
 	MessageKey.VALIDATION_INVALID_DOCUMENT to Res.string.err_validation_invalid_document,
 	MessageKey.DOCUMENT_UNPACKS_TOO_LARGE to Res.string.err_document_unpacks_too_large,
+	MessageKey.DOCUMENT_BREAKS_WHEN_CHANGED to Res.string.err_document_breaks_when_changed,
+	MessageKey.DOCUMENT_HAS_BYTES_BEFORE_PDF to Res.string.err_document_has_bytes_before_pdf,
 	MessageKey.VALIDATION_POLICY_FILE_NOT_SET to Res.string.err_validation_policy_file_not_set,
 	MessageKey.VALIDATION_POLICY_FILE_UNREADABLE to Res.string.err_validation_policy_file_unreadable,
 	MessageKey.VALIDATION_POLICY_FILE_INVALID to Res.string.err_validation_policy_file_invalid,
@@ -235,14 +249,18 @@ internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.WARNING_FRESH_REVOCATION_MISSING_BY_TIME to Res.string.warning_fresh_revocation_missing_by_time,
 	MessageKey.WARNING_FRESH_REVOCATION_MISSING_GENERIC to Res.string.warning_fresh_revocation_missing_generic,
 	MessageKey.WARNING_CERTIFICATE_REVOKED to Res.string.warning_certificate_revoked,
+	MessageKey.WARNING_SIGNATURE_BROKEN to Res.string.warning_signature_broken,
+	MessageKey.WARNING_SIGNATURE_UNVERIFIABLE to Res.string.warning_signature_unverifiable,
 	MessageKey.WARNING_TIMESTAMP_BROKEN to Res.string.warning_timestamp_broken,
 	MessageKey.WARNING_TIMESTAMP_UNTRUSTED to Res.string.warning_timestamp_untrusted,
 	MessageKey.WARNING_CERTIFICATE_PARSE_ERROR to Res.string.warning_certificate_parse_error,
 	MessageKey.WARNING_TSP_FAILURE to Res.string.warning_tsp_failure,
 	MessageKey.WARNING_LEVEL_REVOCATION_DATA_MISSING to Res.string.warning_level_revocation_data_missing,
 	MessageKey.WARNING_LEVEL_CHAIN_UNTRUSTED to Res.string.warning_level_chain_untrusted,
+	MessageKey.WARNING_LEVEL_ISSUER_MISSING to Res.string.warning_level_issuer_missing,
 	MessageKey.WARNING_LEVEL_TIMESTAMP_MISSING to Res.string.warning_level_timestamp_missing,
 	MessageKey.WARNING_LEVEL_UNCONFIRMED to Res.string.warning_level_unconfirmed,
+	MessageKey.WARNING_TIMESTAMP_FIELD_LOCKED to Res.string.warning_timestamp_field_locked,
 	MessageKey.WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE to Res.string.warning_tl_refresh_incomplete,
 	MessageKey.WARNING_TRUSTED_LIST_SIGNING_CERTIFICATE_UNREADABLE to Res.string.warning_tl_signing_certificate_unreadable,
 	MessageKey.WARNING_TRUSTED_LIST_SIGNATURE_UNVERIFIED to Res.string.warning_tl_signature_unverified,
@@ -370,7 +388,8 @@ private val LAYER_RES: Map<ConfigLayer, StringResource> = mapOf(
  * warning is shown. Any further arguments (e.g. a locale-independent due time) pass through.
  *
  * An error that names configuration layers (see [LAYER_NAMING_KEYS]) carries their English names, which
- * [localizedLayers] replaces by those of the active locale in the same way.
+ * [localizedLayers] replaces by those of the active locale in the same way. Every argument is shown as
+ * [shownArgs] writes it.
  */
 @Composable
 fun LocalizableText.localized(): String = when (this) {
@@ -380,12 +399,12 @@ fun LocalizableText.localized(): String = when (this) {
 		val plural = WARNING_COUNT_PLURAL[key]
 		when {
 			res == null -> english()
-			key in LAYER_NAMING_KEYS -> stringResource(res, *args.map { localizedLayers(it) }.toTypedArray())
-			plural == null -> stringResource(res, *args.toTypedArray())
+			key in LAYER_NAMING_KEYS -> stringResource(res, *shownArgs().map { localizedLayers(it) }.toTypedArray())
+			plural == null -> stringResource(res, *shownArgs().toTypedArray())
 			else -> {
 				val count = affectedCount()
 				val phrase = pluralStringResource(plural, count, count)
-				stringResource(res, phrase, *args.drop(1).toTypedArray())
+				stringResource(res, phrase, *shownArgs().drop(1).toTypedArray())
 			}
 		}
 	}
@@ -401,16 +420,23 @@ private suspend fun LocalizableText.resolve(): String = when (this) {
 		val plural = WARNING_COUNT_PLURAL[key]
 		when {
 			res == null -> english()
-			key in LAYER_NAMING_KEYS -> getString(res, *args.map { resolveLayers(it) }.toTypedArray())
-			plural == null -> getString(res, *args.toTypedArray())
+			key in LAYER_NAMING_KEYS -> getString(res, *shownArgs().map { resolveLayers(it) }.toTypedArray())
+			plural == null -> getString(res, *shownArgs().toTypedArray())
 			else -> {
 				val count = affectedCount()
 				val phrase = getPluralString(plural, count, count)
-				getString(res, phrase, *args.drop(1).toTypedArray())
+				getString(res, phrase, *shownArgs().drop(1).toTypedArray())
 			}
 		}
 	}
 }
+
+/**
+ * The arguments of this message as [EnglishMessages][cz.pizavo.omnisign.domain.model.text.EnglishMessages] writes them
+ * too: a name from a certificate or a token may hold a line break or a mark that reverses the text after it, which
+ * [shownInReport] shows as an escape.
+ */
+private fun LocalizableText.Keyed.shownArgs(): List<String> = args.map(::shownInReport)
 
 /**
  * The configuration layers the English argument [text] names, in the active locale, or [text] itself when it names

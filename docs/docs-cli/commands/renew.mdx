@@ -49,10 +49,32 @@ A lost signature is then set aside: the document is still renewed for the other 
 that apply to them. The run that finds it says so once, naming the signer and the date, on stderr, in the
 job's log and with a notification.
 
-Two kinds of document are terminal all the same. One holds nothing but lost signatures. The other holds
-a signature that never had a timestamp (B-B) and whose certificate has expired: no timestamp can be
-added to such a document any more, not even for an archived signature beside that one, unless the
-configuration [allows expired certificates](sign#expired-certificates).
+A signature that **does not verify** is set aside in the same way, whatever its level: the document
+or the signature was changed after it was made, or its signing certificate is missing from the
+document, so that nobody can verify it or tell whose it is. There is nothing to preserve then.
+Validation does not accept the signature, but the others keep their protection.
+
+So is a signature whose certificate has expired while **no timestamp that counts** proves that it was
+made before. It may never have had one (B-B), its timestamp may be later than that, or the certificate
+of the server that made the timestamp is not trusted or cannot be checked for revocation, as when the
+authority behind it has gone. Such a signature would stop every extension of the document, and with it
+the renewal of an archival timestamp that protects the others, so that anyone could end that protection
+by adding a signature and letting its certificate expire. The run says so once too, and each later run
+that finds something to add looks again whether the timestamp can be checked. None of this applies when
+the configuration [allows expired certificates](sign#expired-certificates).
+
+A signature is passed over as well when its certificate, or that of a server that timestamped it, leads
+to **no trusted certificate**. No revocation data is looked for then, so the signature cannot reach
+B-LT. Such a signature is not lost for good: once you trust the authority behind that certificate, or
+once a certificate missing in between can be downloaded, the next run archives the signature with the
+others. No signature is passed over for this while a trusted list could not be loaded, and a document
+with no other signature to renew is reported as an error that names the signer.
+
+A document in which no other signature is left to save is terminal: one that holds nothing but lost
+signatures and ones that do not verify, or whose signatures all expired without ever having had a
+timestamp. The report names the signers whose certificates have expired and the day the first one did.
+Only a document whose signatures do have timestamps, none of which counts today, is not given up, as one
+may count again: each run that has something to add reports it as an error.
 
 An algorithm ages out on its date in the default validation policy, or on the one an
 [expiration date override](../configuration/overview#expiration-date-overrides) gives it in the job's
@@ -157,7 +179,7 @@ without the certificates you trust, and the renewal it may need would fail for t
 | `[REFRESHED]` | Stale revocation data was replaced; the document is at B-LT and will be sealed next run |
 | `[RENEWED]`   | Existing B-LTA protection was re-timestamped                                            |
 | `[SKIP]`      | Nothing was due, or the job declines this document's step                               |
-| `[TERMINAL]`  | The deadline has passed for the whole document — reported once, then left alone         |
+| `[TERMINAL]`  | Nothing preserves the document any more — reported once, then left alone                |
 | `[ERROR]`     | The step failed; **the original file is left untouched**                                |
 
 A document that takes more than 15 minutes of [computing time](validate#computing-time) to check or
@@ -187,7 +209,49 @@ confirmed. Otherwise the original stays as it was and the run reports an error �
 with a weaker document would also reset the renewal clock, hiding the gap until the new timestamp
 itself ages. In a document with several signatures, one that is lost, or that cannot be brought up
 today, does not stand in the way of the others: the output is kept when it helped them, took nothing
-from any signature, and hides no gap that a later run could still close.
+from any signature, and hides no gap that a later run could still close. When an archive timestamp is due,
+such a gap is accepted, with a warning, once the certificate of a timestamp that no newer one covers
+expires within a week, as the signatures it protects would be lost otherwise.
+
+The output must also still hold everything the original does: its pages, its attachments, all of its
+signatures and its encryption. A damaged file that would lose something is reported as an error and
+stays as it was. Put an undamaged copy in its place.
+
+A document that would not be kept is found out before the timestamp server is called, as each step is
+first tried without it. A revocation list or an OCSP responder that gives no usable answer, for a
+signer or for the server that made a timestamp in the document, therefore costs no timestamps, however
+often the job runs, and the error names the signer:
+
+```
+[ERROR] /archive/a.pdf — The revocation data that the signature of Jane Doe needs, for its certificate
+        or for that of a timestamp on it, cannot be obtained at the moment, so no timestamp was
+        requested and the document was left as it was. Check that revocation checking is switched on,
+        that this computer can reach the addresses of the revocation lists and the OCSP responders named
+        in the certificates, and that the certificate authorities still answer there
+```
+
+An archived signature does not cause this as long as its archival timestamp can be checked. That
+timestamp sealed the data the signature has, and `renew` looks for no other, also when validation has
+doubts about that data, so a signature added to the document later is archived all the same. The
+certificate of the server that made that timestamp does need revocation data, though: without it, a
+further timestamp would leave the signature at B-T, so the document waits for the data as well.
+
+The certificate of the timestamp server that is to be called is an exception, as only a timestamp by
+the server shows it. When a signature has no timestamp yet (B-B), that certificate has to be trusted,
+and revocation data for it has to be there, or the document reaches no more than B-T. The first
+document that fails for this reason does cost two timestamps. `renew` then remembers the server's
+certificate for a week and looks for its data before it calls the server for such a document again:
+
+```
+[ERROR] /archive/b.pdf — The certificate of the timestamp server, issued to Example TSA, leads to no
+        trusted certificate, or its revocation data cannot be obtained at the moment. A document with a
+        signature that has no timestamp yet cannot be archived then, so no timestamp was requested and
+        the document was left as it was. If you trust the certificate authority behind the server, add
+        its certificate to the trusted ones, or use another timestamp server
+```
+
+A document in which the certificate of a signer or of a timestamp expires within that week is tried all
+the same, in case the server uses another certificate by now.
 
 Terminal files are counted separately from errors, and do not make a run unsuccessful. Nothing
 failed, and treating them as failures would leave the run permanently reporting itself as broken over
@@ -202,9 +266,9 @@ its hidden and system flags, so the people and programs that read the archive ca
 that moment the disk holds both files, so it needs room for the renewed one beside the original.
 
 On Windows, the new file also takes the mark of a document that came from the internet (its
-`Zone.Identifier` stream), by which some PDF readers open it in a protected view. Any other
-alternate data stream of the original is lost, unless the document is written in place, as described
-below.
+`Zone.Identifier` stream), by which some PDF readers open it in a protected view, and so does the copy
+of the original that `renew` keeps as a backup. Any other alternate data stream of the original is
+lost, unless the document is written in place, as described below.
 
 On Linux and macOS, the new file does not take the original's access control list entries, those
 that `setfacl` (or `chmod +a` on macOS) adds, nor its extended attributes, so a renewed document
@@ -225,6 +289,12 @@ The copy is named after the document and the UTC time it was made at, such as
 is taken, as when two jobs renew one document within the same second, a number follows the time, as in
 `contract.pdf.20260614T020000Z_2.bak`. After a renewal, the oldest backups beyond the number the job
 keeps are deleted, by the time in their names and then by that number.
+
+A run that is killed can leave its temporary files beside the document, most of them as large as the
+document itself, under names such as `.contract.pdf.verify.1234567890123456789.tmp` and
+`.omnisign-123456789abcdef0.tmp`. They hold nothing that is still needed. A later run deletes them once
+they are more than a week old, but only in the folders of the documents its jobs cover, and never in a
+dry run. Any other file stays, also one whose name is only similar.
 
 The backups belong to the document, not to the job that made them. Where two jobs renew one document,
 the job that keeps fewer deletes the older backups of the other too, so give both the same `--backups`.
@@ -294,6 +364,9 @@ A glob follows symbolic links to folders and to files, and Windows junctions too
 a link, such as `/srv/archive` linked to a share mounted elsewhere, and an archive put together from
 links are searched through them. A symbolic link or junction whose target is gone, or that leads back
 to a folder the search is already in, is logged and skipped like a folder that cannot be read.
+
+A document the globs of a job reach by several paths, directly and through a link for example, is
+checked and renewed once, and named by the path without the link.
 
 ## Documents kept in the cloud
 
@@ -407,9 +480,9 @@ notification after the job completes:
 - **Partial failure** — `"N re-timestamped, M error(s)."`
 - **Full failure** — `"N file(s) could not be re-timestamped. Digital continuity may be at risk."`
 - **Terminal documents** — raised alongside the outcome above when a run finds documents whose
-  deadline has passed. Only *newly* terminal documents are announced; a file already reported is not
-  announced again, also after runs that did not check it, such as a run of another job alone, since
-  the condition cannot be acted on and cannot change.
+  deadline has passed, or none of whose signatures verifies. Only *newly* terminal documents are
+  announced; a file already reported is not announced again, also after runs that did not check it,
+  such as a run of another job alone, since the condition cannot be acted on and cannot change.
 - **Lost signatures** — raised in the same way, and once for each signature, when a run finds signatures
   that can no longer be preserved in documents it goes on renewing for the others.
 
@@ -455,11 +528,12 @@ omnisign --json renew
 
 Returns a JSON object with `success`, `checked`, `renewed`, `skipped`, `errors`, `unrecoverable`,
 `dryRun`, `alreadyRunning`, `jobs` and `error`. Every key is always there, as `0`, `false`, `[]` or
-`null` when there is nothing to report: `error` is `null` unless the run failed, and
-`alreadyRunning` is `true` when another renewal run was in progress, so this one did nothing. `dryRun`
-is `true` in every answer to `--dry-run`, also when the run could not start.
-`jobs` holds one entry per job, with the job's `name` and its `files`. Each entry in `files` carries
-`path`, `status`, `message`, `warnings`, and a `reason` naming the preservation gap it relates to
-(`BELOW_LT`, `LT_REFRESH_NEEDED`, `LT_NOT_SEALED`, `TIMESTAMP_EXPIRING`, `ALGORITHM_WEAKENING`), or
-`null`. The `reason` of a `DRY_RUN` file names the step it would take, and that of an `ERROR` file
-the step that failed, unless the file could not be checked at all.
+`null` when there is nothing to report: `error` is `null` unless the run failed, and `alreadyRunning`
+is `true` when another renewal run was in progress, so this one did nothing. `dryRun` is `true` in
+every answer to `--dry-run`, also when the run could not start. `jobs` holds one entry per job, with
+the job's `name` and its `files`. Each entry in `files` carries `path`, `status`, `message`,
+`warnings`, and a `reason` naming the preservation gap it relates to (`BELOW_LT`,
+`LT_REFRESH_NEEDED`, `LT_NOT_SEALED`, `TIMESTAMP_EXPIRING`, `ALGORITHM_WEAKENING`),
+`SIGNATURES_BROKEN` for an `UNRECOVERABLE` file none of whose signatures verifies, or `null`. The
+`reason` of a `DRY_RUN` file names the step it would take, and that of an `ERROR` file the step that
+failed, unless the file could not be checked at all.

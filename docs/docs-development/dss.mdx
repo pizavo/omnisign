@@ -36,6 +36,42 @@ latest date among a key's pairs is the key's own. Neither check reads a custom p
 `CertificateEntry` carries the algorithm and size of the key, so `DssSigningRepository` can refuse one
 on a locked token before it asks for the PIN.
 
+A policy also lists the algorithms it accepts, and DSS rejects a signature with any other. The default
+policy leaves EdDSA out, so such a key has no date and still makes a signature that DSS rejects.
+`SigningKeyExpirationChecker.unlistedWarning` therefore looks for the algorithm in the suite of the
+user's own policy file, or else of the default policy, and `DssSigningRepository` adds the warning it
+gives.
+
+### What a damaged document would lose
+
+Signing and extending only append to a file, but what they append builds on what PDFBox makes of the
+file, and PDFBox repairs a damaged one silently. `DocumentInputErrorDetector` therefore looks twice.
+
+- Before the key or the timestamp server is asked, `RepairedDocumentParser` tells whether the document
+  would lose something. That is so when the file has a state that no cross-reference PDFBox goes by
+  leads to, when PDFBox found none and so missed the encryption or the last catalog, and when an object
+  that no cross-reference lists would have to share its number with a new one. If all of that is in
+  order, `TrialSignature` has PDFBox add a signature without a value to a copy in memory, and the copy
+  is compared with the original as below. PDFBox writes the catalog, the form and a page anew when it
+  adds a signature or a timestamp, and drops what it does not understand.
+- Afterwards `UpdateComparison` compares the result with the original, object by object. It does not
+  read one that is where it was. One that the update wrote anew has to have all its entries still, apart
+  from the few DSS and PDFBox set anew. When you make DSS set another entry of such an object, add it to
+  that list. An item of an array that is empty or refers to nothing does not count, since sound
+  documents have such items and PDFBox leaves them out of the annotations of a page.
+
+The comparison sees the original as PDFBox does, so only the first look tells of what PDFBox misses.
+
+A state is missed when it is later than all that PDFBox goes by, but also when it stands in between and
+a later cross-reference names the wrong place for the one before it. PDFBox then goes on from whichever
+is nearest, and the signature it passed over is gone without a word. `MissedObjects` finds that out
+from the objects themselves: it reads the file from its start, one object after the other
+(`OuterObjects`), and looks at those that PDFBox does not show. Honest files have such objects too,
+since every update leaves what it replaces, so one counts only when nothing accounts for it: no
+cross-reference behind it tells of its number, and the document uses that number or shows nothing of
+the state the object belongs to. Text that reads like an object inside a string, a page or an attached
+PDF does not count.
+
 ## Validating, end to end
 
 <Diagram source={validationFlow} />
@@ -67,14 +103,19 @@ not cosmetic — they barely overlap:
 | `alertOnMissingRevocationData` | suppressed | **raised** | suppressed |
 | `alertOnInvalidTimestamp` | raised | raised | suppressed |
 | `alertOnRevokedCertificate` | raised | raised | suppressed |
+| `alertOnInvalidSignature` | aborts, unless the signature was broken before | aborts, unless the signature was broken before | not used |
 | `alertOnExpiredCertificate` | DSS default (aborts) | DSS default (aborts) | suppressed |
 | `alertOnNotYetValidCertificate` | DSS default (aborts) | DSS default (aborts) | suppressed |
+| `augmentationAlertOnSignatureWithoutCertificates` | aborts, unless the signature was broken before | aborts, unless the signature was broken before | not used |
 | `augmentationAlertOnHigherSignatureLevel` | aborts for an evidence record only | aborts for an evidence record only | not used |
 
 Signing and extension share a body (`buildSigningCertificateVerifier` and
 `buildExtendCertificateVerifier` both delegate to one private builder); both set
 `isCheckRevocationForUntrustedChains = false` and honour `validation.allowExpiredCertificate` by
-clearing `alertOnExpiredCertificate`.
+clearing `alertOnExpiredCertificate`. When signing, neither date alert is left to fire: DSS raises them
+only once the token is open, and names no setting. `certificateDateError` judges the same dates first,
+before the PIN where the token lists the certificate, and gives `SigningError.ExpiredCertificate` or
+`SigningError.CertificateNotYetValid`.
 
 Both also give `augmentationAlertOnHigherSignatureLevel` an `EmbeddedEvidenceRecordAlert`. DSS sends
 two complaints to that alert, and by default throws for both. The first is that one signature of the
@@ -89,6 +130,82 @@ the document holds revocation data for the certificates of every timestamp but t
 timestamp over an archive timestamp of another authority takes an archived signature back to B-T, and
 a step to B-T embeds nothing that would prevent it. `DssArchivingRepository` compares the levels
 before and after, and answers with `ArchivingError.LongTermDataLost` rather than with such a document.
+
+A signature that does not verify gets the same treatment. Before DSS adds a timestamp or revocation
+data, it checks every signature of the document, and by default throws for one that is broken, which
+would cost the sound signatures beside it their timestamp. Both repositories therefore read the
+signatures the document holds first, with `readHeldSignatures`, which verifies them without looking
+anything up. Then `passOver` puts a `BrokenSignatureAlert` with the DSS identifiers of the broken ones
+in the place of the alerts that throw for a signature: the one above, those on certificates that have
+expired or are not yet valid, and those on a self-signed certificate and on a missing one. The alert
+lets pass what concerns those signatures alone and throws for any other, above all for the one that is
+being made. A warning names each signer (`brokenSignatureWarnings`), and the levels of a result are read
+`besides` the broken signatures. Signing at B-B and B-T asks DSS nothing about the earlier signatures,
+so there `readCreatedSignature`, which reads the finished document in any case, finds the broken ones
+for the warning. An extension of a document whose signatures are all broken ends with
+`ArchivingError.SignaturesBroken`, and signing at B-LT or higher over a signature whose certificate
+expired without a timestamp ends with `SigningError.EarlierCertificateExpired`, both before the token
+or the timestamp server is asked.
+
+A signature whose signing certificate is missing counts as broken too, as nobody can verify it. DSS
+looks for that certificate in the signature and in the validation data of the document
+(`AdvancedSignature.isBroken`), so a signature whose certificate is only there is like any other. For
+one without a certificate DSS throws before it asks any alert, unless the parameters of the operation
+have `generateTBSWithoutCertificate` set. Then it passes over such signatures, so a second `passOver`
+sets it where a signature is broken. It means nothing for the signature that is made, whose certificate
+is known. The warning is `WARNING_SIGNATURE_UNVERIFIABLE` then, as there is no signer to name. Signing,
+extending, renewing and the renewal check share this rule. A validation keeps its own words for such a
+signature.
+
+DSS cannot always read the level of such a signature once the document has validation data, which
+belongs to the others then. It asks whether that data is complete for this one too, and throws
+`No signing certificate found` when it knows no certificate at all, from the signature or a timestamp
+over it, that the data could be for. The last of those timestamps does not count once it covers another
+one. That would end the validation of the whole document. DSS hands a signature the data in two ways,
+so OmniSign takes it away in two places: `withoutDataOfUnknownSigners` from the revisions, and
+`forgetDataOfUnknownSigners` from the signatures made of them. The second runs in
+`WorkCheckingPdfSignatureService` for a validation, and where OmniSign reads levels itself. An extension
+reads them inside DSS, before it adds anything, so the services that sign and extend get a
+`SignatureHidingPdfObjectFactory`, which hides such a signature from DSS once validation data follows
+it. A program that uses DSS without all this cannot validate a document at B-LT that holds such a
+signature. At B-LTA it can: before the document gets any data, DSS still sees the signature and covers
+it with a timestamp of its own.
+
+All of this goes by the identifier of a signature, which DSS makes of the names of its fields, the
+signing time and the certificate it claims, and its value. Anyone can add a second field of the same
+name that holds a copy of the signature, and the copy has the same identifier even if it covers other
+bytes and so does not verify. DSS would then name the two as one in its alerts, and describe only the
+first of them in its diagnostic data. As soon as DSS has read the revisions of a document,
+`WorkCheckingPdfSignatureService` therefore gives the field of each copy a name of its own
+(`withCopiesRenamed`), and does the same for document timestamps. Validation shows a signature and
+its copy as two for that reason, and the default policy fails both as duplicates, as it does for a
+copy in a field of another name.
+
+A document can also forbid new signatures, by a certification, by the lock of an earlier signature or by
+the permissions of its encryption. DSS checks this as it prepares a signature, when the PIN has been
+given already. `DssSigningRepository` therefore has `SignatureRestrictionChecker`, which DSS asks as
+well, look at the document before any key is looked up, and refuses one that needs a password there too.
+It reads the document once more for this only when its `DocumentOutline` says that it may forbid a
+signature. An extension needs no such check: DSS goes by the permissions alone there, and before it asks
+for a timestamp.
+
+A signature whose certificate has expired stops DSS too, unless a timestamp it accepts shows that the
+signature existed before. Whether it accepts one takes the revocation data of the timestamp server, so
+the document alone does not tell. The renewal assessment therefore tries the extension in memory, as
+described below, with an `UnprovenSignatureCollector` in the place of the alert on expired
+certificates, and gives the signatures it collects up when the document has another one to save. A
+signature at B-B needs no such trial, as it has no timestamp at all: once its certificate has expired,
+it is given up in the same way (`signaturesBarringExtension`). An extension still timestamps the
+document for its sake before it does anything else, which would seal revocation data that is to be
+refreshed, so the assessment of such a document sets `sealsRefresh`, and the step goes to B-LTA at
+once. `RenewBatchUseCase` hands the identifiers of all lost signatures on in
+`ArchivingParameters.lostSignatures`, and `passOver` treats them like broken ones. An extension that a
+user asks for has none, so it is refused as before and says why.
+
+DSS asks for no revocation data in a chain that leads to no trusted certificate, so a signature with
+such a chain, or with a timestamp by such a server, cannot reach B-LT. The assessment gives it up
+beside another one too (`leadsToNoTrust`, `LostSignature.isUntrusted`), unless a trusted list could not
+be loaded, and does not cache that verdict, as the user may trust the authority later.
 
 Signing suppresses the two revocation alerts because they fire in the verifier's pre-extension check,
 before the PAdES extension embeds CRL/OCSP data — on a signing operation that reaches B-LT or B-LTA
@@ -168,7 +285,39 @@ targets ≥ B-LT, since B-T needs no revocation data); the desktop asks before s
 the CLI refuses to write it, and the renewal scheduler leaves the original file untouched when the step
 was meant to embed revocation data: bringing a document up to B-LT, or refreshing a B-LT document's
 data. It keeps a seal or a re-timestamp that could not collect fresh revocation data, since the new
-archive timestamp still carries the document's proof forward.
+archive timestamp still carries the document's proof forward. The exception is
+`ArchivingResult.hidesMissingData`: the step brought a signature up to B-LT or higher while data that
+can still be had is missing for a certificate it uses, or for one that no signature is known to use. No
+later run would look for that data. Once the certificate behind a timestamp of the original that no other
+in it covers ends within a week, the renewal waits no longer, since what that timestamp protects would be
+lost for good. What is missing for a signature that stays below B-LT is no reason to leave the original,
+as the next run looks at that one again. Data missing only for the certificates of a signature that was at
+B-LTA before is no reason either, and counts as `missingDataUnobtainable`: its archive timestamp sealed
+what there is, and no run looks for more.
+
+DSS looks for data about the certificate of an OCSP responder too. That certificate counts as used by the
+signatures that its answers in the document are for. When DSS finds no data about the responder, it
+refuses the answer and leaves it out of the document. `OcspResponderVerifier.answeredFor` tells then
+whom the answer was for, and what is missing for the responder counts for those of these certificates that
+have no new enough data from elsewhere, such as a revocation list. It counts for the responder's own
+certificate only where the document uses that for something else, such as an older answer.
+
+**A renewal tries an extension first.** It must not pay for timestamps in a document it does not keep,
+so `RenewBatchUseCase` hands the reason for its step on in `ArchivingParameters.renewalReason`. The
+extension to B-LTA then runs in memory first (`rehearse`), with the real sources of revocation data and
+the timestamps of `StandInTimestampServer`, which signs them with a key made for this process and is
+trusted by that trial alone. `Extension.refusalFor` judges the result by the rule the renewal run
+applies to the real one. When that would not be kept, the extension ends before it asks for a
+timestamp, with `ArchivingError.revocationDataAwaited` for data that may be had later or
+`ArchivingError.chainUntrusted` for a chain that leads nowhere.
+
+The certificate of the configured timestamp server stays unknown until the server has made a timestamp.
+A B-B signature needs data for it, as the archive timestamp seals the timestamp before. When the real
+result is refused after all, the certificates of the last timestamp go into the `RenewalCheckCache`
+(`keepDoubtedServer`), in `renewal-timestamp-servers.json` under a digest of the server's URL. For a
+week, an extension of a document with a B-B signature then has DSS's `SignatureValidationContext` look
+for the data of those certificates first, and ends with `ArchivingError.timestampServerDoubted` when it
+is still missing.
 
 `ArchivingResult.newSignatureLevel` is the level the output **actually reached**, not the one that
 was requested: `DssArchivingRepository` reads it back out of the produced bytes with DSS's own
@@ -183,25 +332,27 @@ confirmed is stronger.
 What a caller does with a level that was not reached is one rule for signing and extending, in
 `LevelOutcome`, which `SigningResult` and `ArchivingResult` implement: `fallsShortOf(requested)`
 compares the two levels, and `levelShortfall` is the message that names them and the reason, which
-`withLevelShortfall` puts first among the warnings. The CLI then writes nothing and exits with status 1,
-and the desktop and web apps ask before saving. DSS extends every signature of a document and
+`withLevelShortfall` puts first among the warnings. The CLI then writes nothing and exits with status
+1, and the desktop and web apps ask before saving. DSS extends every signature of a document and
 `readPadesLevel` gives the lowest level among them, so a signature left behind makes the document fall
 short. A signature outside the baseline levels, such as a plain PKCS#7 one, has no level to compare.
 When a document holds only such signatures, `readLevelOfAdditions` tells whether they hold what the
-requested level adds, and `achievedLevel` stays `null`: the extension delivered, but the document has no
-PAdES level to claim. The renewal scheduler replaces such a file too, and its assessment judges every
-signature without a baseline level by its additions, through `levelOfAdditions`. DSS gives four PKCS#7
-levels to a plain PKCS#7 signature, and `PAdES_BES`, `PAdES_EPES`, `PAdES_LTV` or `PDF_NOT_ETSI` to one
-that lacks an entry the baseline demands. An extension treats them all alike and adds a timestamp,
-revocation data and an archival timestamp. By its named level, an archived one would have nothing yet,
-and every run would archive it once more.
+requested level adds, and `achievedLevel` stays `null`: the extension delivered, but the document has
+no PAdES level to claim. Neither function counts a signature that was broken before (`besides`), which
+gains nothing and must not hide what the others reached. The renewal scheduler replaces such a file
+too, and its assessment judges every signature without a baseline level by its additions, through
+`levelOfAdditions`. DSS gives four PKCS#7 levels to a plain PKCS#7 signature, and `PAdES_BES`,
+`PAdES_EPES`, `PAdES_LTV` or `PDF_NOT_ETSI` to one that lacks an entry the baseline demands. An
+extension treats them all alike and adds a timestamp, revocation data and an archival timestamp. By its
+named level, an archived one would have nothing yet, and every run would archive it once more.
 
-`readPadesLevel` also fills `DocumentTimestampInfo.level`, which is what the desktop extension dialog
-displays, and `containsLtData` is derived from that level. The presence of a `/DSS` dictionary is
-never consulted — it can be there and hold nothing usable, which is exactly how a B-T document comes
-to be labelled B-LT by tools that read structure instead of content. `hasDocumentTimestamp` remains
-a structural fact used to decide which extension options apply, not to infer a level: a document
-timestamp over missing or unusable validation data is still a B-T document.
+`DocumentTimestampInfo.level`, which is what the desktop extension dialog displays, is the lowest level
+among the signatures that verify, or among all of them when none does, and `containsLtData` is derived
+from that level. The presence of a `/DSS` dictionary is never consulted — it can be there and hold
+nothing usable, which is exactly how a B-T document comes to be labelled B-LT by tools that read
+structure instead of content. `hasDocumentTimestamp` remains a structural fact used to decide which
+extension options apply, not to infer a level: a document timestamp over missing or unusable validation
+data is still a B-T document.
 
 Validation suppresses almost everything for the opposite reason: it opens with
 `silenceAlertsCoveredByTheReport()`, which clears every alert whose condition the ETSI report already
@@ -603,6 +754,13 @@ searches a damaged file for them and notes where each is. `KeptByDss`
 adds the texts DSS copies for each signature, field and annotation, and `MeasuredPdfDict` the
 certificates and revocation data DSS reads and keeps for each signature. After each comparison of two
 states, `keptSize` adds the pages and the paths of the objects that DSS names as changed.
+
+`CountingParser` reads only what the document leads to. The search for what a damaged document would
+lose goes further: it reads streams of objects that nothing lists and whatever a hidden stream names as
+its length, which PDFBox decrypts and keeps when it is a stream itself, and it keeps numbers of its own.
+`RepairedDocumentParser` counts those by themselves, against the same limit. If you have it read
+anything else of the file, count that too, and before it is read where the file says how much there is.
+
 The weights in these classes are about what the objects take in a heap, as measured with PDFBox 3.0;
 check them when you upgrade it. The refusal is no `IOException`, which PDFBox would swallow for a single
 object. At the end of an operation the budget also empties PDFBox's table of names, which would
@@ -667,6 +825,15 @@ DSS leaves out every changed `/F` besides, because that is where an annotation h
 its name and its data there, such as the program that a bookmark starts. `ObjectChangesFilter`, which
 the factory sets, therefore leaves out changes of a number only.
 
+By ISO 32000-2 a document timestamp is no change of the document, but DSS compares the field it comes
+with like any other. For a document that was certified with no changes allowed, only the first
+annotation of a page counts then. PDFBox puts the field on the first page, so where that has no
+annotations `placeFieldOf` puts it on the page of the earliest signature. A signature can also lock the
+fields that a document does not have yet, and DSS finds the timestamp's by its name alone. An extension
+warns of that (`fieldLockWarning`), and validation reports it. Do not leave such a field out in
+`ObjectChangesFilter`: DSS tells changes apart by their path, so of two new fields in one place it may
+keep one only, and a field that merely looks like a timestamp's could take the place of the real one.
+
 Nothing tells of a change in the XFA part of a form (`/AcroForm /XFA`). It belongs to no page, a program
 may write it anew when it signs the form, and DSS takes every stream that was replaced for a part of
 filling in the form, which its default policy accepts.
@@ -719,7 +886,12 @@ document, through `sanitize`'s `concerns`, so each counts and dates only the cer
 belong to the signature or timestamp it is shown on, and what belongs to none is reported once, for
 the document. DSS's line that it found no issuer for a certificate belongs to no category: each such
 certificate gets one sentence of its own, which names its holder. `holdersWithoutIssuer` finds the name
-and leaves out a certificate the user trusts, whose issuer nobody needs.
+and leaves out a certificate the user trusts, whose issuer nobody needs. When it is the certificate of a
+signer or a timestamp server itself, no authority is left in its chain, and no level from B-LT on can be
+reached. `withLevelShortfall` then gives that as the reason and drops the sentence, as well as what the
+warning about untrusted chains says of the same certificate. A line that matches no pattern is shown as
+DSS wrote it, except for the few in `NOTHING_TO_DO`, which nobody can do anything about, such as that a
+form has an empty signature field. Those are among the raw warnings only.
 
 The categories, and roughly what each means:
 

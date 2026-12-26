@@ -1,16 +1,21 @@
 package cz.pizavo.omnisign.data.repository
 
+import cz.pizavo.omnisign.data.pdf.DocumentOutline
+import cz.pizavo.omnisign.data.pdf.HandwrittenPdf
 import cz.pizavo.omnisign.data.pdf.UnpackingBudget
 import cz.pizavo.omnisign.data.pdf.UnpackingLimits
 import eu.europa.esig.dss.model.DSSException
+import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.pades.exception.InvalidPasswordException
 import eu.europa.esig.dss.pades.exception.ProtectedDocumentException
+import eu.europa.esig.dss.pdf.pdfbox.PdfBoxDocumentReader
 import eu.europa.esig.dss.spi.exception.IllegalInputException
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.shouldBe
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
@@ -163,6 +168,102 @@ class DocumentInputErrorDetectorTest : FunSpec({
 		}
 	}
 
+	test("a document that would lose its packed objects to an update is told from one that would not") {
+		val cutShort = soundPdf.copyOf(soundPdf.toString(Charsets.ISO_8859_1).lastIndexOf("startxref"))
+
+		detector.losesObjectsInUpdate(cutShort).shouldBeTrue()
+		detector.losesObjectsInUpdate(soundPdf).shouldBeFalse()
+	}
+
+	test("a signature that a document does not show is told from the mere word for one") {
+		val signed = HandwrittenPdf(
+			3 to "<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]/X 5 0 R>>", 5 to "<</ByteRange[0 1 2 3]/Contents<00>>>",
+		).plain()
+		val cutShort = signed.copyOf(signed.toString(Charsets.ISO_8859_1).lastIndexOf("endobj"))
+
+		detector.hidesSignature(signed).shouldBeFalse()
+		detector.hidesSignature(cutShort).shouldBeTrue()
+		detector.hidesSignature(soundPdf.copyOf(soundPdf.size - 40)).shouldBeFalse()
+	}
+
+	test("a document that cannot be opened loses nothing to an update, as opening it fails first") {
+		listOf(damagedPdf, text, ByteArray(0), forPassword, forCertificate).forEach { bytes ->
+			detector.losesObjectsInUpdate(bytes).shouldBeFalse()
+		}
+	}
+
+	test("a document that needs a password has no outline, and what is thrown says so as DSS does") {
+		val reason = shouldThrow<InvalidPasswordException> { PdfBoxDocumentReader(InMemoryDocument(forPassword)) }
+
+		shouldThrow<InvalidPasswordException> { detector.outline(forPassword) }.message shouldBe reason.message
+		listOf(damagedPdf, text, forCertificate).forEach { bytes ->
+			detector.outline(bytes) shouldBe
+				DocumentOutline(losesObjectsInUpdate = false, isSigned = false, mayForbidSignature = false)
+		}
+	}
+
+	test("looking whether a document loses objects takes from the limits of its operation") {
+		val long = "%PDF-1.7\n${"no body ".repeat(2_000)}".encodeToByteArray()
+		shouldThrow<DocumentTooCostlyError> {
+			DocumentWork(DocumentWorkLimits(Duration.ZERO), WorkClock()).run { detector.losesObjectsInUpdate(long) }
+		}
+		val budget = UnpackingBudget(UnpackingLimits(stream = 1_000_000, together = 1_000_000, objects = 100))
+		runCatching { budget.during { detector.losesObjectsInUpdate(soundPdf) } }
+		budget.exceeded.shouldBeTrue()
+	}
+
+	/** [document] with an update to its catalog at its end. */
+	fun updated(document: ByteArray): ByteArray = ByteArrayOutputStream().also { out ->
+		Loader.loadPDF(document).use {
+			it.documentCatalog.language = "en"
+			it.documentCatalog.cosObject.isNeedToBeUpdated = true
+			it.saveIncremental(out)
+		}
+	}.toByteArray()
+
+	test("a document keeps all it has when something is only added to it, and it still opens") {
+		val cutShort = soundPdf.copyOf(soundPdf.toString(Charsets.ISO_8859_1).lastIndexOf("startxref"))
+
+		detector.keepsAll(soundPdf, updated(soundPdf)).shouldBeTrue()
+		detector.keepsAll(cutShort, updated(cutShort)).shouldBeFalse()
+		detector.keepsAll(soundPdf, soundPdf.copyOf(soundPdf.size - 7)).shouldBeFalse()
+		listOf(0, 8).forEach { place ->
+			detector.keepsAll(soundPdf, updated(soundPdf).also { it[place] = 'x'.code.toByte() }).shouldBeFalse()
+		}
+		listOf(damagedPdf, text, ByteArray(0), forPassword, forCertificate).forEach { bytes ->
+			detector.keepsAll(bytes, bytes).shouldBeFalse()
+		}
+	}
+
+	test("an object that no cross-reference lists counts in an operation and outside of one") {
+		val lacking = HandwrittenPdf(3 to "<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]/X 5 0 R>>", 5 to "<</T(a)>>")
+			.plain(unlisted = setOf(5))
+		val taken = HandwrittenPdf.rewritten(
+			lacking + "5 0 obj\n<</T(b)>>\nendobj\n".encodeToByteArray(), forgotten = emptySet(),
+		)
+		val budget = UnpackingBudget(UnpackingLimits(stream = 1_000_000, together = 1_000_000, objects = 1_000_000))
+
+		detector.losesObjectsInUpdate(lacking).shouldBeTrue()
+		detector.keepsAll(lacking, taken).shouldBeFalse()
+		budget.during { detector.losesObjectsInUpdate(lacking) }.shouldBeTrue()
+		budget.during { detector.keepsAll(lacking, taken) }.shouldBeFalse()
+	}
+
+	test("looking whether a document keeps all takes from the limits of its operation") {
+		val long = PDDocument().use { document ->
+			repeat(500) { document.addPage(PDPage()) }
+			ByteArrayOutputStream().also { document.save(it) }.toByteArray()
+		}
+		shouldThrow<DocumentTooCostlyError> {
+			DocumentWork(DocumentWorkLimits(Duration.ZERO), WorkClock()).run { detector.keepsAll(long, updated(long)) }
+		}
+		val counted = UnpackingBudget(UnpackingLimits(stream = 1_000_000, together = 1_000_000, objects = 1_000_000))
+		counted.during { detector.keepsAll(soundPdf, updated(soundPdf)) }.shouldBeTrue()
+		val budget = UnpackingBudget(UnpackingLimits(stream = 1_000_000, together = 1_000_000, objects = 100))
+		runCatching { budget.during { detector.keepsAll(soundPdf, updated(soundPdf)) } }
+		budget.exceeded.shouldBeTrue()
+	}
+
 	test("looking at a document again takes computing time from the limit of its operation") {
 		val long = "%PDF-1.7\n${"no body ".repeat(2_000)}".encodeToByteArray()
 
@@ -209,5 +310,16 @@ class DocumentInputErrorDetectorTest : FunSpec({
 	test("looksLikePdf rejects input with no PDF header") {
 		detector.looksLikePdf("just some text, not a pdf".encodeToByteArray()).shouldBeFalse()
 		detector.looksLikePdf(ByteArray(0)).shouldBeFalse()
+	}
+
+	test("hasBytesBeforeHeader tells a PDF that something else comes before in its file") {
+		val pdf = "%PDF-1.7\nbody".encodeToByteArray()
+		val mark = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
+
+		listOf(mark, "\n".encodeToByteArray(), ByteArray(1_000)).forEach { before ->
+			detector.hasBytesBeforeHeader(before + pdf).shouldBeTrue()
+		}
+		listOf(pdf, "%PDF-".encodeToByteArray(), "no pdf".encodeToByteArray(), ByteArray(0), ByteArray(2_000) + pdf)
+			.forEach { detector.hasBytesBeforeHeader(it).shouldBeFalse() }
 	}
 })

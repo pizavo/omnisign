@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.signature.CertificateChainLink
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.domain.model.trust.TrustedListLoadProgress
 import cz.pizavo.omnisign.domain.model.validation.*
 import kotlin.time.Instant
@@ -351,7 +352,9 @@ private fun SignatureAccordion(
     alertIfNotEuLotl: Boolean,
 ) {
     SectionAccordion(
-        title = stringResource(Res.string.signature_accordion_title, index + 1, total, signature.signedBy),
+        title = stringResource(
+            Res.string.signature_accordion_title, index + 1, total, shownInReport(signature.signedBy),
+        ),
         indication = shownIndication(signature),
         initiallyExpanded = false,
         precedingIcon = trustTierIcon(signature.trustTier),
@@ -878,14 +881,15 @@ private fun Instant?.dateTimeOrUnknown(): String =
  * Label and value are combined into one `AnnotatedString` — the label styled in the
  * secondary colour via a [SpanStyle] — so the pair is one selectable node and copies to
  * the clipboard on a single line ("label: value") instead of splitting across two when
- * selected inside the report's [SelectableContent].
+ * selected inside the report's [SelectableContent]. The value, which may be a name a
+ * certificate gives, is written with [shownInReport], as the exported report writes it.
  */
 @Composable
 private fun LabelValue(label: String, value: String) {
     Text(
         text = buildAnnotatedString {
             withStyle(SpanStyle(color = LumoTheme.colors.textSecondary)) { append("$label: ") }
-            append(value)
+            append(shownInReport(value))
         },
         modifier = Modifier.fillMaxWidth(),
         style = LumoTheme.typography.body2,
@@ -893,7 +897,7 @@ private fun LabelValue(label: String, value: String) {
 }
 
 /**
- * Renders a titled list of messages if non-empty.
+ * Renders a titled list of messages if non-empty, each written with [shownInReport].
  */
 @Composable
 private fun MessageList(
@@ -906,7 +910,7 @@ private fun MessageList(
         Text(text = title, style = LumoTheme.typography.label1, color = color)
         messages.forEach { msg ->
             Text(
-                text = "• $msg",
+                text = "• ${shownInReport(msg)}",
                 style = LumoTheme.typography.body2,
                 color = color,
                 modifier = Modifier.padding(start = 8.dp),

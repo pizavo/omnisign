@@ -15,6 +15,7 @@ import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
 import cz.pizavo.omnisign.domain.service.TimestampHashAlgorithmGuard
 import cz.pizavo.omnisign.e2e.LocalTestTsa
 import cz.pizavo.omnisign.e2e.TestPki
+import cz.pizavo.omnisign.e2e.testKeyPair
 import eu.europa.esig.dss.enumerations.Context
 import eu.europa.esig.dss.enumerations.DigestAlgorithm
 import eu.europa.esig.dss.enumerations.SignatureLevel
@@ -92,7 +93,6 @@ import java.io.File
 import java.math.BigInteger
 import java.net.InetSocketAddress
 import java.security.KeyPair
-import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.cert.X509Certificate
@@ -187,8 +187,8 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 		return url(listPath(issuer))
 	}
 
-	/** A new key pair. */
-	fun newKey(): KeyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(3072) }.generateKeyPair()
+	/** A key pair that this spec has not used yet. */
+	fun newKey(): KeyPair = testKeyPair()
 
 	/** [certificate] with the key of [key] and the certificates of [issuer] above it. */
 	private fun leaf(certificate: X509Certificate, key: KeyPair, issuer: TestPki.Leaf?): TestPki.Leaf {
@@ -347,12 +347,16 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 		}
 	}.toByteArray()
 
-	/** [document] signed by [signer] [age] days ago, with a timestamp by [tsa] of that time when given. */
+	/**
+	 * [document] signed by [signer] [age] days ago, with a timestamp by [tsa] of that time when given, and with
+	 * whatever else [shape] asks of the signature, such as a place on a page or a certification.
+	 */
 	fun signed(
 		signer: TestPki.Leaf,
 		tsa: TestPki.Leaf? = null,
 		age: Int = 0,
 		document: ByteArray = blankPdf(),
+		shape: PAdESSignatureParameters.() -> Unit = {},
 	): ByteArray {
 		val level = if (tsa == null) SignatureLevel.PAdES_BASELINE_B else SignatureLevel.PAdES_BASELINE_T
 		val server = tsa?.let { LocalTestTsa.start(it.p12, password, genTime = { day(-age) }) }
@@ -365,6 +369,7 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 					signingCertificate = key.certificate
 					certificateChain = key.certificateChain.toList()
 					bLevel().signingDate = day(-age)
+					shape()
 				}
 				val service = PAdESService(lenientVerifier()).apply {
 					setPdfObjFactory(PdfBoxNativeObjectFactory())
@@ -477,7 +482,7 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 	}
 
 	/** [document] with a document timestamp that [source] gives. */
-	private fun timestamped(document: ByteArray, source: TSPSource): ByteArray =
+	fun timestamped(document: ByteArray, source: TSPSource): ByteArray =
 		PAdESService(lenientVerifier()).apply {
 			setPdfObjFactory(PdfBoxNativeObjectFactory())
 			setTspSource(source)
@@ -494,9 +499,8 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 	suspend fun archiving(
 		vararg trusted: Pair<TestPki.Leaf, TrustedCertificateType>,
 		services: DssServiceFactory = factory,
+		cache: RenewalCheckCache = mockk(relaxed = true) { every { this@mockk.get(any()) } returns null },
 	): DssArchivingRepository {
-		val cache = mockk<RenewalCheckCache>(relaxed = true)
-		every { cache.get(any()) } returns null
 		return DssArchivingRepository(
 			mockk { coEvery { getCurrentConfig() } returns AppConfig() },
 			services,

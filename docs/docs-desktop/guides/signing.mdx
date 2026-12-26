@@ -236,6 +236,24 @@ or suspended, signing stops with an error naming the certificate, and nothing is
 made with it would not validate, so sign with another certificate. A status the issuer does not
 confirm, such as no revocation data at all or an OCSP answer of *unknown*, does not stop the signing.
 
+With the signature timestamp ticked, OmniSign brings the signatures the document already holds up to
+the new level too, so it looks at them before it asks for the PIN. If the certificate of one has
+expired and no timestamp proves that the signature was made before, no timestamp can be added to the
+document any more: signing stops with an error that names the signer. Untick **Signature timestamp**
+to sign at B-B, or [allow signing with an expired certificate](settings.mdx).
+
+If an earlier signature does not verify, because the document was changed after it was made for
+example, the new one is made all the same, and a warning with the result names the signer. Validation
+then calls the document invalid because of the earlier signature. The same goes for an earlier
+signature whose signing certificate is missing, which nobody can verify; the warning says so.
+
+Some damaged PDFs open in the viewer but would not open any more, or would lose pages, attachments or
+earlier signatures, once a signature is added to them, usually because the end of the file is cut off.
+OmniSign then stops with an error that says so, before it asks for a PIN or a timestamp. It also
+compares each signed document with the original, and stops with the same error if anything is missing.
+Sign an undamaged copy of the document. The same goes for a file in which something else comes before
+the PDF, such as text that a mail or a web server added.
+
 Once the signature is built — and after you have answered the
 [question about its level](#signature-below-the-level-asked-for), if there is one — a native
 **Save As** dialog opens for you to choose where to write the signed PDF. The document is written only
@@ -260,6 +278,9 @@ certificate and of the CA certificates above them. When it cannot be had, the si
   so. Trust the CA that issued the certificate in
   [**Settings → Trusted Certificates**](settings.mdx#trusted-certificates), or turn on the EU trusted
   lists if a CA on them issued it, and sign again.
+- **The certificate of an issuer is missing.** The screen names the certificate whose issuer was not
+  found. Trust the certificate of that issuer, or sign with a PKCS#12 file or a token that holds the
+  whole chain. For a document that is signed already, only the first helps.
 - **Revocation checking is off** in [**Settings → Policy & Trust**](settings.mdx#policy--trust).
 
 ![Signing revocation-warning screen](/img/desktop/signing-revocation-warning.avif)

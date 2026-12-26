@@ -65,10 +65,38 @@ sealed interface SigningError : OperationError, LocalizableError {
 	) : SigningError
 
 	/**
+	 * Signing at B-LT or higher was refused because the document gets no timestamp any more: the certificate of a
+	 * signature it already holds expired before any timestamp covered that signature.
+	 */
+	data class EarlierCertificateExpired(
+		override val text: LocalizableText,
+		override val details: String? = null,
+		override val cause: Throwable? = null,
+	) : SigningError
+
+	/**
 	 * The signing key is of a type and size whose expiration date has passed, and the configured level
 	 * refuses such a key.
 	 */
 	data class ExpiredKey(
+		override val text: LocalizableText,
+		override val details: String? = null,
+		override val cause: Throwable? = null,
+	) : SigningError
+
+	/**
+	 * The signing certificate has expired, and the configuration does not let an expired one sign.
+	 */
+	data class ExpiredCertificate(
+		override val text: LocalizableText,
+		override val details: String? = null,
+		override val cause: Throwable? = null,
+	) : SigningError
+
+	/**
+	 * The signing certificate is not valid yet, by the clock of the computer that signs. No setting lets it sign.
+	 */
+	data class CertificateNotYetValid(
 		override val text: LocalizableText,
 		override val details: String? = null,
 		override val cause: Throwable? = null,
@@ -88,8 +116,10 @@ sealed interface SigningError : OperationError, LocalizableError {
 	/**
 	 * The input is not a PDF: it carries no `%PDF-` header, so it is rejected before DSS is invoked
 	 * (`DocumentInputErrorDetector.looksLikePdf`), or it carries one and is too damaged to open
-	 * (`DocumentInputErrorDetector.isDamaged`). A document that opens and is unsignable for another reason
-	 * surfaces as the generic [SigningFailed] instead.
+	 * (`DocumentInputErrorDetector.isDamaged`), or it opens but would not any more, or would lose a part, once a
+	 * signature is added to it ([breaksWhenChanged]), or it has something else before that header, to which DSS adds
+	 * nothing ([bytesBeforePdf]). A document that opens and is unsignable for another reason surfaces as the generic
+	 * [SigningFailed] instead.
 	 */
 	data class MalformedDocument(
 		override val text: LocalizableText,
@@ -248,6 +278,31 @@ sealed interface SigningError : OperationError, LocalizableError {
 			ExpiredKey(LocalizableText.of(MessageKey.SERVER_KEY_EXPIRED), details, cause)
 
 		/**
+		 * The server refused a server-delegated signature because the signing certificate has expired (web
+		 * target), which names neither the certificate nor the date.
+		 */
+		fun remoteCertificateExpired(details: String? = null, cause: Throwable? = null): ExpiredCertificate =
+			ExpiredCertificate(LocalizableText.of(MessageKey.SERVER_CERTIFICATE_EXPIRED), details, cause)
+
+		/**
+		 * The server refused a server-delegated signature because the signing certificate is not valid yet (web
+		 * target), which names neither the certificate nor the date.
+		 */
+		fun remoteCertificateNotYetValid(details: String? = null, cause: Throwable? = null): CertificateNotYetValid =
+			CertificateNotYetValid(LocalizableText.of(MessageKey.SERVER_CERTIFICATE_NOT_YET_VALID), details, cause)
+
+		/**
+		 * The server refused to sign at B-LT or higher because of the expired certificate of an earlier signature
+		 * (web target), which names neither the signer nor the date.
+		 */
+		fun remoteEarlierCertificateExpired(
+			details: String? = null,
+			cause: Throwable? = null,
+		): EarlierCertificateExpired = EarlierCertificateExpired(
+			LocalizableText.of(MessageKey.SERVER_EARLIER_CERTIFICATE_EXPIRED), details, cause,
+		)
+
+		/**
 		 * The server refused a server-delegated signature because the signing certificate, or a certificate
 		 * above it in its chain, is revoked or suspended (web target), which does not name the certificate.
 		 */
@@ -279,6 +334,14 @@ sealed interface SigningError : OperationError, LocalizableError {
 		/** The input is not a valid PDF or could not be parsed. */
 		fun malformedDocument(details: String? = null, cause: Throwable? = null): MalformedDocument =
 			MalformedDocument(LocalizableText.of(MessageKey.SIGNING_MALFORMED_PDF), details, cause)
+
+		/** The input is a damaged PDF that opens, but would not any more, or would lose a part, once it is signed. */
+		fun breaksWhenChanged(): MalformedDocument =
+			MalformedDocument(LocalizableText.of(MessageKey.DOCUMENT_BREAKS_WHEN_CHANGED))
+
+		/** The input is a PDF with something else before it in the file, so nothing can be added to it. */
+		fun bytesBeforePdf(): MalformedDocument =
+			MalformedDocument(LocalizableText.of(MessageKey.DOCUMENT_HAS_BYTES_BEFORE_PDF))
 
 		/**
 		 * The finished CMS signature exceeded the `/Contents` space reserved for it before the
@@ -316,6 +379,15 @@ sealed interface SigningError : OperationError, LocalizableError {
 			)
 
 		/**
+		 * The certificate of the signature that [signer] made in the document expired on [expirationDate], before any
+		 * timestamp covered the signature, so the document cannot be signed at B-LT or higher.
+		 */
+		fun earlierCertificateExpired(signer: String, expirationDate: String): EarlierCertificateExpired =
+			EarlierCertificateExpired(
+				LocalizableText.of(MessageKey.SIGNING_EARLIER_CERTIFICATE_EXPIRED, signer, expirationDate),
+			)
+
+		/**
 		 * A signing key of the type [keyType] and [keySize] bits expired on [expirationDate], and the
 		 * configured level refuses it, with [details] saying what to do instead.
 		 */
@@ -323,6 +395,21 @@ sealed interface SigningError : OperationError, LocalizableError {
 			ExpiredKey(
 				LocalizableText.of(MessageKey.SIGNING_KEY_EXPIRED, keyType, keySize.toString(), expirationDate),
 				details,
+			)
+
+		/**
+		 * The certificate issued to [certificate], a common name, expired on [expirationDate]. The message names
+		 * no way to sign with it all the same, since each frontend has its own.
+		 */
+		fun certificateExpired(certificate: String, expirationDate: String): ExpiredCertificate =
+			ExpiredCertificate(
+				LocalizableText.of(MessageKey.SIGNING_CERTIFICATE_EXPIRED, certificate, expirationDate),
+			)
+
+		/** The certificate issued to [certificate], a common name, is valid from [startDate] on only. */
+		fun certificateNotYetValid(certificate: String, startDate: String): CertificateNotYetValid =
+			CertificateNotYetValid(
+				LocalizableText.of(MessageKey.SIGNING_CERTIFICATE_NOT_YET_VALID, certificate, startDate),
 			)
 
 		/** The input PDF is encrypted or password-protected. */

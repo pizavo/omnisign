@@ -12,6 +12,7 @@ package cz.pizavo.omnisign.domain.model.result
  * - [LT_REFRESH_NEEDED] needs newer revocation data before anything is sealed over it.
  * - [TIMESTAMP_EXPIRING] and [ALGORITHM_WEAKENING] are the recoverable ones: the protection is
  *   complete and merely aging, and renewing it is possible at any time.
+ * - [SIGNATURES_BROKEN] is past every step.
  */
 enum class RenewalReason {
 
@@ -58,7 +59,20 @@ enum class RenewalReason {
      * expiring, under the configured cryptographic suite.
      */
     ALGORITHM_WEAKENING,
+
+    /**
+     * No signature of the document verifies, so there is nothing to preserve. It calls for no step, and only a
+     * document that is [RenewalNeed.UNRECOVERABLE] is reported with it.
+     */
+    SIGNATURES_BROKEN,
 }
+
+/**
+ * Whether this reason calls for a step whose purpose is to obtain revocation data, so that failing to obtain any means
+ * the step achieved nothing. The other steps seal what the document has.
+ */
+val RenewalReason.obtainsData: Boolean
+    get() = this == RenewalReason.BELOW_LT || this == RenewalReason.LT_REFRESH_NEEDED
 
 /**
  * The tag that the job log and the CLI's `renew` output give a file renewed for this reason, so that both tell

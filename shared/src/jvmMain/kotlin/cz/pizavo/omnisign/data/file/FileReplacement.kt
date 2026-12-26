@@ -300,7 +300,7 @@ private fun Path.takeAttributesOf(original: Path): Boolean = try {
 		}
 		store.supportsFileAttributeView(AclFileAttributeView::class.java) && !hasAclOf(original) -> false
 		store.supportsFileAttributeView(DosFileAttributeView::class.java) -> {
-			if (store.supportsFileAttributeView(UserDefinedFileAttributeView::class.java)) takeZoneIdentifierOf(original)
+			takeZoneIdentifierOf(original)
 			takeDosAttributesOf(original)
 		}
 		else -> true
@@ -312,17 +312,18 @@ private fun Path.takeAttributesOf(original: Path): Boolean = try {
 }
 
 /**
- * Give this new file the [ZONE_IDENTIFIER] of [original], where it has one, so that a document from the internet stays
- * marked as such. Java reads and writes it as a user-defined attribute of the file, since a [Path] takes no name with
- * a colon in it.
+ * Give this new file the [ZONE_IDENTIFIER] of [original], where it has one and the file system has alternate data
+ * streams, so that a document from the internet stays marked as such. Java reads and writes it as a user-defined
+ * attribute of the file, since a [Path] takes no name with a colon in it.
  *
  * Every other alternate data stream of [original] is left out, as what it says about the old contents need not hold
  * for the new ones. A mark that cannot be read or written, or is longer than [ZONE_IDENTIFIER_LIMIT], is left out too:
  * it is no reason to write the file in place, or not at all.
  */
-private fun Path.takeZoneIdentifierOf(original: Path) {
+internal fun Path.takeZoneIdentifierOf(original: Path) {
 	val mark = ByteBuffer.allocate(ZONE_IDENTIFIER_LIMIT)
 	try {
+		if (!original.fileStore().supportsFileAttributeView(UserDefinedFileAttributeView::class.java)) return
 		original.fileAttributesView<UserDefinedFileAttributeView>().read(ZONE_IDENTIFIER, mark)
 		fileAttributesView<UserDefinedFileAttributeView>().write(ZONE_IDENTIFIER, mark.flip())
 	} catch (_: IOException) {

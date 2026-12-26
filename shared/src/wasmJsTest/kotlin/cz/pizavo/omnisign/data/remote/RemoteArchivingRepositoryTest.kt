@@ -325,6 +325,14 @@ class RemoteArchivingRepositoryTest : FunSpec({
 		error.details shouldBe null
 	}
 
+	test("says that no signature verifies when the server refuses the extension for that") {
+		val error = extensionRefusal("SIGNATURES_BROKEN", HttpStatusCode.UnprocessableEntity)
+
+		error.shouldBeInstanceOf<ArchivingError.SignaturesBroken>()
+		error.text shouldBe LocalizableText.of(MessageKey.ARCHIVING_SIGNATURES_BROKEN)
+		error.details shouldBe null
+	}
+
 	test("says that the server cannot read its trusted certificates when it extends no document for that") {
 		val error = extensionRefusal("TRUST_STORE_FAILED", HttpStatusCode.InternalServerError)
 

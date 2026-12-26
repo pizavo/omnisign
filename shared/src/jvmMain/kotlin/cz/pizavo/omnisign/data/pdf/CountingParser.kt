@@ -4,6 +4,7 @@ import org.apache.pdfbox.cos.COSBase
 import org.apache.pdfbox.cos.COSDictionary
 import org.apache.pdfbox.cos.COSDocument
 import org.apache.pdfbox.cos.COSName
+import org.apache.pdfbox.cos.COSNull
 import org.apache.pdfbox.cos.COSObject
 import org.apache.pdfbox.cos.COSObjectKey
 import org.apache.pdfbox.cos.COSStream
@@ -32,7 +33,10 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
 	private val unread = ArrayDeque<COSObjectKey>()
 	private val keptByDss = KeptByDss(meter)
 
-	private val found = objectsIn(pdf)
+	/** The objects that the cross-reference of the document lists, to some of which there are references before it. */
+	private var listed = emptySet<COSObjectKey>()
+
+	private val objectsInFile = objectsIn(pdf)
 
 	/** Whether all objects have been counted, so that one which is read again for what DSS makes of it is not. */
 	private var isAllCounted = false
@@ -45,18 +49,22 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
 	/**
 	 * Read the whole document.
 	 *
+	 * @return The objects that the document refers to, but that no cross-reference lists.
 	 * @throws ObjectsTooLargeException When [meter] has enough.
 	 */
-	fun count() {
-		meter.add(ENTRY * found)
-		(attempt { parse() } ?: return).use {
+	fun count(): UnlistedObjects {
+		meter.add(ENTRY * objectsInFile)
+		val found = mutableSetOf<COSObjectKey>()
+		(attempt { parse() } ?: return UnlistedObjects.NONE).use {
 			document.xrefTable.entries.map { it.key to it.value }.forEach { (key, place) ->
 				if (place < 0) countPacked(-place, key) else read(key)
 			}
-			while (unread.isNotEmpty()) read(unread.removeFirst())
+			while (unread.isNotEmpty()) unread.removeFirst().let { if (read(it)) found += it }
 			isAllCounted = true
 			keptByDss.sources.forEach { attempt { keptByDss.count(it) } }
 		}
+		objectStreams.values.forEach { packed -> packed.keys.filterTo(found) { it in unlisted } }
+		return UnlistedObjects(found - listed, missing = unlisted - found - listed)
 	}
 
 	/**
@@ -71,10 +79,9 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
 		return count
 	}
 
-	/** Read the object with [key]. */
-	private fun read(key: COSObjectKey) {
-		attempt { parseObjectDynamically(key, false) }
-	}
+	/** Read the object with [key], and tell whether there is one. */
+	private fun read(key: COSObjectKey): Boolean =
+		attempt { parseObjectDynamically(key, false) }.let { it != null && it != COSNull.NULL }
 
 	/**
 	 * Count the objects in the stream with [number], where the object with [key] is meant to be. If it is not, all of
@@ -123,7 +130,7 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
 
 	/** Count [name] if it is new, as PDFBox keeps each name once. */
 	private fun countName(name: COSName?) {
-		if (name != null && names.add(name)) meter.add(NAME + name.bytes.size)
+		if (name != null && names.add(name)) meter.addName(name)
 	}
 
 	/** The object with [key] from the stream with [number], for PDFBox to go on with while it opens the document. */
@@ -138,6 +145,7 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
 		override fun addXRefTable(table: Map<COSObjectKey, Long>) {
 			meter.add(LISTED * table.size)
 			super.addXRefTable(table)
+			listed = table.keys.toSet()
 		}
 
 		override fun getObjectFromPool(key: COSObjectKey?): COSObject? {
@@ -149,9 +157,8 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
 		}
 
 		override fun createCOSStream(dictionary: COSDictionary, start: Long, length: Long): COSStream {
-			val objects = if (dictionary.containsKey(COSName.FIRST)) dictionary.getInt(COSName.N, 0) else 0
-			val decrypted = if (securityHandler == null) 0 else length + DECRYPTED
-			meter.add(STREAM + PACKED * maxOf(objects, 0) + decrypted)
+			meter.addPacked(dictionary)
+			meter.addStream(length, isDecrypted = securityHandler != null)
 			return super.createCOSStream(dictionary, start, length)
 		}
 	}
@@ -207,18 +214,6 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
 
 		/** What it takes for a reference to an object that no table names. */
 		const val UNLISTED = 130L
-
-		/** What it takes for each object in a stream, besides the object. */
-		const val PACKED = 160L
-
-		/** What it takes for a stream, besides its dictionary. */
-		const val STREAM = 150L
-
-		/** What it takes for a stream it decrypts, besides the data. */
-		const val DECRYPTED = 4096L
-
-		/** What it takes for a name, besides its bytes. */
-		const val NAME = 140L
 
 		/** What stands in front of an object, behind its number and a space. */
 		val MARK = "obj".encodeToByteArray()

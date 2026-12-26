@@ -75,6 +75,20 @@ does not add. Extend the document to B-LT or B-LTA instead
 
 Extend such a document with `--level PADES_BASELINE_LTA` or `PADES_BASELINE_LT`, which embeds that data.
 
+A signature that does not verify, because the document or the signature was changed after it was made,
+gains nothing by an extension. It does not keep the others from theirs: `timestamp` extends the
+document for them, names the signer in a warning, and compares the level of the other signatures with
+the one asked for. Validation still calls the document invalid because of it. A signature whose signing
+certificate is missing from the document, so that nobody can verify it, is treated the same, but the
+warning has no signer to name. When no signature in the document verifies, `timestamp` asks for no
+timestamp, writes nothing and exits with status 1:
+
+```text
+❌ Extension Error: The document was not extended, because none of its signatures verifies: the document
+or the signatures were changed after they were made, or their signing certificates are missing. A
+timestamp would prove nothing for them. Have an unchanged copy of the document signed again
+```
+
 ## When the level is not reached
 
 `timestamp` reads the level the document reached back from it and compares it with the level asked for.

@@ -31,6 +31,10 @@ interface ArchivingRepository {
 	 * One to B-T whose timestamp would take the long-term validation data of a signature away is refused with a
 	 * [cz.pizavo.omnisign.domain.model.error.ArchivingError.LongTermDataLost].
 	 *
+	 * A signature that does not verify gains nothing by an extension, but it does not keep the others from theirs:
+	 * a warning tells of it, and the result speaks of the others alone. A document none of whose signatures verifies is
+	 * refused with a [cz.pizavo.omnisign.domain.model.error.ArchivingError.SignaturesBroken].
+	 *
 	 * A TSA endpoint must be configured in [ArchivingParameters.resolvedConfig] for any
 	 * target level of B-T or above. The timestamps requested from it digest with the hash algorithm
 	 * it is set to, which the extension refuses with a
@@ -80,6 +84,7 @@ interface ArchivingRepository {
 	 * A signature below B-LTA is lost ([RenewalAssessment.lostSignatures]) when its signing certificate has
 	 * expired, the document holds no revocation data that counts for that certificate, and its authority has
 	 * none either. It is asked for some, online, each time a signature would be given up, until it has answered.
+	 * One that does not verify is lost at every level, whatever its certificate says.
 	 * The document is then assessed as if it were not there, and only one whose signatures are all lost is
 	 * [RenewalNeed.UNRECOVERABLE], or due for one more attempt when some are at B-LT. The exception is a
 	 * document DSS extends no more, for any of its signatures: one with a signature whose certificate expired

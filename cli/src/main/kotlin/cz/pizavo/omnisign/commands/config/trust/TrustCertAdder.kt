@@ -11,6 +11,7 @@ import com.github.ajalt.clikt.parameters.types.path
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.readInputFile
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
+import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.usecase.ManageProfileUseCase
@@ -55,7 +56,7 @@ class TrustCertAdder : CliktCommand(name = "add"), KoinComponent {
 			ifRight = { trusted ->
 				val scope = profile?.let { "profile '$it'" } ?: "global scope"
 				echo("✅ Trusted ${type.name} certificate added to $scope.")
-				echo("Subject: ${trusted.subjectDN}")
+				echo("Subject: ${shownInReport(trusted.subjectDN)}")
 				echo("Fingerprint: ${trusted.fingerprint}")
 			}
 		)

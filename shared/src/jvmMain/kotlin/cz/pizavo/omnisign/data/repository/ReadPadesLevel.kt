@@ -35,17 +35,18 @@ private val logger = KotlinLogging.logger {}
  * ran with, and nothing here reaches the network. It is the same reduction DSS applies internally
  * when it builds a signature's baseline-requirements checker.
  *
- * A failure here never fails the operation that produced the document — the document exists and is
- * sound, only its description could not be read back. The failure is logged rather than swallowed,
- * because DSS being unable to re-parse bytes it has just written is an anomaly worth seeing, and the
- * `null` lets callers tell "did not reach the level" from "could not be established", which are not
- * the same thing.
+ * A failure here is logged and gives `null`, which lets callers tell "did not reach the level" from "could
+ * not be established". It does not tell whether the document is sound: DSS can fail on one that PDFBox
+ * opens, but it also fails on one that nothing opens any more, so an operation that produced the document
+ * has to ask [DocumentInputErrorDetector.keepsAll] before it hands it out.
  *
  * @param pdfBytes The document to inspect.
  * @param verifier The operation's certificate verifier, for its trust anchors; reduced to an offline
  *   copy here, so an online one is safe to pass.
  * @param pdfObjectFactory The PDF object factory to parse with, so that a document large enough to
  *   matter spills to disk exactly as it does everywhere else.
+ * @param besides The DSS identifiers of the signatures that do not count, as the broken ones do not in an
+ *   extension ([HeldSignature.isBroken]).
  * @return The lowest level among the signatures, or `null` when the document could not be parsed, carries
  *   no signature, or none of its signatures has one of the four PAdES baseline levels. One without such a
  *   level does not count beside others.
@@ -54,9 +55,10 @@ internal fun readPadesLevel(
 	pdfBytes: ByteArray,
 	verifier: CertificateVerifier,
 	pdfObjectFactory: IPdfObjFactory,
+	besides: Set<String> = emptySet(),
 ): SignatureLevel? =
 	levelsBySignature(pdfBytes, verifier, pdfObjectFactory) { it.dataFoundUpToLevel?.toDomainOrNull() }
-		.values.minOrNull()
+		.minus(besides).values.minOrNull()
 
 /**
  * The PAdES baseline level whose additions every signature of [pdfBytes] holds, whatever its form: a
@@ -74,8 +76,9 @@ internal fun readLevelOfAdditions(
 	pdfBytes: ByteArray,
 	verifier: CertificateVerifier,
 	pdfObjectFactory: IPdfObjFactory,
+	besides: Set<String> = emptySet(),
 ): SignatureLevel? =
-	readLevelsOfAdditions(pdfBytes, verifier, pdfObjectFactory).values.minOrNull()
+	readLevelsOfAdditions(pdfBytes, verifier, pdfObjectFactory).minus(besides).values.minOrNull()
 
 /**
  * The PAdES baseline level whose additions each signature of [pdfBytes] holds, as [readLevelOfAdditions]
@@ -121,6 +124,7 @@ private fun levelsBySignature(
 				setPdfObjFactory(pdfObjectFactory)
 			}
 			.signatures
+			.forgetDataOfUnknownSigners()
 			.mapNotNull { signature -> level(signature)?.let { signature.id to it } }
 			.toMap()
 	} catch (e: Exception) {
