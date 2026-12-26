@@ -1152,10 +1152,6 @@ class DssArchivingRepository(
 	 * that of one for which the document holds no revocation data that counts, since none can be obtained then,
 	 * and that of one without a timestamp, since DSS adds none then ([signaturesBarringExtension]). A signature that
 	 * has both lacks something an extension can bring afterwards too, so its certificate sets no deadline.
-	 *
-	 * A signing certificate of theirs that DSS could not resolve leaves the deadline unknown; that is
-	 * reported as undeterminable rather than guessed either way, matching how an unresolvable TSA
-	 * certificate is treated in [assessArchival].
 	 */
 	private fun assessBelowLt(
 		filePath: String,
@@ -1164,19 +1160,13 @@ class DssArchivingRepository(
 		refused: Map<String, Set<String>>,
 	): OperationResult<RenewalAssessment> {
 		renewalCheckCache.remove(filePath)
-		val expiries = signatures
+		val deadline = signatures
 			.filterNot { signature ->
 				hasExpired(signature, now) || bestSignatureTime(signature) != null &&
 					signature.signingCertificate?.let { hasUsableRevocation(it, refused) } == true
 			}
-			.map { it.signingCertificate?.notAfter?.toKotlinInstant() }
-		if (expiries.any { it == null }) {
-			return ArchivingError.renewalStatusUndeterminable(
-				details = "$filePath is below B-LT and DSS could not resolve a signing certificate, " +
-					"so the deadline for embedding revocation data — that certificate's expiry — is unknown",
-			).left()
-		}
-		val deadline = expiries.filterNotNull().minOrNull()
+			.mapNotNull { it.signingCertificate?.notAfter?.toKotlinInstant() }
+			.minOrNull()
 		return RenewalAssessment.needed(RenewalReason.BELOW_LT, deadline, deadlineIsFinal = deadline != null).right()
 	}
 
