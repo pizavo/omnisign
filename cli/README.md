@@ -950,8 +950,9 @@ that cannot reach the account's systemd while it may still run the job.
 
 #### `schedule status`
 
-Show whether the daily `omnisign renew` OS job is currently registered. On Linux a job whose systemd timer is
-turned off shows as not installed.
+Show whether the daily `omnisign renew` OS job is currently registered. A job that you switched off,
+with **Disable** in Task Scheduler, `launchctl disable` or `systemctl --user disable`, shows as
+installed but switched off, and `omnisign schedule install` switches it on again.
 
 ```shell
 omnisign schedule status

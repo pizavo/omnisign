@@ -38,6 +38,16 @@ class ScheduleUninstallTest : FunSpec({
 		every { scheduler.uninstall() } just runs
 	}
 
+	test("uninstall removes a job that is switched off like any other") {
+		every { scheduler.status() } returnsMany listOf(SchedulerStatus.SWITCHED_OFF, SchedulerStatus.NOT_INSTALLED)
+
+		val result = Omnisign().test(listOf("schedule", "uninstall"))
+
+		result.statusCode shouldBe 0
+		result.stdout.trim() shouldBe "✅ Daily renewal job removed."
+		verify(exactly = 1) { scheduler.uninstall() }
+	}
+
 	test("uninstall says that it removed a job that was installed and is gone") {
 		every { scheduler.status() } returnsMany listOf(SchedulerStatus.INSTALLED, SchedulerStatus.NOT_INSTALLED)
 
@@ -53,7 +63,7 @@ class ScheduleUninstallTest : FunSpec({
 		}
 	}
 
-	test("uninstall says that no job was installed, and still clears what a job turned off leaves") {
+	test("uninstall says that no job was installed, and still clears what a job systemd cannot read leaves") {
 		every { scheduler.status() } returns SchedulerStatus.NOT_INSTALLED
 
 		val result = Omnisign().test(listOf("schedule", "uninstall"))

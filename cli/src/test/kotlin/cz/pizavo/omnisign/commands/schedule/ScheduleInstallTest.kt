@@ -10,6 +10,7 @@ import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
@@ -40,8 +41,8 @@ import java.io.File
  * saying that the desktop app may register the job again and to install it again once the
  * configuration can be saved, and warns when the job stops running while the user is logged out,
  * as a systemd user timer does where lingering is off, and says nothing more where it keeps
- * running. A time or path that would make a job that fails is refused before anything is registered
- * or stored; which are is in
+ * running. A job the user had switched off is switched on, which the command says. A time or path
+ * that would make a job that fails is refused before anything is registered or stored; which are is in
  * [ScheduleInstallOptionsTest][cz.pizavo.omnisign.cli.ScheduleInstallOptionsTest].
  *
  * The OS scheduler and the configuration are mocks, so no test registers a job or writes a file.
@@ -76,6 +77,7 @@ class ScheduleInstallTest : FunSpec({
 
 	beforeTest {
 		clearMocks(scheduler, configRepository)
+		every { scheduler.status() } returns SchedulerStatus.NOT_INSTALLED
 		every { scheduler.install(any(), any(), any(), any(), any()) } just runs
 		coEvery { configRepository.loadConfig() } returns current.right()
 		coEvery { configRepository.getCurrentConfig() } returns AppConfig()
@@ -105,6 +107,47 @@ class ScheduleInstallTest : FunSpec({
 		result.statusCode shouldBe 0
 		result.stderr shouldNotContain "logged in"
 		result.stderr shouldNotContain "configuration"
+	}
+
+	test("install switches a job on that the user had switched off, and says so only then") {
+		every { scheduler.needsLingering() } returns false
+		for (status in SchedulerStatus.entries) {
+			clearMocks(scheduler, answers = false)
+			every { scheduler.status() } returns status
+
+			val result = Omnisign().test(listOf("schedule", "install", "--cli-path", exe))
+
+			result.statusCode shouldBe 0
+			result.stdout shouldContain "Daily renewal job installed."
+			result.stdout.contains("The job was switched off and is now switched on again.") shouldBe
+				(status == SchedulerStatus.SWITCHED_OFF)
+			verifyOrder {
+				scheduler.status()
+				scheduler.install(exe, 2, 0, null, switchOn = true)
+			}
+		}
+	}
+
+	test("install does not say that a job is switched on again when registering it fails") {
+		every { scheduler.status() } returns SchedulerStatus.SWITCHED_OFF
+		every { scheduler.install(any(), any(), any(), any(), any()) } throws IllegalStateException("Access is denied.")
+
+		val result = Omnisign().test(listOf("schedule", "install", "--cli-path", exe))
+
+		result.statusCode shouldBe 1
+		result.stdout shouldBe ""
+		result.stderr shouldContain "Access is denied."
+	}
+
+	test("install registers the job where the OS scheduler cannot be asked about it first") {
+		every { scheduler.needsLingering() } returns false
+		every { scheduler.status() } throws IllegalStateException("no answer")
+
+		val result = Omnisign().test(listOf("schedule", "install", "--cli-path", exe))
+
+		result.statusCode shouldBe 0
+		result.stdout shouldNotContain "switched off"
+		verify(exactly = 1) { scheduler.install(exe, 2, 0, null, switchOn = true) }
 	}
 
 	test("install asks nothing about lingering when it could not register the job") {

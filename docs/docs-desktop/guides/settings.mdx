@@ -460,13 +460,23 @@ once that has ended, another starts at once and takes its place; any other save 
 progress alone. On Windows the renewal also starts while a laptop runs on battery, and a run goes on
 when you unplug it. (On Linux a systemd user instance is required; where none exists — containers,
 some WSL setups — OmniSign instead prints the command to schedule renewal with another tool.) The
-current installation status is shown as a read-only indicator; on Linux a scheduler whose systemd
-timer is turned off, or cannot be read by systemd, shows as not installed, as it never runs. A save
-that could not set the scheduler up leaves one that is already installed as it was; where macOS
-cannot load that one again either, the error says so, and it does not run before you log in again.
-Every save installs the scheduler while renewal jobs exist and the executable path is known, so when
-it is not installed then, as after a save that could not set it up, Save is enabled as soon as the
-dialog opens, except on Linux without a systemd user instance, where no save could set it up.
+current installation status is shown as a read-only indicator: installed, not installed, or switched
+off. On Linux a scheduler whose systemd timer cannot be read by systemd shows as not installed, as
+it never runs. A save that could not set the scheduler up leaves one that is already installed as it
+was; where macOS cannot load that one again either, the error says so, and it does not run before
+you log in again. Every save installs the scheduler while renewal jobs exist and the executable path
+is known, so when it is not installed then, as after a save that could not set it up, Save is
+enabled as soon as the dialog opens, except on Linux without a systemd user instance, where no save
+could set it up.
+
+You can switch the scheduler off with your system's own tool: **Disable** for the task
+`omnisign-renewal` in Task Scheduler on Windows, `launchctl disable` on macOS, or
+`systemctl --user disable` on Linux. Renewal does not run then, and the status says that the scheduler
+is switched off. Saving the settings or importing a configuration still updates the scheduler's
+program, run time and log file but leaves it off. To switch it on again, tick **Switch the scheduler
+on when I save** below the status and save; you can save for that alone. The box is there while
+renewal jobs exist and the executable path is known. Switching it on with your system's tool, as with
+**Enable** in Task Scheduler, works as well.
 
 On Linux the scheduler runs in your own systemd service manager, which stops when you log out
 unless lingering is enabled for your account. Without lingering, renewal does not run while you are
@@ -563,9 +573,10 @@ and the run time and log file here then show the ones it set. Each time OmniSign
 that the stored program still exists. When it no longer does, as after the app was moved or an
 upgrade installed it in another folder, and renewal jobs exist and the scheduler is installed,
 OmniSign sets the scheduler up again for the program it runs from, with the saved run time and log
-file, and stores that program in its place. A scheduler whose program still exists is left as it
-is, and so is one whose program was never stored, as when only the renewal job offer of OmniSign
-1.16.0 or earlier set it up; saving a change here sets it up for the program OmniSign runs from.
+file, and stores that program in its place. One you switched off then stays off. A scheduler whose
+program still exists is left as it is, and so is one whose program was never stored, as when only
+the renewal job offer of OmniSign 1.16.0 or earlier set it up; saving a change here sets it up for
+the program OmniSign runs from.
 
 Below the installation indicator the section reports what the last run actually did — when renewal
 last succeeded, and the last run's outcome with its checked / renewed / error counts, or that no run

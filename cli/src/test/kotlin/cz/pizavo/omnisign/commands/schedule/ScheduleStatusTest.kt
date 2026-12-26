@@ -21,9 +21,9 @@ import java.io.IOException
 import kotlin.time.Instant
 
 /**
- * Behavioral tests for `schedule status`: it tells whether the job is installed and summarises the last run, and
- * when the OS scheduler cannot be asked, it says so on stderr, still summarises the last run, and ends with
- * status 1.
+ * Behavioral tests for `schedule status`: it tells whether the job is installed, or installed but switched off, with
+ * how to switch it on, and summarises the last run, and when the OS scheduler cannot be asked, it says so on stderr,
+ * still summarises the last run, and ends with status 1.
  *
  * The OS scheduler, the run record and the probe of a running renewal are mocks, so no test asks about a real job
  * or reads a real record. The dates are not checked, as they follow the date format of the machine's user.
@@ -77,6 +77,20 @@ class ScheduleStatusTest : FunSpec({
 			result.stdout shouldContain lastRun
 			result.stderr shouldBe ""
 		}
+	}
+
+	test("status says of a job that is switched off that nothing is renewed and how to switch it on") {
+		every { scheduler.status() } returns SchedulerStatus.SWITCHED_OFF
+
+		val result = Omnisign().test(listOf("schedule", "status"))
+
+		result.statusCode shouldBe 0
+		result.stdout.lines().take(2) shouldBe listOf(
+			"⚠ Daily renewal job is installed but switched off, so nothing is renewed.",
+			"   Run `omnisign schedule install`, with the options you installed it with, to switch it on.",
+		)
+		result.stdout shouldContain lastRun
+		result.stderr shouldBe ""
 	}
 
 	test("status still summarises the last run when the OS scheduler cannot be asked, and ends with status 1") {

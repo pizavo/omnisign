@@ -9,6 +9,7 @@ import cz.pizavo.omnisign.cli.saveSchedulerRegistration
 import cz.pizavo.omnisign.cli.schedulerNotStoredWarning
 import cz.pizavo.omnisign.data.service.OsSchedulerService
 import cz.pizavo.omnisign.data.service.SelfExecutableResolver
+import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
@@ -22,6 +23,9 @@ import org.koin.core.component.inject
  * `--cli-path` must be supplied explicitly.  An option whose value would make a job that fails, such
  * as an hour of 24 or a program that does not exist, is refused before anything is registered or
  * stored, and a relative path is made absolute ([ScheduleInstallOptions]).
+ *
+ * Running the command asks for the job, so one the user had switched off is switched on again, and the command
+ * says so.
  *
  * Once the job is registered, the program, run time and log file it was registered with are stored
  * in the configuration the desktop app shares ([saveSchedulerRegistration]), as a save in the
@@ -58,6 +62,7 @@ class ScheduleInstall : CliktCommand(name = "install"), KoinComponent {
 			throw ProgramResult(1)
 		}
 		
+		val wasSwitchedOff = isSwitchedOff()
 		try {
 			scheduler.install(
 				cliExecutablePath = resolvedCliPath,
@@ -78,12 +83,24 @@ class ScheduleInstall : CliktCommand(name = "install"), KoinComponent {
 		)
 
 		echo("✅ Daily renewal job installed.")
+		if (wasSwitchedOff) echo("   The job was switched off and is now switched on again.")
 		echo("   Binary : $resolvedCliPath")
 		echo("   Time   : %02d:%02d".format(options.hour, options.minute))
 		options.logFile?.let { echo("   Log    : $it") }
 		stored.onLeft { echo(schedulerNotStoredWarning(it), err = true) }
 		if (scheduler.needsLingering()) echo(LINGERING_WARNING, err = true)
 	}
+
+	/**
+	 * Whether the job is registered but the user switched it off. Where the OS scheduler cannot be asked, nothing is
+	 * said about it, and registering the job says why that fails.
+	 */
+	private fun isSwitchedOff(): Boolean =
+		try {
+			scheduler.status() == SchedulerStatus.SWITCHED_OFF
+		} catch (_: Exception) {
+			false
+		}
 
 	companion object {
 		/** The warning printed when the job stops running while the user is logged out. */

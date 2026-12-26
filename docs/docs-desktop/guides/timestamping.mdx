@@ -184,6 +184,10 @@ The dialog shows the file as added only once the configuration is saved. When th
 cannot be saved, for example because its file is read-only, the dialog says why and the file is not
 added to any job.
 
+When you have switched the [scheduler](settings.mdx#scheduler) off with your system's own tool, the file
+is added all the same, but nothing renews it before the scheduler is on again. The dialog says so and
+names the place in Settings where you can switch it on.
+
 The offer appears only when you ticked **Add to renewal job** and the saved file is not already
 covered by an existing job's glob patterns. If it is already covered, it is renewed by that job
 regardless and no dialog is shown.

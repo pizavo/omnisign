@@ -7,6 +7,7 @@ import cz.pizavo.omnisign.cli.schedulerFailureReason
 import cz.pizavo.omnisign.cli.statusText
 import cz.pizavo.omnisign.data.preferences.loadFormatPreferences
 import cz.pizavo.omnisign.data.service.OsSchedulerService
+import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
 import cz.pizavo.omnisign.domain.model.result.label
 import cz.pizavo.omnisign.domain.model.value.formatDateTime
 import cz.pizavo.omnisign.domain.port.RenewalActivityProbe
@@ -16,7 +17,8 @@ import org.koin.core.component.inject
 
 /**
  * Reports whether the daily `omnisign renew` OS job is registered, and summarises the most recent
- * renewal run (when it ran, whether it succeeded, and any failures since the last success).
+ * renewal run (when it ran, whether it succeeded, and any failures since the last success). A job that is registered
+ * but that the user switched off is called out, with how to switch it on again, as it does not run.
  *
  * A run that began but never reported a result is called out rather than left looking like the last
  * successful one. That is what a system restart mid-batch produces, since no run record, notification
@@ -41,14 +43,14 @@ class ScheduleStatus : CliktCommand(name = "status"), KoinComponent {
 	}
 
 	/**
-	 * Print whether the job is registered, or, when the OS scheduler cannot be asked, say so on stderr with the
-	 * reason ([schedulerFailureReason]).
+	 * Print whether the job is registered and switched on, or, when the OS scheduler cannot be asked, say so on
+	 * stderr with the reason ([schedulerFailureReason]).
 	 *
 	 * @return Whether the OS scheduler could be asked.
 	 */
 	private fun printRegistration(): Boolean {
-		val installed = try {
-			scheduler.status().isSetUp
+		val status = try {
+			scheduler.status()
 		} catch (e: Exception) {
 			echo(
 				"❌ Could not find out whether the daily renewal job is installed: ${schedulerFailureReason(e)}",
@@ -56,10 +58,14 @@ class ScheduleStatus : CliktCommand(name = "status"), KoinComponent {
 			)
 			return false
 		}
-		if (installed) {
-			echo("✅ Daily renewal job is installed.")
-		} else {
-			echo("⚪ Daily renewal job is NOT installed. Run `omnisign schedule install` to set it up.")
+		when (status) {
+			SchedulerStatus.INSTALLED -> echo("✅ Daily renewal job is installed.")
+			SchedulerStatus.SWITCHED_OFF -> {
+				echo("⚠ Daily renewal job is installed but switched off, so nothing is renewed.")
+				echo("   Run `omnisign schedule install`, with the options you installed it with, to switch it on.")
+			}
+			SchedulerStatus.NOT_INSTALLED ->
+				echo("⚪ Daily renewal job is NOT installed. Run `omnisign schedule install` to set it up.")
 		}
 		return true
 	}
