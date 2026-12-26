@@ -40,6 +40,12 @@ internal class ObjectMeter(private val limit: Long) {
 	/** Count a stream of [size] bytes that DSS has read and keeps, which takes [copies] times that and a bit more. */
 	fun addStream(size: Int, copies: Int) = add(READ_STREAM + copies.toLong() * size)
 
+	/**
+	 * Count a stream of [length] bytes that PDFBox has come to in the file, besides its dictionary. PDFBox leaves the
+	 * data in the file, unless they are encrypted: then it keeps them in memory once they are decrypted.
+	 */
+	fun addStream(length: Long, isDecrypted: Boolean) = add(STREAM + if (isDecrypted) DECRYPTED + length else 0)
+
 	/** Count [name], which PDFBox keeps once however often it reads it. */
 	fun addName(name: COSName) = add(NAME + name.bytes.size)
 
@@ -83,6 +89,12 @@ internal class ObjectMeter(private val limit: Long) {
 		const val INTEGER = 32L
 		const val READ_STREAM = 6144L
 		const val PACKED = 160L
+
+		/** What it takes for a stream, besides its dictionary. */
+		const val STREAM = 150L
+
+		/** What it takes for a stream it decrypts, besides the data. */
+		const val DECRYPTED = 4096L
 
 		/** What it takes for a name, besides its bytes. */
 		const val NAME = 140L

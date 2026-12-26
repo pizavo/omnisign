@@ -157,9 +157,8 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
 		}
 
 		override fun createCOSStream(dictionary: COSDictionary, start: Long, length: Long): COSStream {
-			val decrypted = if (securityHandler == null) 0 else length + DECRYPTED
 			meter.addPacked(dictionary)
-			meter.add(STREAM + decrypted)
+			meter.addStream(length, isDecrypted = securityHandler != null)
 			return super.createCOSStream(dictionary, start, length)
 		}
 	}
@@ -215,12 +214,6 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
 
 		/** What it takes for a reference to an object that no table names. */
 		const val UNLISTED = 130L
-
-		/** What it takes for a stream, besides its dictionary. */
-		const val STREAM = 150L
-
-		/** What it takes for a stream it decrypts, besides the data. */
-		const val DECRYPTED = 4096L
 
 		/** What stands in front of an object, behind its number and a space. */
 		val MARK = "obj".encodeToByteArray()

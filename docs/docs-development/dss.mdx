@@ -756,7 +756,8 @@ certificates and revocation data DSS reads and keeps for each signature. After e
 states, `keptSize` adds the pages and the paths of the objects that DSS names as changed.
 
 `CountingParser` reads only what the document leads to. The search for what a damaged document would
-lose goes further: it reads streams of objects that nothing lists, and keeps numbers of its own.
+lose goes further: it reads streams of objects that nothing lists and whatever a hidden stream names as
+its length, which PDFBox decrypts and keeps when it is a stream itself, and it keeps numbers of its own.
 `RepairedDocumentParser` counts those by themselves, against the same limit. If you have it read
 anything else of the file, count that too, and before it is read where the file says how much there is.
 

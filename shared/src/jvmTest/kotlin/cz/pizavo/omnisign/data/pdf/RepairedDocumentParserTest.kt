@@ -314,6 +314,21 @@ class RepairedDocumentParserTest : FunSpec({
 	fun hiding(vararg objects: Pair<Int, String>): ByteArray =
 		HandwrittenPdf(*objects).plain(unlisted = objects.map { it.first }.toSet())
 
+	/** The document as anybody can open it, but only its owner may change it. */
+	val encrypted = Loader.loadPDF(plain).use { document ->
+		document.protect(
+			StandardProtectionPolicy("owner", "", AccessPermission()).apply { encryptionKeyLength = 128 },
+		)
+		ByteArrayOutputStream().also { document.save(it, CompressParameters.NO_COMPRESSION) }.toByteArray()
+	}
+
+	/** [encrypted] with [objects] that no cross-reference lists and nothing refers to but they themselves. */
+	fun encryptedHiding(vararg objects: Pair<Int, String>): ByteArray {
+		val end = encrypted.start()
+		val hidden = objects.joinToString("") { (number, text) -> "$number 0 obj\n$text\nendobj\n" }
+		return encrypted.changed { it.take(end) + hidden + it.drop(end) }.startingAt(end + hidden.length)
+	}
+
 	/** A stream of one object, whatever [entries] say of it, which is no number that a document of one page has. */
 	fun packing(entries: String): Pair<Int, String> =
 		40 to "<</Type/ObjStm$entries/First 5/Length 6>>stream\n60 0 5\nendstream"
@@ -326,6 +341,12 @@ class RepairedDocumentParserTest : FunSpec({
 			{ count -> hiding(packing("/N 1/X[${List(count) { "/Name$it" }.joinToString("")}]")) },
 		"a hidden object that a hidden stream has for its length" to {
 			hiding(40 to "<</ByteRange[]/Length 41 0 R>>stream\n\nendstream", 41 to "[${"[]".repeat(it)}]")
+		},
+		"the data of a stream that a hidden one has for its length in an encrypted document" to { count ->
+			encryptedHiding(
+				40 to "<</ByteRange[]/Length 41 0 R>>stream\n\nendstream",
+				41 to "<<>>stream\n${"x".repeat(100 * count)}\nendstream",
+			)
 		},
 		"the hidden numbers, one of which may be the length of a hidden stream" to { count ->
 			hiding(40 to "<</ByteRange[]/Length 41 0 R>>stream\n\nendstream", *Array(count) { 100 + it to "5" })
@@ -347,6 +368,19 @@ class RepairedDocumentParserTest : FunSpec({
 					outlineOf(document).losesObjectsInUpdate shouldBe false
 				}
 			}
+		}
+	}
+
+	test("each hidden stream of objects may take as much as all objects, as it is dropped before the next one") {
+		mapOf(listOf(600_000, 600_000) to false, listOf(1_200_000) to true).forEach { (sizes, isTooMuch) ->
+			val streams = sizes.withIndex().map { (index, size) ->
+				40 + index to "<</Type/ObjStm/N 1/First 5>>stream\n${"x".repeat(size)}\nendstream"
+			}
+			val document = encryptedHiding(*streams.toTypedArray())
+			val budget = budget()
+			val outcome = budget.during { runCatching { outlineOf(document) } }
+
+			withClue("$sizes: $outcome") { budget.exceeded to outcome.isFailure shouldBe (isTooMuch to isTooMuch) }
 		}
 	}
 
@@ -411,14 +445,6 @@ class RepairedDocumentParserTest : FunSpec({
 			Loader.loadPDF(document).use { it.document.trailer.getCOSObject(COSName.ROOT).objectNumber } shouldBe 1
 			outlineOf(document).losesObjectsInUpdate shouldBe isLost
 		}
-	}
-
-	/** The document as anybody can open it, but only its owner may change it. */
-	val encrypted = Loader.loadPDF(plain).use { document ->
-		document.protect(
-			StandardProtectionPolicy("owner", "", AccessPermission()).apply { encryptionKeyLength = 128 },
-		)
-		ByteArrayOutputStream().also { document.save(it, CompressParameters.NO_COMPRESSION) }.toByteArray()
 	}
 
 	test("what a hidden stream of objects holds is told in an encrypted document too") {

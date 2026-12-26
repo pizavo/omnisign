@@ -64,6 +64,12 @@ class ObjectMeterTest : FunSpec({
 		ObjectMeter(Long.MAX_VALUE).apply { addStream(1_000, copies = 3) }.counted shouldBe 6_144 + 3_000
 	}
 
+	test("a stream in the file counts for its data only when they are decrypted") {
+		mapOf(false to 150L, true to 150L + 4_096 + 1_000).forEach { (isDecrypted, size) ->
+			ObjectMeter(Long.MAX_VALUE).apply { addStream(1_000, isDecrypted) }.counted shouldBe size
+		}
+	}
+
 	test("a name counts for its bytes and a bit more") {
 		ObjectMeter(Long.MAX_VALUE).apply { addName(COSName.getPDFName("Ten.bytes!")) }.counted shouldBe 140 + 10
 	}

@@ -4,6 +4,7 @@ import org.apache.pdfbox.cos.COSBase
 import org.apache.pdfbox.cos.COSDictionary
 import org.apache.pdfbox.cos.COSName
 import org.apache.pdfbox.cos.COSObjectKey
+import org.apache.pdfbox.cos.COSStream
 import org.apache.pdfbox.pdfparser.PDFObjectStreamParser
 import org.apache.pdfbox.pdfparser.PDFParser
 import org.apache.pdfbox.pdfparser.XrefTrailerResolver
@@ -109,14 +110,25 @@ internal class RepairedDocumentParser(private val pdf: ByteArray, private val un
 
 	override fun parseCOSName(): COSName? = super.parseCOSName().also { name -> name?.let { meter?.addName(it) } }
 
+	/** Count the stream with [dictionary] before PDFBox decrypts it, as the document keeps the data from then on. */
+	override fun parseCOSStream(dictionary: COSDictionary): COSStream =
+		super.parseCOSStream(dictionary).also { meter?.addDataOf(it) }
+
+	/** Count what [stream] takes besides its dictionary. */
+	private fun ObjectMeter.addDataOf(stream: COSStream) =
+		addStream(stream.length, isDecrypted = securityHandler != null)
+
 	/**
-	 * The numbers of the objects in the stream that begins with [beginning], or none if it cannot be read. They are
-	 * dropped before those of the next stream are read, so those of each stream may take as much as all objects.
+	 * The numbers of the objects in the stream that begins with [beginning], or none if it cannot be read. Stream and
+	 * numbers are dropped before the next stream is read, so each stream may take as much as all objects.
 	 */
 	private fun numbersPackedAt(beginning: ObjectBeginning): Set<Long> = try {
 		source.seek(beginning.end.toLong())
-		(parseDirObject() as? COSDictionary)?.let(::parseCOSStream)?.use { stream ->
-			UnpackingBudget.current?.countAlone { it.addPacked(stream) }
+		(parseDirObject() as? COSDictionary)?.let { super.parseCOSStream(it) }?.use { stream ->
+			UnpackingBudget.current?.countAlone {
+				it.addPacked(stream)
+				it.addDataOf(stream)
+			}
 			securityHandler?.decryptStream(stream, beginning.number, beginning.generation.toLong())
 			PDFObjectStreamParser(stream, document).readObjectNumbers().keys
 		}.orEmpty()
