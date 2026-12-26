@@ -301,10 +301,16 @@ class UnkeptRenewalTest : FunSpec({
 	}
 
 	test("an archive timestamp whose certificate ends within days waits for no data") {
-		renewal.of(later(age = 0, document = lab.stamped(withData, brief, age = 1)), server) {
-			publish(signers, isThere = false)
-			isRenewed(asks = 1).any { "evocation data" in it } shouldBe true
-			archived(file.readBytes()) shouldContainExactlyInAnyOrder listOf("A First", "B Second", "H Hidden")
+		val sealed = lab.stamped(withData, brief, age = 1)
+		listOf(
+			Triple(later(age = 0, document = sealed), 1, listOf("A First", "B Second", "H Hidden")),
+			Triple(lab.signed(second, document = sealed), 2, listOf("A First", "B Second")),
+		).forEach { (document, asks, all) ->
+			renewal.of(document, server) {
+				publish(signers, isThere = false)
+				isRenewed(asks).any { "evocation data" in it } shouldBe true
+				archived(file.readBytes()) shouldContainExactlyInAnyOrder all
+			}
 		}
 	}
 

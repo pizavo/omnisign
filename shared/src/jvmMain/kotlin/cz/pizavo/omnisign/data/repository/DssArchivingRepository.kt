@@ -441,17 +441,17 @@ class DssArchivingRepository(
 		}
 
 		/**
-		 * The certificates behind the timestamps that nothing but the archive timestamp added last covers, apart from
-		 * those that protect none but [broken] signatures.
+		 * The certificates behind the timestamps of the original document that no other in it covers, apart from those
+		 * that protect none but [broken] signatures.
 		 */
 		private val uncoveredBefore: List<CertificateWrapper?>
-			get() {
-				val timestamps = finished?.timestampList.orEmpty()
-				val addedLast = relevantTimestamps(timestamps).map { it.id }
-				return relevantTimestamps(timestamps.filter { it.id !in addedLast })
-					.filter { timestamp -> timestamp.timestampedSignatures.any { it.id !in broken } }
-					.map { it.signingCertificate }
-			}
+			get() = relevantTimestamps(finished?.timestampList.orEmpty().filterNot(::isAdded))
+				.filter { timestamp -> timestamp.timestampedSignatures.any { it.id !in broken } }
+				.map { it.signingCertificate }
+
+		/** Whether the extension added [timestamp]: what it covers ends behind the [input], which stays as it was. */
+		private fun isAdded(timestamp: TimestampWrapper): Boolean =
+			timestamp.pdfRevision?.signatureByteRange.orEmpty().takeLast(2).sumOf { it.toLong() } > input.size
 
 		/**
 		 * Whether the certificate of a signer or of a timestamp server in the document [ends soon][endSoon], so that a

@@ -288,12 +288,12 @@ data. It keeps a seal or a re-timestamp that could not collect fresh revocation 
 archive timestamp still carries the document's proof forward. The exception is
 `ArchivingResult.hidesMissingData`: the step brought a signature up to B-LT or higher while data that
 can still be had is missing for a certificate it uses, or for one that no signature is known to use. No
-later run would look for that data. Once the certificate behind a timestamp that no other covers ends
-within a week, the renewal waits no longer, since what that timestamp protects would be lost for good.
-What is missing for a signature that stays below B-LT is no reason to leave the original, as the next run
-looks at that one again. Data missing only for the certificates of a signature that was at B-LTA before is
-no reason either, and counts as `missingDataUnobtainable`: its archive timestamp sealed what there is,
-and no run looks for more.
+later run would look for that data. Once the certificate behind a timestamp of the original that no other
+in it covers ends within a week, the renewal waits no longer, since what that timestamp protects would be
+lost for good. What is missing for a signature that stays below B-LT is no reason to leave the original,
+as the next run looks at that one again. Data missing only for the certificates of a signature that was at
+B-LTA before is no reason either, and counts as `missingDataUnobtainable`: its archive timestamp sealed
+what there is, and no run looks for more.
 
 DSS looks for data about the certificate of an OCSP responder too. That certificate counts as used by the
 signatures that its answers in the document are for. When DSS finds no data about the responder, it
