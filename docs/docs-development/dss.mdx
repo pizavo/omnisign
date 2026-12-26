@@ -106,6 +106,7 @@ not cosmetic — they barely overlap:
 | `alertOnInvalidSignature` | aborts, unless the signature was broken before | aborts, unless the signature was broken before | not used |
 | `alertOnExpiredCertificate` | DSS default (aborts) | DSS default (aborts) | suppressed |
 | `alertOnNotYetValidCertificate` | DSS default (aborts) | DSS default (aborts) | suppressed |
+| `augmentationAlertOnSignatureWithoutCertificates` | aborts, unless the signature was broken before | aborts, unless the signature was broken before | not used |
 | `augmentationAlertOnHigherSignatureLevel` | aborts for an evidence record only | aborts for an evidence record only | not used |
 
 Signing and extension share a body (`buildSigningCertificateVerifier` and
@@ -136,23 +137,39 @@ would cost the sound signatures beside it their timestamp. Both repositories the
 signatures the document holds first, with `readHeldSignatures`, which verifies them without looking
 anything up. Then `passOver` puts a `BrokenSignatureAlert` with the DSS identifiers of the broken ones
 in the place of the alerts that throw for a signature: the one above, those on certificates that have
-expired or are not yet valid, and that on a self-signed certificate. The alert lets pass what concerns
-those signatures alone and throws for any other, above all for the one that is being made. A warning
-names each signer (`brokenSignatureWarnings`), and the levels of a result are read `besides` the broken
-signatures. Signing at B-B and B-T asks DSS nothing about the earlier signatures, so there
-`readCreatedSignature`, which reads the finished document in any case, finds the broken ones for the
-warning. An extension of a document whose signatures are all broken ends with
+expired or are not yet valid, and those on a self-signed certificate and on a missing one. The alert
+lets pass what concerns those signatures alone and throws for any other, above all for the one that is
+being made. A warning names each signer (`brokenSignatureWarnings`), and the levels of a result are read
+`besides` the broken signatures. Signing at B-B and B-T asks DSS nothing about the earlier signatures,
+so there `readCreatedSignature`, which reads the finished document in any case, finds the broken ones
+for the warning. An extension of a document whose signatures are all broken ends with
 `ArchivingError.SignaturesBroken`, and signing at B-LT or higher over a signature whose certificate
 expired without a timestamp ends with `SigningError.EarlierCertificateExpired`, both before the token
 or the timestamp server is asked.
 
-A document can also forbid new signatures, by a certification, by the lock of an earlier signature or by
-the permissions of its encryption. DSS checks this as it prepares a signature, when the PIN has been
-given already. `DssSigningRepository` therefore has `SignatureRestrictionChecker`, which DSS asks as
-well, look at the document before any key is looked up, and refuses one that needs a password there too.
-It reads the document once more for this only when its `DocumentOutline` says that it may forbid a
-signature. An extension needs no such check: DSS goes by the permissions alone there, and before it asks
-for a timestamp.
+A signature whose signing certificate is missing counts as broken too, as nobody can verify it. DSS
+looks for that certificate in the signature and in the validation data of the document
+(`AdvancedSignature.isBroken`), so a signature whose certificate is only there is like any other. For
+one without a certificate DSS throws before it asks any alert, unless the parameters of the operation
+have `generateTBSWithoutCertificate` set. Then it passes over such signatures, so a second `passOver`
+sets it where a signature is broken. It means nothing for the signature that is made, whose certificate
+is known. The warning is `WARNING_SIGNATURE_UNVERIFIABLE` then, as there is no signer to name. Signing,
+extending, renewing and the renewal check share this rule. A validation keeps its own words for such a
+signature.
+
+DSS cannot always read the level of such a signature once the document has validation data, which
+belongs to the others then. It asks whether that data is complete for this one too, and throws
+`No signing certificate found` when it knows no certificate at all, from the signature or a timestamp
+over it, that the data could be for. The last of those timestamps does not count once it covers another
+one. That would end the validation of the whole document. DSS hands a signature the data in two ways,
+so OmniSign takes it away in two places: `withoutDataOfUnknownSigners` from the revisions, and
+`forgetDataOfUnknownSigners` from the signatures made of them. The second runs in
+`WorkCheckingPdfSignatureService` for a validation, and where OmniSign reads levels itself. An extension
+reads them inside DSS, before it adds anything, so the services that sign and extend get a
+`SignatureHidingPdfObjectFactory`, which hides such a signature from DSS once validation data follows
+it. A program that uses DSS without all this cannot validate a document at B-LT that holds such a
+signature. At B-LTA it can: before the document gets any data, DSS still sees the signature and covers
+it with a timestamp of its own.
 
 All of this goes by the identifier of a signature, which DSS makes of the names of its fields, the
 signing time and the certificate it claims, and its value. Anyone can add a second field of the same
@@ -163,6 +180,14 @@ first of them in its diagnostic data. As soon as DSS has read the revisions of a
 (`withCopiesRenamed`), and does the same for document timestamps. Validation shows a signature and
 its copy as two for that reason, and the default policy fails both as duplicates, as it does for a
 copy in a field of another name.
+
+A document can also forbid new signatures, by a certification, by the lock of an earlier signature or by
+the permissions of its encryption. DSS checks this as it prepares a signature, when the PIN has been
+given already. `DssSigningRepository` therefore has `SignatureRestrictionChecker`, which DSS asks as
+well, look at the document before any key is looked up, and refuses one that needs a password there too.
+It reads the document once more for this only when its `DocumentOutline` says that it may forbid a
+signature. An extension needs no such check: DSS goes by the permissions alone there, and before it asks
+for a timestamp.
 
 A signature whose certificate has expired stops DSS too, unless a timestamp it accepts shows that the
 signature existed before. Whether it accepts one takes the revocation data of the timestamp server, so

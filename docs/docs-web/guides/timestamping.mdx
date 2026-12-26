@@ -61,10 +61,11 @@ more timestamp without revocation data would take the archived signature back to
 says that a signature would lose its long-term validation data, and nothing is changed. Extend the
 document again once revocation data can be obtained.
 
-A signature that does not verify, because the document was changed after it was made for example,
-does not keep the others from theirs: the document is extended for them, and a warning with the
-result names the signer. When no signature verifies, the dialog says so and nothing is changed: have
-an unchanged copy of the document signed again.
+A signature that does not verify, because the document was changed after it was made for example, or
+because its signing certificate is missing, does not keep the others from theirs: the document is
+extended for them, and a warning with the result says so and names the signer if it is known. When no
+signature verifies, the dialog says so and nothing is changed: have an unchanged copy of the document
+signed again.
 
 There is no **Add to renewal job** checkbox — renewal jobs scan a local filesystem, which a browser
 does not have. Schedule automatic renewal from the

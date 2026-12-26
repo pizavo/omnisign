@@ -520,8 +520,9 @@ paths:
 
         A signature that does not verify, because the document or the signature was changed after it
         was made, does not keep the others from the extension: a warning names its signer, and
-        `newLevel` is the level of the others. A document none of whose signatures verifies is refused
-        with `422 SIGNATURES_BROKEN`.
+        `newLevel` is the level of the others. The same goes for one whose signing certificate is
+        missing from the document, whose warning names no signer. A document none of whose signatures
+        verifies is refused with `422 SIGNATURES_BROKEN`.
 
         The TSA is always the server's configured one — clients cannot supply TSA credentials. Every
         target needs it, `PADES_BASELINE_LT` included.
@@ -625,7 +626,7 @@ paths:
                 longTermDataLost:
                   value: { error: LONG_TERM_DATA_LOST, message: "The document was not extended to B-T, because a signature in it that has long-term validation data would lose it: the new timestamp calls for revocation data that an extension to B-T does not add. Extend the document to B-LT or B-LTA instead" }
                 signaturesBroken:
-                  value: { error: SIGNATURES_BROKEN, message: "The document was not extended, because none of its signatures verifies: the document or the signatures were changed after they were made. A timestamp would prove nothing for them. Have an unchanged copy of the document signed again", details: "Jane Doe" }
+                  value: { error: SIGNATURES_BROKEN, message: "The document was not extended, because none of its signatures verifies: the document or the signatures were changed after they were made, or their signing certificates are missing. A timestamp would prove nothing for them. Have an unchanged copy of the document signed again", details: "Jane Doe" }
                 documentTooCostly:
                   value: { error: DOCUMENT_TOO_COSTLY, message: "The document takes too much computing time to check", details: "It takes more than 1m of computing time to check this document." }
         '429':
@@ -1766,7 +1767,9 @@ components:
             `WARNING_LEVEL_REVOCATION_DATA_MISSING`, `WARNING_LEVEL_CHAIN_UNTRUSTED`,
             `WARNING_LEVEL_ISSUER_MISSING`, `WARNING_LEVEL_TIMESTAMP_MISSING` or
             `WARNING_LEVEL_UNCONFIRMED`. One with the key `WARNING_SIGNATURE_BROKEN` names the signer of a
-            signature the document already carried that does not verify.
+            signature the document already carried that does not verify, and one with the key
+            `WARNING_SIGNATURE_UNVERIFIABLE` tells of one that nobody can verify, as its signing
+            certificate is missing from the document.
           items:
             $ref: '#/components/schemas/AnnotatedWarning'
         hasRevocationWarnings:

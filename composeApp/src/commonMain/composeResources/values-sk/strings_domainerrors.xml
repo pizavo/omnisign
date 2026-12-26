@@ -2,7 +2,7 @@
 	<string name="err_archiving_target_level_not_higher">Nie je možné rozšíriť na B-B: cieľová úroveň musí byť vyššia ako aktuálna úroveň</string>
 	<string name="err_archiving_signatures_above_target">Všetky podpisy v dokumente už majú vyššiu než požadovanú úroveň, takže nie je čo rozšíriť</string>
 	<string name="err_archiving_long_term_data_lost">Dokument nebol rozšírený na B-T, pretože podpis, ktorý v ňom už má údaje na dlhodobé overovanie platnosti, by o ne prišiel: nová časová pečiatka vyžaduje údaje o zrušení, ktoré rozšírenie na B-T nepridáva. Rozšírte dokument na B-LT alebo B-LTA</string>
-	<string name="err_archiving_signatures_broken">Dokument nebol rozšírený, pretože žiadny z jeho podpisov nemožno overiť: dokument alebo podpisy boli po podpísaní zmenené. Časová pečiatka by pri nich nič nepreukázala. Nechajte znova podpísať nezmenenú kópiu dokumentu</string>
+	<string name="err_archiving_signatures_broken">Dokument nebol rozšírený, pretože žiadny z jeho podpisov nemožno overiť: dokument alebo podpisy boli po podpísaní zmenené alebo k nim chýbajú podpisové certifikáty. Časová pečiatka by pri nich nič nepreukázala. Nechajte znova podpísať nezmenenú kópiu dokumentu</string>
 	<string name="err_archiving_tsa_required">Na rozšírenie na %1$s musí byť nakonfigurovaný server časovej pečiatky</string>
 	<string name="err_archiving_pdf_encrypted">Súbor PDF je šifrovaný alebo chránený heslom a nie je možné ho rozšíriť</string>
 	<string name="err_archiving_malformed_pdf">Súbor nie je platný PDF alebo sa ho nepodarilo analyzovať</string>

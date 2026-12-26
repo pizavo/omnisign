@@ -82,6 +82,7 @@ class WorkCheckingPdfSignatureService(
 		signatures: List<AdvancedSignature>,
 		pwd: CharArray?,
 	) {
+		signatures.forgetDataOfUnknownSigners()
 		super.analyzePdfModifications(document, signatures, pwd)
 		signatures.forEach { tell(document, it.id, (it as PAdESSignature).pdfRevision, pwd) }
 		tell(document, signatures.flatMap { it.documentTimestamps }, pwd)
@@ -145,11 +146,12 @@ class WorkCheckingPdfSignatureService(
 	}
 
 	/**
-	 * The revisions of [document], with each signature told apart from any copy of it ([withCopiesRenamed]), unless what
-	 * DSS does with them next takes too long (see [RevisionWorkCheck]).
+	 * The revisions of [document], with each signature told apart from any copy of it ([withCopiesRenamed]) and no
+	 * validation data for one that nobody can verify ([withoutDataOfUnknownSigners]), unless what DSS does with them
+	 * next takes too long (see [RevisionWorkCheck]).
 	 */
 	override fun getRevisions(document: DSSDocument, pwd: CharArray?): List<PdfRevision> =
-		super.getRevisions(document, pwd).withCopiesRenamed().also { revisions ->
+		super.getRevisions(document, pwd).withCopiesRenamed().withoutDataOfUnknownSigners().also { revisions ->
 			DocumentWork.current()?.let { RevisionWorkCheck(it).check(revisions) }
 		}
 }

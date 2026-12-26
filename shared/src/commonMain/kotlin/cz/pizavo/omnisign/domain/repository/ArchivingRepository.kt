@@ -32,7 +32,7 @@ interface ArchivingRepository {
 	 * [cz.pizavo.omnisign.domain.model.error.ArchivingError.LongTermDataLost].
 	 *
 	 * A signature that does not verify gains nothing by an extension, but it does not keep the others from theirs:
-	 * a warning names it, and the result speaks of the others alone. A document none of whose signatures verifies is
+	 * a warning tells of it, and the result speaks of the others alone. A document none of whose signatures verifies is
 	 * refused with a [cz.pizavo.omnisign.domain.model.error.ArchivingError.SignaturesBroken].
 	 *
 	 * A TSA endpoint must be configured in [ArchivingParameters.resolvedConfig] for any

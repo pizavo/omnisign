@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.data.repository
 import eu.europa.esig.dss.alert.SilentOnStatusAlert
 import eu.europa.esig.dss.alert.exception.AlertException
 import eu.europa.esig.dss.alert.status.MessageStatus
+import eu.europa.esig.dss.pades.PAdESSignatureParameters
 import eu.europa.esig.dss.spi.signature.AdvancedSignature
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
 import eu.europa.esig.dss.spi.validation.status.SignatureStatus
@@ -10,6 +11,7 @@ import io.kotest.assertions.throwables.shouldNotThrowAny
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.kotest.matchers.types.shouldBeSameInstanceAs
@@ -56,6 +58,7 @@ class BrokenSignatureAlertTest : FunSpec({
 			verifier.alertOnExpiredCertificate,
 			verifier.alertOnNotYetValidCertificate,
 			verifier.augmentationAlertOnSelfSignedCertificateChains,
+			verifier.augmentationAlertOnSignatureWithoutCertificates,
 		).forEach { alert ->
 			alert.shouldBeInstanceOf<BrokenSignatureAlert>()
 			shouldNotThrowAny { alert.alert(complaintAbout("S-1")) }
@@ -69,6 +72,7 @@ class BrokenSignatureAlertTest : FunSpec({
 			alertOnExpiredCertificate = null
 			alertOnNotYetValidCertificate = null
 			augmentationAlertOnSelfSignedCertificateChains = null
+			augmentationAlertOnSignatureWithoutCertificates = null
 			passOver(setOf("S-1"))
 		}
 		val own = SilentOnStatusAlert()
@@ -81,6 +85,13 @@ class BrokenSignatureAlertTest : FunSpec({
 		lenient.alertOnExpiredCertificate.shouldBeNull()
 		lenient.alertOnNotYetValidCertificate.shouldBeNull()
 		lenient.augmentationAlertOnSelfSignedCertificateChains.shouldBeNull()
+		lenient.augmentationAlertOnSignatureWithoutCertificates.shouldBeNull()
 		strict.alertOnInvalidSignature shouldBeSameInstanceAs own
+	}
+
+	test("the parameters of an operation let a certificate be missing only where a signature is broken") {
+		listOf(setOf("S-1") to true, emptySet<String>() to false).forEach { (broken, lets) ->
+			PAdESSignatureParameters().apply { passOver(broken) }.isGenerateTBSWithoutCertificate shouldBe lets
+		}
 	}
 })

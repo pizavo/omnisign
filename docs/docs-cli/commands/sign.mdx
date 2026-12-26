@@ -107,7 +107,8 @@ the check is skipped along with every other revocation lookup.
 **An earlier signature does not verify**, because the document or the signature was changed after it
 was made. It does not stop the new one, at any level, but a warning names its signer. Validation calls
 the whole document invalid because of it, and nothing that is added changes that, so sign an unchanged
-copy of the document if you can get one.
+copy of the document if you can get one. The same goes for a signature whose signing certificate is
+missing from the document, which nobody can verify: the warning says so, as it has no signer to name.
 
 **The certificate of an earlier signature has expired, and no timestamp proves that the signature was
 made before.** At B-LT and B-LTA, `sign` brings the signatures the document already holds up to the

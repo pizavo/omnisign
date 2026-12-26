@@ -107,8 +107,7 @@ class DssWarningSanitizer {
 		val buckets = mutableMapOf<WarningCategory, MutableMap<String, Instant?>>()
 		val unmatched = mutableListOf<String>()
 		val issuerNotFound = mutableSetOf<String>()
-		val saysWhatIsBroken = ownWarnings
-			.any { it is LocalizableText.Keyed && it.key == MessageKey.WARNING_SIGNATURE_BROKEN }
+		val saysWhatIsBroken = ownWarnings.any { it.isAboutBrokenSignature() }
 		val notRefreshed = certificatesNotRefreshed(rawWarnings, embeddedFor intersect staleFor, obtainedFor)
 
 		for ((category, ids) in findings) {

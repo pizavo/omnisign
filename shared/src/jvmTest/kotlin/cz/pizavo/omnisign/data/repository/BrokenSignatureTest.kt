@@ -30,6 +30,8 @@ import cz.pizavo.omnisign.domain.model.validation.ValidationIndication
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.usecase.RenewBatchUseCase
 import cz.pizavo.omnisign.e2e.TestPki
+import eu.europa.esig.dss.model.InMemoryDocument
+import eu.europa.esig.dss.pades.validation.PDFDocumentValidator
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
@@ -40,9 +42,10 @@ import io.kotest.inspectors.forAll
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.every
@@ -50,7 +53,13 @@ import io.mockk.mockkStatic
 import io.mockk.spyk
 import io.mockk.unmockkStatic
 import io.mockk.verify
+import org.apache.pdfbox.Loader
+import org.apache.pdfbox.cos.COSArray
+import org.apache.pdfbox.cos.COSDictionary
+import org.apache.pdfbox.cos.COSName
+import org.bouncycastle.cert.ocsp.CertificateStatus
 import org.bouncycastle.cms.CMSSignedData
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Date
 import kotlin.time.Duration.Companion.minutes
@@ -60,8 +69,9 @@ import kotlin.time.Duration.Companion.minutes
  * more, or one whose certificate expired before a timestamp covered it.
  *
  * DSS covers every signature of a document or none, and stops at the first that is broken, once the key was used and a
- * timestamp spent. A broken signature gains nothing by the operation, but it must not cost the others theirs. The
- * signature an operation makes itself still has to pass every check.
+ * timestamp spent. A broken signature gains nothing by the operation, but it must not cost the others theirs. Neither
+ * must one that nobody can verify, as its signing certificate is missing. The signature an operation makes itself still
+ * has to pass every check.
  */
 class BrokenSignatureTest : FunSpec({
 
@@ -149,6 +159,8 @@ class BrokenSignatureTest : FunSpec({
 		hex.replace(last, last.dropLast(2) + if (last.endsWith("00")) "01" else "00").hexToByteArray()
 	}
 
+	val unverifiable = LocalizableText.of(MessageKey.WARNING_SIGNATURE_UNVERIFIABLE)
+
 	/** A document that [signer] signed, that was changed since. */
 	suspend fun changedSince(signer: TestPki.Leaf = first): ByteArray =
 		scene.plainPdf().signedBy(signer, under = lenient).changed()
@@ -159,6 +171,16 @@ class BrokenSignatureTest : FunSpec({
 		"was changed itself" to { scene.plainPdf().signedBy(first).withChangedSignature() },
 		"is broken and no PAdES one" to { pdfSignedAsPkcs7(first, scene.signerCa, scene.plainPdf()).changed() },
 	)
+
+	/** This document, which has no validation data, with an update that adds some, with [content] as its one [entry]. */
+	fun ByteArray.withValidationData(entry: String, content: ByteArray): ByteArray = Loader.loadPDF(this).use { pdf ->
+		val stream = pdf.document.createCOSStream()
+		stream.createOutputStream().use { it.write(content) }
+		val data = COSDictionary().apply { setItem(COSName.getPDFName(entry), COSArray().apply { add(stream) }) }
+		val catalog = pdf.documentCatalog.cosObject.apply { setItem(COSName.getPDFName("DSS"), data) }
+		listOf(stream, data, catalog).forEach { it.isNeedToBeUpdated = true }
+		ByteArrayOutputStream().also { pdf.saveIncremental(it) }.toByteArray()
+	}
 
 	/** What validation says of each signature of [document], by the name of its signer. */
 	suspend fun verdicts(document: ByteArray): Map<String, SignatureValidationResult> =
@@ -177,6 +199,11 @@ class BrokenSignatureTest : FunSpec({
 		withClue(verdict.errors) { verdict.indication shouldBe ValidationIndication.TOTAL_PASSED }
 		verdict.signatureLevel shouldBe level.name.replace("PADES_", "PAdES_").replace('_', '-')
 	}
+
+	/** The signers that DSS names in [document] without anything that OmniSign adds to it. */
+	fun signersToDss(document: ByteArray): List<String?> = PDFDocumentValidator(InMemoryDocument(document))
+		.apply { setCertificateVerifier(CommonCertificateVerifier()) }
+		.validateDocument().simpleReport.let { report -> report.signatureIdList.map { report.getSignedBy(it) } }
 
 	/** The signers that these warnings say are broken. */
 	fun List<AnnotatedWarning>.brokenSigners(): List<String> =
@@ -228,6 +255,108 @@ class BrokenSignatureTest : FunSpec({
 				checkValid(result.outputBytes, "B Second", level)
 			}
 		}
+	}
+
+	SignatureLevel.entries.forEach { made ->
+		test("signatures without a certificate cost one at ${made.name} no extension, and one warning tells of them") {
+			val document = scene.plainPdf().signedBy(first).withoutCertificates().signedBy(first).withoutCertificates()
+				.signedBy(second, made)
+			val alone = scene.plainPdf().signedBy(second, made)
+
+			listOf(PADES_BASELINE_T, PADES_BASELINE_LT, PADES_BASELINE_LTA).filter { it >= made }.forAll { level ->
+				val result = extend(document, level).shouldBeRight()
+				val expected = extend(alone, level).shouldBeRight()
+
+				result.achievedLevel shouldBe expected.achievedLevel
+				result.revocationDataMissing shouldBe expected.revocationDataMissing
+				result.annotatedWarnings.told().filter { it.isAboutBrokenSignature() } shouldBe listOf(unverifiable)
+				checkValid(result.outputBytes, "B Second", expected.achievedLevel.shouldNotBeNull())
+				verdicts(result.outputBytes).filterValues { it.indication == ValidationIndication.TOTAL_PASSED }.keys
+					.shouldContainExactly("B Second")
+				if (level == PADES_BASELINE_LTA) signersToDss(result.outputBytes) shouldContain "B Second"
+			}
+			assess(document).let { it.copy(lostSignatures = emptyList()) } shouldBe assess(alone)
+		}
+	}
+
+	test("signing goes on after a signature without a certificate, at every level, and says that it has none") {
+		val document = scene.plainPdf().signedBy(first).withoutCertificates()
+		SignatureLevel.entries.forAll { level ->
+			val result = trySigning(document, second, level).shouldBeRight()
+
+			result.signatureLevel shouldBe level.name
+			result.annotatedWarnings.told().filter { it.isAboutBrokenSignature() } shouldBe listOf(unverifiable)
+			checkValid(result.outputBytes, "B Second", level)
+			val alone = scene.plainPdf().signedBy(second, level)
+			SignatureLevel.entries.forAll { next ->
+				trySigning(result.outputBytes, first, next).shouldBeRight().signatureLevel shouldBe
+					trySigning(alone, first, next).shouldBeRight().signatureLevel
+			}
+		}
+	}
+
+	test("a signature without a certificate costs nothing beside validation data that no timestamp covers either") {
+		val issuer = scene.unpublishedAuthority
+		val issued = Date(scene.crlsIssued.toEpochMilliseconds())
+		val until = issuer.certificate.notAfter
+		val authority = TestPki(issuer.certificate, issuer.privateKey)
+		val crl = authority.buildCrl(issued, until).encoded
+		val ocsp = authority
+			.buildOcspResponse(unanswered.certificate, CertificateStatus.GOOD, issued, until, issuer)
+		val bare = scene.plainPdf().signedBy(first).withoutCertificates()
+		val document = bare.withValidationData("CRLs", crl)
+
+		listOf(document, bare.withValidationData("OCSPs", ocsp)).forAll {
+			readHeldSignatures(it, CommonCertificateVerifier(), scene.factory.buildPdfObjectFactory())
+				.map { held -> held.hasCertificate to held.isBroken } shouldBe listOf(false to true)
+		}
+		SignatureLevel.entries.forAll { level ->
+			val signed = trySigning(document, second, level).shouldBeRight()
+
+			signed.signatureLevel shouldBe level.name
+			signed.annotatedWarnings.told().filter { it.isAboutBrokenSignature() } shouldBe listOf(unverifiable)
+			checkValid(signed.outputBytes, "B Second", level)
+		}
+		listOf(
+			document.signedBy(second),
+			document.signedBy(second, PADES_BASELINE_T),
+			bare.signedBy(second, PADES_BASELINE_T).withValidationData("CRLs", crl),
+		).forAll { signedTwice ->
+			listOf(PADES_BASELINE_T, PADES_BASELINE_LT, PADES_BASELINE_LTA).forAll { level ->
+				val extended = extend(signedTwice, level).shouldBeRight()
+
+				extended.achievedLevel shouldBe level
+				extended.annotatedWarnings.told().filter { it.isAboutBrokenSignature() } shouldBe listOf(unverifiable)
+				checkValid(extended.outputBytes, "B Second", level)
+			}
+			val file = fileWith(signedTwice)
+			renewalOf(file)().shouldNotBeNull().let { listOf(it.renewed, it.errors, it.unrecoverable) } shouldBe
+				listOf(1, 0, 0)
+			checkValid(file.readBytes(), "B Second", PADES_BASELINE_LTA)
+		}
+	}
+
+	test("a signature whose certificate only the validation data has is no broken one") {
+		val whole = scene.plainPdf().signedBy(first)
+		val document = whole.withoutCertificates().withValidationData("Certs", first.certificate.encoded)
+		val file = fileWith(document)
+
+		readHeldSignatures(document, CommonCertificateVerifier(), scene.factory.buildPdfObjectFactory())
+			.map { Triple(it.signer, it.hasCertificate, it.isBroken) } shouldBe listOf(Triple("A First", true, false))
+		listOf(PADES_BASELINE_T, PADES_BASELINE_LT, PADES_BASELINE_LTA).forAll { level ->
+			val extended = extend(document, level).shouldBeRight()
+			val signed = trySigning(document, second, level).shouldBeRight()
+
+			extended.newSignatureLevel shouldBe level.name
+			signed.signatureLevel shouldBe level.name
+			(extended.annotatedWarnings + signed.annotatedWarnings).told().filter { it.isAboutBrokenSignature() }
+				.shouldBeEmpty()
+			verdicts(extended.outputBytes).getValue("A First").indication shouldBe ValidationIndication.TOTAL_PASSED
+		}
+		assess(document) shouldBe assess(whole)
+		renewalOf(file)().shouldNotBeNull().let { listOf(it.renewed, it.errors, it.unrecoverable) } shouldBe
+			listOf(1, 0, 0)
+		verdicts(file.readBytes()).getValue("A First").indication shouldBe ValidationIndication.TOTAL_PASSED
 	}
 
 	test("a warning names each signer of a broken signature once, and none of a sound one") {
@@ -336,6 +465,28 @@ class BrokenSignatureTest : FunSpec({
 		}
 	}
 
+	test("a document whose only signature has no certificate is left alone, and a renewal says so once") {
+		val document = scene.plainPdf().signedBy(first).withoutCertificates()
+		val file = fileWith(document)
+		val run = renewalOf(file)
+
+		spentIn {
+			listOf(PADES_BASELINE_T, PADES_BASELINE_LT, PADES_BASELINE_LTA).forAll { level ->
+				val error = extend(document, level).shouldBeLeft()
+
+				error.shouldBeInstanceOf<ArchivingError.SignaturesBroken>()
+				error.message shouldContain "or their signing certificates are missing"
+			}
+			val results = List(2) { run().shouldNotBeNull() }
+
+			results.forAll { listOf(it.renewed, it.errors, it.unrecoverable) shouldBe listOf(0, 0, 1) }
+			results.map { it.jobs.single().newlyUnrecoverable } shouldBe listOf(1, 0)
+			results.first().jobs.single().files.single().message.shouldNotBeNull() shouldContain
+				"or their signing certificates are missing"
+		} shouldBe (0 to 0)
+		file.readBytes() shouldBe document
+	}
+
 	test("the refusal names the signers without the control characters in their names") {
 		val document = changedSince(scene.signer("A \u001B[2K First"))
 
@@ -350,10 +501,12 @@ class BrokenSignatureTest : FunSpec({
 	}
 
 	test("the signature that is made has to pass every check beside a broken one") {
-		val refused = trySigning(changedSince(), expired, PADES_BASELINE_LTA).shouldBeLeft()
+		listOf(changedSince(), scene.plainPdf().signedBy(first).withoutCertificates()).forAll { document ->
+			val refused = trySigning(document, expired, PADES_BASELINE_LTA).shouldBeLeft()
 
-		refused.shouldBeInstanceOf<SigningError.ExpiredCertificate>()
-		refused.message shouldContain "A Expired"
+			refused.shouldBeInstanceOf<SigningError.ExpiredCertificate>()
+			refused.message shouldContain "A Expired"
+		}
 	}
 
 	test("an earlier signature that no timestamp proves in time stops B-LT and B-LTA before the PIN") {
@@ -440,13 +593,38 @@ class BrokenSignatureTest : FunSpec({
 		}
 	}
 
-	test("a renewal still finds the data that keeps a signature beside a broken one") {
-		val broken = scene.plainPdf().signedBy(first, PADES_BASELINE_T).changed()
-		val (beside, alone) = listOf(broken, scene.plainPdf()).map { earlier ->
+	listOf(PADES_BASELINE_B, PADES_BASELINE_LT).forEach { made ->
+		test("a renewal archives a sound signature at ${made.name} beside one without a certificate, told of once") {
+			if (made == PADES_BASELINE_LT) scene.timestampTimes += scene.crlsIssued - 30.minutes
+			val file = fileWith(scene.plainPdf().signedBy(first).withoutCertificates().signedBy(second, made))
+			val run = renewalOf(file)
+			assess(file.readBytes()).lostSignatures.map { it.copy(id = "") } shouldBe
+				listOf(LostSignature("", null, null))
+
+			val renewed = run().shouldNotBeNull()
+			val bytes = file.readBytes()
+			val again = run().shouldNotBeNull()
+
+			listOf(renewed.renewed, renewed.errors, renewed.unrecoverable) shouldBe listOf(1, 0, 0)
+			renewed.jobs.single().files.single().warnings.filter { "verif" in it } shouldBe listOf(
+				"contract.pdf: a signature cannot be preserved, as nobody can verify it: its signing certificate is " +
+					"missing; the document is still renewed for its other signatures",
+			)
+			checkValid(bytes, "B Second", PADES_BASELINE_LTA)
+			listOf(again.renewed, again.errors, again.skipped) shouldBe listOf(0, 0, 1)
+			again.jobs.single().files.single().warnings.shouldBeEmpty()
+			file.readBytes() shouldBe bytes
+		}
+	}
+
+	test("a renewal still finds the data that keeps a signature beside a broken one or one without a certificate") {
+		val signed = scene.plainPdf().signedBy(first, PADES_BASELINE_T)
+		val earlier = listOf(scene.plainPdf(), signed.changed(), signed.withoutCertificates())
+		val (alone, broken, unnamed) = earlier.map {
 			scene.timestampTimes += scene.crlsIssued - 30.minutes
-			val document = earlier.signedBy(expired, PADES_BASELINE_T, lenient)
+			val document = it.signedBy(expired, PADES_BASELINE_T, lenient)
 			val file = fileWith(document)
-			val lost = assess(document).lostSignatures.map { it.signer }
+			val lost = assess(document).lostSignatures.map { signature -> signature.signer }
 
 			val renewed = renewalOf(file)().shouldNotBeNull()
 
@@ -454,10 +632,11 @@ class BrokenSignatureTest : FunSpec({
 			lost to verdicts(file.readBytes()).getValue("A Expired")
 		}
 
-		beside.first shouldBe listOf("A First")
-		alone.first.shouldBeEmpty()
-		beside.second.signatureLevel shouldBe "PAdES-BASELINE-LTA"
-		beside.second.let { it.indication to it.errors } shouldBe alone.second.let { it.indication to it.errors }
+		listOf(alone, broken, unnamed).map { it.first } shouldBe listOf(emptyList(), listOf("A First"), listOf(null))
+		listOf(broken, unnamed).map { it.second }.forAll { beside ->
+			beside.signatureLevel shouldBe "PAdES-BASELINE-LTA"
+			beside.let { it.indication to it.errors } shouldBe alone.second.let { it.indication to it.errors }
+		}
 	}
 
 	test("a renewal says once that no signature of a document verifies, and leaves the document alone") {
@@ -489,6 +668,8 @@ class BrokenSignatureTest : FunSpec({
 			.getDocumentTimestampInfo(archived.signedBy(first).withChangedSignature(), config).shouldBeRight()
 		beside.level shouldBe PADES_BASELINE_LTA
 		beside.ltMaterialUsable.shouldBeTrue()
+		inspector.getDocumentTimestampInfo(archived.signedBy(first).withoutCertificates(), config).shouldBeRight()
+			.let { it.level to it.ltMaterialUsable } shouldBe (PADES_BASELINE_LTA to true)
 		inspector.getDocumentTimestampInfo(archived.changed(), config).shouldBeRight().level shouldBe PADES_BASELINE_LTA
 		inspector.getDocumentTimestampInfo(changedSince(), config).shouldBeRight().level shouldBe PADES_BASELINE_B
 	}

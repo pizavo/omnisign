@@ -12,6 +12,7 @@ import cz.pizavo.omnisign.data.file.isSpecialFile
 import cz.pizavo.omnisign.data.file.moveOverRetrying
 import cz.pizavo.omnisign.data.file.replaceFileContentsIfUnchanged
 import cz.pizavo.omnisign.data.file.takeZoneIdentifierOf
+import cz.pizavo.omnisign.data.repository.isAboutBrokenSignature
 import cz.pizavo.omnisign.data.util.globRootAndTail
 import cz.pizavo.omnisign.data.util.isParseableGlob
 import cz.pizavo.omnisign.data.util.renewalGlobMatcher
@@ -43,8 +44,6 @@ import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
 import cz.pizavo.omnisign.domain.model.result.StalenessAlert
 import cz.pizavo.omnisign.domain.model.result.renewedTag
-import cz.pizavo.omnisign.domain.model.text.LocalizableText
-import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.domain.model.text.shownUrl
 import cz.pizavo.omnisign.domain.port.RenewalAlertSink
@@ -1429,6 +1428,9 @@ class RenewBatchUseCase(
     private fun lostWarning(path: String, signature: LostSignature): String {
         val signer = signature.signer?.let { "the signature of ${shownInReport(it)}" } ?: "a signature"
         val cause = when {
+            signature.isBroken && signature.signer == null ->
+                "cannot be preserved, as nobody can verify it: its signing certificate is missing"
+
             signature.isBroken ->
                 "cannot be preserved, as it does not verify: the document or the signature was changed after it was " +
                     "made"
@@ -1454,7 +1456,7 @@ class RenewBatchUseCase(
      */
     private fun warningsOf(result: ArchivingResult): List<String> =
         result.annotatedWarnings.map { it.summary }
-            .filterNot { it is LocalizableText.Keyed && it.key == MessageKey.WARNING_SIGNATURE_BROKEN }
+            .filterNot { it.isAboutBrokenSignature() }
             .map { it.english() }
 
     /**

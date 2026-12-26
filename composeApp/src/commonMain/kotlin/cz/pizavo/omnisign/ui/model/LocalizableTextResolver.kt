@@ -248,6 +248,7 @@ internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.WARNING_FRESH_REVOCATION_MISSING_GENERIC to Res.string.warning_fresh_revocation_missing_generic,
 	MessageKey.WARNING_CERTIFICATE_REVOKED to Res.string.warning_certificate_revoked,
 	MessageKey.WARNING_SIGNATURE_BROKEN to Res.string.warning_signature_broken,
+	MessageKey.WARNING_SIGNATURE_UNVERIFIABLE to Res.string.warning_signature_unverifiable,
 	MessageKey.WARNING_TIMESTAMP_BROKEN to Res.string.warning_timestamp_broken,
 	MessageKey.WARNING_TIMESTAMP_UNTRUSTED to Res.string.warning_timestamp_untrusted,
 	MessageKey.WARNING_CERTIFICATE_PARSE_ERROR to Res.string.warning_certificate_parse_error,

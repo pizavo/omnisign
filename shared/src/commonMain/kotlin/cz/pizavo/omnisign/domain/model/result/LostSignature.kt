@@ -13,7 +13,8 @@ import kotlin.time.Instant
  * nothing to preserve, as the signature does not verify ([isBroken]), whatever its level.
  *
  * @property id The identifier DSS gives the signature, which no extension of the document changes.
- * @property signer The name in the signing certificate, or `null` when it has none.
+ * @property signer The name in the signing certificate, or `null` when that certificate is not in the document. Nobody
+ *   can verify the signature then, and it [isBroken].
  * @property expiredAt When that certificate expired, or `null` when the signature is lost because it does not verify.
  * @property isUnproven Whether the signature is lost for the want of a timestamp that counts, not of revocation data
  *   for its own certificate. A timestamp counts only while the certificate of the server that made it can be checked,
@@ -26,6 +27,9 @@ data class LostSignature(
     val expiredAt: Instant?,
     val isUnproven: Boolean = false,
 ) {
-    /** Whether the signature is lost because it does not verify: it or the document was changed after it was made. */
+    /**
+     * Whether the signature is lost because it does not verify: it or the document was changed after it was made, or
+     * its signing certificate is missing.
+     */
     val isBroken: Boolean get() = expiredAt == null
 }

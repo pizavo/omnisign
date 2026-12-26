@@ -22,6 +22,7 @@ import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
 import cz.pizavo.omnisign.domain.model.result.RenewalCheckCacheEntry
 import cz.pizavo.omnisign.domain.model.result.RenewalNeed
+import cz.pizavo.omnisign.domain.model.result.RenewalReason
 import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.port.RenewalCheckCache
@@ -516,15 +517,15 @@ class DssArchivingRepositoryTest : FunSpec({
 		cache.get(pdf.absolutePath) shouldBe cachedNotNeeded(pdf, profile = "corp")
 	}
 
-	test("a document below B-LT whose signing certificate is unknown is not reported as one that can wait") {
+	test("a document whose only signature has no signing certificate is past help, and not one that can wait") {
 		coEvery { configRepository.getCurrentConfig() } returns AppConfig(global = GlobalConfig())
 		val trustStore = mockk<TrustStore>()
 		coEvery { trustStore.resolve(any()) } returns emptyList<ResolvedTrustAnchor>().right()
 		val (repo, _) = inspectingRepository(trustStore)
 		val pdf = File(tmpDir, "signed-without-certificate.pdf").apply { writeBytes(pdfSignedWithoutCertificate()) }
 
-		repo.needsArchivalRenewal(pdf.absolutePath, resolvedConfig = resolved(null)).shouldBeLeft()
-			.shouldBeInstanceOf<ArchivingError.RenewalStatusUndeterminable>()
+		repo.needsArchivalRenewal(pdf.absolutePath, resolvedConfig = resolved(null)).shouldBeRight()
+			.let { it.need to it.reason } shouldBe (RenewalNeed.UNRECOVERABLE to RenewalReason.SIGNATURES_BROKEN)
 	}
 
 	/**

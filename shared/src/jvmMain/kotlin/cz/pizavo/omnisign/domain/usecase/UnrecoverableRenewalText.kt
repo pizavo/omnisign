@@ -25,7 +25,7 @@ internal fun unrecoverableMessage(assessment: RenewalAssessment): String {
 
 		assessment.reason == RenewalReason.SIGNATURES_BROKEN ->
 			"none of its signatures verifies: the document or the signatures were changed after they were made, " +
-				"so there is nothing to preserve"
+				"or their signing certificates are missing, so there is nothing to preserve"
 
 		else ->
 			"the deadline for the required preservation step has passed" +

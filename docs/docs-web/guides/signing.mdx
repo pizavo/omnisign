@@ -110,7 +110,8 @@ before, it refuses, and the dialog says so: untick **Signature timestamp** to si
 
 If an earlier signature does not verify, because the document was changed after it was made for
 example, the new one is made all the same, and a warning with the result names the signer. Validation
-then calls the document invalid because of the earlier signature.
+then calls the document invalid because of the earlier signature. The same goes for an earlier
+signature whose signing certificate is missing, which nobody can verify; the warning says so.
 
 When the server cannot read all of its trusted certificates, it neither signs nor timestamps, as it
 could then miss that a certificate is revoked, and the dialog says so. Only the server's

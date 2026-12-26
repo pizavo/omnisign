@@ -124,6 +124,7 @@ private fun levelsBySignature(
 				setPdfObjFactory(pdfObjectFactory)
 			}
 			.signatures
+			.forgetDataOfUnknownSigners()
 			.mapNotNull { signature -> level(signature)?.let { signature.id to it } }
 			.toMap()
 	} catch (e: Exception) {

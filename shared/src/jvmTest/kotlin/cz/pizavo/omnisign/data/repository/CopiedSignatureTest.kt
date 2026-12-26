@@ -35,6 +35,7 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.inspectors.forAll
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldBeUnique
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -45,7 +46,8 @@ import kotlin.time.Duration.Companion.minutes
 /**
  * Verifies that a signature counts for what it is although the document holds a copy of it that does not verify, to
  * which DSS gives the same identifier ([withCopiedSignature]): signing, extending and renewing do with the document
- * what they do without the copy, and name the copy as a broken signature once.
+ * what they do without the copy, and name the copy as a broken signature once. The same goes for a copy that nobody can
+ * verify, as it has lost its certificates ([withoutCertificates]).
  */
 class CopiedSignatureTest : FunSpec({
 
@@ -143,6 +145,15 @@ class CopiedSignatureTest : FunSpec({
 		{ it.withCopiedSignature(more = -1, before = true) },
 	)
 
+	val unverifiable = LocalizableText.of(MessageKey.WARNING_SIGNATURE_UNVERIFIABLE)
+
+	/** The ways to copy a signature without its certificates, among them one that changes nothing else. */
+	val stripping = listOf<(ByteArray) -> ByteArray>(
+		{ it.withCopiedSignature(more = -1).withoutCertificates() },
+		{ it.withCopiedSignature(more = -1, isFirst = true).withoutCertificates() },
+		{ it.withCopiedSignature(more = 0).withoutCertificates() },
+	)
+
 	/** Documents that [first] signed, by the level at which each is, and one whose signature has no such level. */
 	val signed = SignatureLevel.entries.associate<_, String, suspend () -> ByteArray> {
 		it.name to { signedBy(first, it) }
@@ -210,10 +221,61 @@ class CopiedSignatureTest : FunSpec({
 		}
 	}
 
+	listOf(PADES_BASELINE_B, PADES_BASELINE_T).forEach { made ->
+		test("a copy without its certificate keeps a signature at ${made.name} from nothing, and is told of once") {
+			val original = signedBy(first, made)
+			val needed = assess(original)
+			val (runs, level) = renewedTwice(original)
+
+			stripping.forAll { copy ->
+				val document = copy(original)
+				held(document).map { it.hasCertificate to it.isBroken }.toSet() shouldBe
+					setOf(true to false, false to true)
+
+				listOf(PADES_BASELINE_T, PADES_BASELINE_LT, PADES_BASELINE_LTA).forAll {
+					val alone = extend(original, it).shouldBeRight()
+					val beside = extend(document, it).shouldBeRight()
+
+					beside.achievedLevel shouldBe alone.achievedLevel
+					beside.revocationDataMissing shouldBe alone.revocationDataMissing
+					beside.annotatedWarnings.told() shouldContainExactlyInAnyOrder
+						alone.annotatedWarnings.told() + unverifiable
+				}
+				SignatureLevel.entries.forAll {
+					val result = trySigning(document, second, it).shouldBeRight()
+
+					result.signatureLevel shouldBe it.name
+					result.annotatedWarnings.told().filter { told -> told.isAboutBrokenSignature() } shouldBe
+						listOf(if (it < PADES_BASELINE_LT) unverifiable else broken)
+				}
+				assess(document) shouldBe needed.copy(lostSignatures = listOf(LostSignature("", null, null)))
+				val (rows, levels) = renewedTwice(document)
+				rows shouldBe runs.mapIndexed { run, row -> row.copy(second = 1 - run) }
+				levels.toSet() shouldBe level.toSet()
+			}
+		}
+	}
+
+	listOf(PADES_BASELINE_LT, PADES_BASELINE_LTA).forEach { made ->
+		test("a copy without its certificate is judged by the one that the validation data at ${made.name} has") {
+			val original = signedBy(first, made)
+
+			stripping.forAll { copy ->
+				val document = copy(original)
+				held(document).map { Triple(it.signer, it.hasCertificate, it.isBroken) } shouldContainExactlyInAnyOrder
+					listOf(Triple("A First", true, false), Triple("A First", true, true))
+				assess(document) shouldBe
+					assess(original).copy(lostSignatures = listOf(LostSignature("", "A First", null)))
+				extend(document, PADES_BASELINE_LTA).shouldBeRight().annotatedWarnings.told()
+					.filter { it.isAboutBrokenSignature() } shouldBe listOf(broken)
+			}
+		}
+	}
+
 	test("a broken copy hides nothing that is wrong with the certificate of the signature") {
 		val document = signedBy(expired, PADES_BASELINE_B)
 		val day = scene.crlsIssued.plus(30.minutes).toString().substringBefore('T')
-		copying.forAll { copy ->
+		(copying + stripping).forAll { copy ->
 			listOf(PADES_BASELINE_T, PADES_BASELINE_LT, PADES_BASELINE_LTA).forAll { level ->
 				val alone = extend(document, level).shouldBeLeft()
 				val beside = extend(copy(document), level).shouldBeLeft()

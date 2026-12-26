@@ -244,7 +244,8 @@ to sign at B-B, or [allow signing with an expired certificate](settings.mdx).
 
 If an earlier signature does not verify, because the document was changed after it was made for
 example, the new one is made all the same, and a warning with the result names the signer. Validation
-then calls the document invalid because of the earlier signature.
+then calls the document invalid because of the earlier signature. The same goes for an earlier
+signature whose signing certificate is missing, which nobody can verify; the warning says so.
 
 Some damaged PDFs open in the viewer but would not open any more, or would lose pages, attachments or
 earlier signatures, once a signature is added to them, usually because the end of the file is cut off.

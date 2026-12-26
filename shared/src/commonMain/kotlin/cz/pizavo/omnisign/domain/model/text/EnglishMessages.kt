@@ -44,8 +44,8 @@ internal object EnglishMessages {
 				"Extend the document to B-LT or B-LTA instead"
 		MessageKey.ARCHIVING_SIGNATURES_BROKEN ->
 			"The document was not extended, because none of its signatures verifies: the document or the signatures " +
-				"were changed after they were made. A timestamp would prove nothing for them. Have an unchanged " +
-				"copy of the document signed again"
+				"were changed after they were made, or their signing certificates are missing. A timestamp would " +
+				"prove nothing for them. Have an unchanged copy of the document signed again"
 		MessageKey.ARCHIVING_TSA_REQUIRED ->
 			"A timestamp server must be configured for extension to %1\$s"
 		MessageKey.ARCHIVING_PDF_ENCRYPTED ->
@@ -592,6 +592,9 @@ internal object EnglishMessages {
 			"The document already holds a signature that does not verify, by %1\$s: the document or the signature " +
 				"was changed after it was made. Validation calls the document invalid because of it, and nothing " +
 				"added to the document changes that."
+		MessageKey.WARNING_SIGNATURE_UNVERIFIABLE ->
+			"The document already holds a signature that nobody can verify, because its signing certificate is " +
+				"missing. Validation does not accept such a signature."
 		MessageKey.WARNING_TIMESTAMP_BROKEN ->
 			"Verification failed for %1\$s in this document: a timestamp signature does not verify, or " +
 				"the data a timestamp covers was changed or is missing. Such a timestamp proves nothing."

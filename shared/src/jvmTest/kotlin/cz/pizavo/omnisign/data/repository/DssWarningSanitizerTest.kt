@@ -93,13 +93,18 @@ class DssWarningSanitizerTest : FunSpec({
 			"Some completely unknown DSS message",
 		)
 		val unknown = LocalizableText.Literal(raw.last())
-		val broken = LocalizableText.of(MessageKey.WARNING_SIGNATURE_BROKEN, "Jane")
+		val told = listOf(
+			LocalizableText.of(MessageKey.WARNING_SIGNATURE_BROKEN, "Jane"),
+			LocalizableText.of(MessageKey.WARNING_SIGNATURE_UNVERIFIABLE),
+		)
 		val other = LocalizableText.of(MessageKey.SIGNING_ALGORITHM_EXPIRED, "RIPEMD160", "2014-08-01")
 
-		val named = sanitizer.sanitize(raw, ownWarnings = listOf(broken))
+		told.forEach { broken ->
+			val named = sanitizer.sanitize(raw, ownWarnings = listOf(broken))
 
-		named.annotatedSummaries.map { it.summary }.shouldContainExactly(broken, unknown)
-		named.raw.shouldContainExactly(listOf(broken.english()) + raw)
+			named.annotatedSummaries.map { it.summary }.shouldContainExactly(broken, unknown)
+			named.raw.shouldContainExactly(listOf(broken.english()) + raw)
+		}
 		sanitizer.sanitize(raw, ownWarnings = listOf(other)).annotatedSummaries.map { it.summary }
 			.shouldContainExactly(other, LocalizableText.Literal(raw.first()), unknown)
 	}

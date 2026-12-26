@@ -359,7 +359,7 @@ class DssSigningRepository(
 				verifier.passOver(earlier.brokenIds())
 				val signatureParams = buildSignatureParameters(
 					privateKey, signatureAlgorithm, dssSignatureLevel, parameters, tsaHashAlgorithm,
-				)
+				).apply { passOver(earlier.brokenIds()) }
 				parameters.visibleSignature?.let { look ->
 					signatureParams.imageParameters = visibleSignatureImage(
 						document,
@@ -869,7 +869,7 @@ class DssSigningRepository(
 			anchors
 		) { statusAlert }
 		val service = PAdESService(cv).apply {
-			setPdfObjFactory(dssServiceFactory.buildPdfObjectFactory())
+			setPdfObjFactory(SignatureHidingPdfObjectFactory(dssServiceFactory.buildPdfObjectFactory()))
 			resolvedConfig.timestampServer
 				?.takeIf { signatureLevel != DssSignatureLevel.PAdES_BASELINE_B }
 				?.let { dssServiceFactory.buildTspSource(it) }

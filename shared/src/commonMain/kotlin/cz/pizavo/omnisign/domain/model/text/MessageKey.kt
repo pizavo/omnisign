@@ -774,6 +774,9 @@ enum class MessageKey {
 	/** A signature the document already holds does not verify (arg: name of the signer). */
 	WARNING_SIGNATURE_BROKEN,
 
+	/** A signature the document already holds cannot be verified by anyone, as its signing certificate is missing. */
+	WARNING_SIGNATURE_UNVERIFIABLE,
+
 	/** Sanitized warning: a timestamp in the document fails verification (arg: affected-count phrase). */
 	WARNING_TIMESTAMP_BROKEN,
 

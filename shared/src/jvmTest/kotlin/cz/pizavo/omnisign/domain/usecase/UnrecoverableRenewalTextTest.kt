@@ -55,8 +55,8 @@ class UnrecoverableRenewalTextTest : FunSpec({
 
 	test("a document whose signatures do not verify, and one past another deadline, name nobody") {
 		unrecoverableMessage(RenewalAssessment.unrecoverable(RenewalReason.SIGNATURES_BROKEN)) shouldBe
-			"none of its signatures verifies: the document or the signatures were changed after they were made, so " +
-			"there is nothing to preserve"
+			"none of its signatures verifies: the document or the signatures were changed after they were made, or " +
+			"their signing certificates are missing, so there is nothing to preserve"
 		unrecoverableMessage(RenewalAssessment.unrecoverable(RenewalReason.LT_REFRESH_NEEDED, end)) shouldBe
 			"the deadline for the required preservation step has passed (expired 2026-03-01T10:00:00Z)"
 		unrecoverableMessage(RenewalAssessment.unrecoverable(RenewalReason.LT_REFRESH_NEEDED)) shouldBe

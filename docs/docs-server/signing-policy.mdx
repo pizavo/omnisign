@@ -244,9 +244,11 @@ and is refused with `422 TARGET_LEVEL_NOT_HIGHER`.
 
 A signature that does not verify, because the document or the signature was changed after it was made,
 stops neither an extension nor signing, also not at B-LT and B-LTA, which cover the earlier signatures
-too: a warning in the header names its signer, and the level in the header does not count it.
-An extension of a document without any signature that verifies is refused with
-`422 SIGNATURES_BROKEN`, before the timestamp server is asked for anything.
+too: a warning in the header names its signer, and the level in the header does not count it. One whose
+signing certificate is missing from the document, so that nobody can verify it, is treated the same;
+the key of its warning is `WARNING_SIGNATURE_UNVERIFIABLE`, and it names no signer. An extension of a
+document without any signature that verifies is refused with `422 SIGNATURES_BROKEN`, before the
+timestamp server is asked for anything.
 
 Signing at B-LT and B-LTA is refused with `422 EARLIER_CERTIFICATE_EXPIRED`, before the key is used,
 when the certificate of an earlier signature expired before any timestamp covered that signature: no

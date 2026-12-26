@@ -11,10 +11,10 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
  * @property level The PAdES baseline level the signature reached, or `null` when it is outside the
  *   four baseline levels.
  * @property brokenSigners The signers of the other signatures in the document that do not verify
- *   ([isBroken]).
+ *   ([isBroken]), `null` for one whose certificate is missing.
  */
 internal data class CreatedSignature(
 	val id: String,
 	val level: SignatureLevel?,
-	val brokenSigners: List<String> = emptyList(),
+	val brokenSigners: List<String?> = emptyList(),
 )

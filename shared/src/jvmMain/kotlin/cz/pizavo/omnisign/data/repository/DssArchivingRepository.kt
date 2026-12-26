@@ -232,6 +232,7 @@ class DssArchivingRepository(
 				setSignatureLevel(dssLevel)
 				dssServiceFactory.applyTimestampContentSize(this)
 				dssServiceFactory.applyTimestampHashAlgorithm(this, tsConfig.hashAlgorithm)
+				passOver(broken)
 			}
 			val logSession = logCapture.start()
 			try {
@@ -575,8 +576,9 @@ class DssArchivingRepository(
 				unsealed.filterNot { hasUsableSigningCertificateRevocation(it, refused, levels.getValue(it)) }
 			val passedOver = broken + lost.filter { levels.getValue(it) > SignatureLevel.PADES_BASELINE_B }
 			val barring = signaturesBarringExtension(levels, passedOver.toSet(), now, resolved)
-			val lostSignatures =
-				lost.map { lostSignature(it, isUnproven = isUnproven(it)) } + broken.map(::brokenSignature)
+			val signers = validator.signatures.associate { it.id to it.signerName() }
+			val lostSignatures = lost.map { lostSignature(it, isUnproven = isUnproven(it)) } +
+				broken.map { LostSignature(it.id, signers[it.id], expiredAt = null) }
 			val archiveTimestamps =
 				timestampsOf(archived, besides = signatures - archived.toSet(), diagnosticData.timestampList)
 			val dueSeal = if (archived.size == kept.size) {
@@ -753,11 +755,14 @@ class DssArchivingRepository(
 			judgedAsItIs(input, verifier, anchors, inquiry, now, unproven, besides = broken + archived)
 		} else {
 			val service = PAdESService(verifier).apply {
-				setPdfObjFactory(dssServiceFactory.buildPdfObjectFactory())
+				setPdfObjFactory(SignatureHidingPdfObjectFactory(dssServiceFactory.buildPdfObjectFactory()))
 				setTspSource { _, _ -> throw DSSException("No timestamp is asked for while a document is only looked at") }
 			}
 			val target = SignatureLevel.PADES_BASELINE_LT
-			val parameters = PAdESSignatureParameters().apply { setSignatureLevel(target.toDss()) }
+			val parameters = PAdESSignatureParameters().apply {
+				setSignatureLevel(target.toDss())
+				passOver(broken)
+			}
 			val logSession = logCapture.start()
 			val (extended, warnings) = try {
 				service.extendDocument(InMemoryDocument(input, document.name), parameters).openStream()
@@ -929,16 +934,8 @@ class DssArchivingRepository(
 	private fun hasExpired(signature: SignatureWrapper, now: Instant): Boolean =
 		signature.signingCertificate?.notAfter?.toKotlinInstant()?.let { it <= now } == true
 
-	/** Whether [signature] does not verify, though its certificate is known ([HeldSignature.isBroken]). */
-	private fun isBroken(signature: SignatureWrapper): Boolean =
-		signature.signingCertificate != null && !signature.isSignatureValid
-
-	/** What a renewal reports of [signature], which [isBroken]. */
-	private fun brokenSignature(signature: SignatureWrapper): LostSignature = LostSignature(
-		id = signature.id,
-		signer = signature.signingCertificate.readableCertificateName,
-		expiredAt = null,
-	)
+	/** Whether [signature] does not verify, by the rule of [HeldSignature.isBroken], whose answer DSS hands on here. */
+	private fun isBroken(signature: SignatureWrapper): Boolean = !signature.isSignatureValid
 
 	/** What a renewal reports of [signature], which [isLost], or which [isUnproven] ([UnprovenSignatureCollector]). */
 	private fun lostSignature(signature: SignatureWrapper, isUnproven: Boolean): LostSignature = LostSignature(
@@ -1935,7 +1932,7 @@ class DssArchivingRepository(
 		val (cv, tlWarnings, revocationDownloads) =
 			dssServiceFactory.buildExtendCertificateVerifier(config, anchors) { statusAlert }
 		val service = PAdESService(cv).apply {
-			setPdfObjFactory(dssServiceFactory.buildPdfObjectFactory())
+			setPdfObjFactory(SignatureHidingPdfObjectFactory(dssServiceFactory.buildPdfObjectFactory()))
 			setTspSource(RevocationRefreshingTspSource(dssServiceFactory.buildTspSource(tsConfig), revocationDownloads))
 		}
 		return ExtendService(service, cv, tlWarnings, revocationDownloads)

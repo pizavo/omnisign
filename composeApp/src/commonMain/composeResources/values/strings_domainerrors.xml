@@ -2,7 +2,7 @@
 	<string name="err_archiving_target_level_not_higher">Cannot extend to B-B: target level must be higher than the current level</string>
 	<string name="err_archiving_signatures_above_target">Every signature in the document is already above the level asked for, so there is nothing to extend</string>
 	<string name="err_archiving_long_term_data_lost">The document was not extended to B-T, because a signature in it that has long-term validation data would lose it: the new timestamp calls for revocation data that an extension to B-T does not add. Extend the document to B-LT or B-LTA instead</string>
-	<string name="err_archiving_signatures_broken">The document was not extended, because none of its signatures verifies: the document or the signatures were changed after they were made. A timestamp would prove nothing for them. Have an unchanged copy of the document signed again</string>
+	<string name="err_archiving_signatures_broken">The document was not extended, because none of its signatures verifies: the document or the signatures were changed after they were made, or their signing certificates are missing. A timestamp would prove nothing for them. Have an unchanged copy of the document signed again</string>
 	<string name="err_archiving_tsa_required">A timestamp server must be configured for extension to %1$s</string>
 	<string name="err_archiving_pdf_encrypted">The PDF is encrypted or password-protected and cannot be extended</string>
 	<string name="err_archiving_malformed_pdf">The file is not a valid PDF or could not be parsed</string>

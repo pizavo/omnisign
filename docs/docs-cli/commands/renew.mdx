@@ -50,8 +50,9 @@ that apply to them. The run that finds it says so once, naming the signer and th
 job's log and with a notification.
 
 A signature that **does not verify** is set aside in the same way, whatever its level: the document
-or the signature was changed after it was made, so there is nothing to preserve. Validation calls the
-document invalid because of it, but the other signatures keep their protection.
+or the signature was changed after it was made, or its signing certificate is missing from the
+document, so that nobody can verify it or tell whose it is. There is nothing to preserve then.
+Validation does not accept the signature, but the others keep their protection.
 
 So is a signature whose certificate has expired while **no timestamp that counts** proves that it was
 made before. Its own timestamp may be later than that, or the certificate of the server that made the

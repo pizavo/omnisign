@@ -27,6 +27,8 @@ private val logger = KotlinLogging.logger {}
  * @property id The identifier DSS gives the signature, which nothing that is added to the document changes. No copy
  *   of the signature shares it ([withCopiesRenamed]).
  * @property signer The name in the signing certificate, or [id] when that certificate is not in the document.
+ * @property hasCertificate Whether the document has the signing certificate, in the signature or in its validation
+ *   data. Nobody can verify the signature without it, so it [isBroken] then.
  * @property isBroken Whether the signature does not verify ([AdvancedSignature.isBroken]). Nothing added to the
  *   document mends it, and an operation goes on without it ([passOver]).
  * @property level The level whose additions the signature holds ([levelOfAdditions]).
@@ -37,6 +39,7 @@ private val logger = KotlinLogging.logger {}
 internal data class HeldSignature(
 	val id: String,
 	val signer: String,
+	val hasCertificate: Boolean,
 	val isBroken: Boolean,
 	val level: SignatureLevel,
 	val baselineLevel: SignatureLevel?,
@@ -68,6 +71,7 @@ internal fun readHeldSignatures(
 				setPdfObjFactory(pdfObjectFactory)
 			}
 			.signatures
+			.forgetDataOfUnknownSigners()
 			.map { it.toHeldSignature(now) }
 	} catch (e: Exception) {
 		logger.info(e) { "Could not read the signatures a document holds before something is added to it" }
@@ -83,7 +87,8 @@ private fun AdvancedSignature.toHeldSignature(now: Instant): HeldSignature {
 		.minOrNull()
 	return HeldSignature(
 		id = id,
-		signer = signerName(),
+		signer = signerName() ?: id,
+		hasCertificate = certificate != null,
 		isBroken = isBroken(),
 		level = levelOfAdditions(),
 		baselineLevel = dataFoundUpToLevel?.toDomainOrNull(),
@@ -92,25 +97,38 @@ private fun AdvancedSignature.toHeldSignature(now: Instant): HeldSignature {
 }
 
 /**
- * Whether this signature does not verify: the document or the signature was changed after it was made. One without a
- * certificate to verify it with is not known to be broken.
+ * Whether this signature does not verify: the document or the signature was changed after it was made, or its signing
+ * certificate is missing. That certificate need not be in the signature itself. DSS also takes it from the validation
+ * data of the document.
  */
-internal fun AdvancedSignature.isBroken(): Boolean =
-	signingCertificateToken != null && !signatureCryptographicVerification.isSignatureValid
+internal fun AdvancedSignature.isBroken(): Boolean = !signatureCryptographicVerification.isSignatureValid
 
-/** The name in the signing certificate of this signature, or its identifier when that is not in the document. */
-internal fun AdvancedSignature.signerName(): String =
-	signingCertificateToken?.let { DSSASN1Utils.getHumanReadableName(it) } ?: id
+/** The name in the signing certificate of this signature, or `null` when that is not in the document. */
+internal fun AdvancedSignature.signerName(): String? =
+	signingCertificateToken?.let { DSSASN1Utils.getHumanReadableName(it) }
 
 /** The DSS identifiers of those of these signatures that do not verify. */
 internal fun List<HeldSignature>.brokenIds(): Set<String> = filter { it.isBroken }.mapTo(mutableSetOf()) { it.id }
 
-/** The signers of those of these signatures that do not verify. */
-internal fun List<HeldSignature>.brokenSigners(): List<String> = filter { it.isBroken }.map { it.signer }
+/** The signers of those of these signatures that do not verify, `null` for one whose certificate is missing. */
+internal fun List<HeldSignature>.brokenSigners(): List<String?> =
+	filter { it.isBroken }.map { signature -> signature.signer.takeIf { signature.hasCertificate } }
 
-/** What an operation says of the signatures by [signers], which do not verify: one warning for each signer. */
-internal fun brokenSignatureWarnings(signers: List<String>): List<LocalizableText> =
-	signers.distinct().map { LocalizableText.of(MessageKey.WARNING_SIGNATURE_BROKEN, it) }
+/**
+ * What an operation says of the signatures by [signers], which do not verify: one warning for each signer, and one for
+ * all whose certificate is missing, which are `null` there.
+ */
+internal fun brokenSignatureWarnings(signers: List<String?>): List<LocalizableText> = signers.distinct().map {
+	if (it == null) {
+		LocalizableText.of(MessageKey.WARNING_SIGNATURE_UNVERIFIABLE)
+	} else {
+		LocalizableText.of(MessageKey.WARNING_SIGNATURE_BROKEN, it)
+	}
+}
+
+/** Whether this is one of the [brokenSignatureWarnings]. */
+internal fun LocalizableText.isAboutBrokenSignature(): Boolean = this is LocalizableText.Keyed &&
+	(key == MessageKey.WARNING_SIGNATURE_BROKEN || key == MessageKey.WARNING_SIGNATURE_UNVERIFIABLE)
 
 /**
  * The signature among these that keeps DSS from adding a timestamp to their document, or `null` when none does.
