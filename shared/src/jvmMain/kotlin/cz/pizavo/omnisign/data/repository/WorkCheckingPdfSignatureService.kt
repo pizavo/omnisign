@@ -148,10 +148,11 @@ class WorkCheckingPdfSignatureService(
 	/**
 	 * The revisions of [document], with each signature told apart from any copy of it ([withCopiesRenamed]) and no
 	 * validation data for one that nobody can verify ([withoutDataOfUnknownSigners]), unless what DSS does with them
-	 * next takes too long (see [RevisionWorkCheck]).
+	 * next takes too long (see [RevisionWorkCheck]). That is found out before anybody looks for a signer, which takes
+	 * long too where there are many certificates.
 	 */
 	override fun getRevisions(document: DSSDocument, pwd: CharArray?): List<PdfRevision> =
-		super.getRevisions(document, pwd).withCopiesRenamed().withoutDataOfUnknownSigners().also { revisions ->
-			DocumentWork.current()?.let { RevisionWorkCheck(it).check(revisions) }
-		}
+		super.getRevisions(document, pwd).withCopiesRenamed()
+			.also { revisions -> DocumentWork.current()?.let { RevisionWorkCheck(it).check(revisions) } }
+			.withoutDataOfUnknownSigners()
 }
