@@ -741,6 +741,12 @@ searches a damaged file for them and notes where each is. `KeptByDss`
 adds the texts DSS copies for each signature, field and annotation, and `MeasuredPdfDict` the
 certificates and revocation data DSS reads and keeps for each signature. After each comparison of two
 states, `keptSize` adds the pages and the paths of the objects that DSS names as changed.
+
+`CountingParser` reads only what the document leads to. The search for what a damaged document would
+lose goes further: it reads streams of objects that nothing lists, and keeps numbers of its own.
+`RepairedDocumentParser` counts those by themselves, against the same limit. If you have it read
+anything else of the file, count that too, and before it is read where the file says how much there is.
+
 The weights in these classes are about what the objects take in a heap, as measured with PDFBox 3.0;
 check them when you upgrade it. The refusal is no `IOException`, which PDFBox would swallow for a single
 object. At the end of an operation the budget also empties PDFBox's table of names, which would

@@ -64,6 +64,28 @@ class ObjectMeterTest : FunSpec({
 		ObjectMeter(Long.MAX_VALUE).apply { addStream(1_000, copies = 3) }.counted shouldBe 6_144 + 3_000
 	}
 
+	test("a name counts for its bytes and a bit more") {
+		ObjectMeter(Long.MAX_VALUE).apply { addName(COSName.getPDFName("Ten.bytes!")) }.counted shouldBe 140 + 10
+	}
+
+	test("a stream of objects counts for as many as it says there are, once it says where the first one is") {
+		/** What a stream counts for that says it has [objects] objects, the first of which is at [first]. */
+		fun sizeOfPacked(objects: Int?, first: Int?): Long = ObjectMeter(Long.MAX_VALUE).apply {
+			addPacked(
+				COSDictionary().apply {
+					objects?.let { setInt(COSName.N, it) }
+					first?.let { setInt(COSName.FIRST, it) }
+				},
+			)
+		}.counted
+
+		sizeOfPacked(objects = 3, first = 0) shouldBe 3 * 160
+		sizeOfPacked(Int.MAX_VALUE, first = 9) shouldBe Int.MAX_VALUE * 160L
+		sizeOfPacked(objects = -3, first = 9) shouldBe 0
+		sizeOfPacked(objects = null, first = 9) shouldBe 0
+		sizeOfPacked(objects = 3, first = null) shouldBe 0
+	}
+
 	test("the count ends as soon as there is more than there may be") {
 		val meter = ObjectMeter(limit = 100)
 

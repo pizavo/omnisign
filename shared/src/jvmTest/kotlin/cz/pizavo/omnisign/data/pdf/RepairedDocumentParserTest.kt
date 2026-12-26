@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.data.pdf
 
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import org.apache.pdfbox.Loader
@@ -292,6 +293,71 @@ class RepairedDocumentParserTest : FunSpec({
 		}
 	}
 
+	mapOf(
+		"a stream" to ("" to "abc"),
+		"a stream of objects" to ("/Type/ObjStm/N 1/First 4" to "9 0 <<>>"),
+	).forEach { (what, stream) ->
+		test("a skipped state is lost with $what in it, the length of which is an object of that state too") {
+			val (entries, data) = stream
+			val holder = 8 to "<<$entries/Length 7 0 R>>stream\n$data\nendstream"
+			val skipped = plain.updated(oldest[2], holder, 7 to "${data.length}")
+
+			outlineOf(skipped.updated(oldest[2], previous = plain.start())).losesObjectsInUpdate shouldBe true
+			outlineOf(skipped.updated(oldest[2])).losesObjectsInUpdate shouldBe false
+		}
+	}
+
+	/** A budget of a million bytes for each thing it limits. */
+	fun budget() = UnpackingBudget(UnpackingLimits(stream = 1_000_000, together = 1_000_000, objects = 1_000_000))
+
+	/** A document with [objects] that no cross-reference lists and nothing refers to but they themselves. */
+	fun hiding(vararg objects: Pair<Int, String>): ByteArray =
+		HandwrittenPdf(*objects).plain(unlisted = objects.map { it.first }.toSet())
+
+	/** A stream of one object, whatever [entries] say of it, which is no number that a document of one page has. */
+	fun packing(entries: String): Pair<Int, String> =
+		40 to "<</Type/ObjStm$entries/First 5/Length 6>>stream\n60 0 5\nendstream"
+
+	mapOf<String, (Int) -> ByteArray>(
+		"the objects that a hidden stream says it has" to { hiding(packing("/N $it")) },
+		"a list in the dictionary of a hidden stream of objects" to
+			{ hiding(packing("/N 1/X[${"[]".repeat(it)}]")) },
+		"the names in the dictionary of a hidden stream of objects" to
+			{ count -> hiding(packing("/N 1/X[${List(count) { "/Name$it" }.joinToString("")}]")) },
+		"a hidden object that a hidden stream has for its length" to {
+			hiding(40 to "<</ByteRange[]/Length 41 0 R>>stream\n\nendstream", 41 to "[${"[]".repeat(it)}]")
+		},
+		"the hidden numbers, one of which may be the length of a hidden stream" to { count ->
+			hiding(40 to "<</ByteRange[]/Length 41 0 R>>stream\n\nendstream", *Array(count) { 100 + it to "5" })
+		},
+		"the empty parts of a table" to { count ->
+			plain.changed { it.replace("xref\n0 1\n", "xref\n${"0 0\n".repeat(count)}0 1\n") }
+		},
+	).forEach { (what, documentWith) ->
+		test("a document is refused when $what would take too much memory") {
+			mapOf(100 to false, 20_000 to true).forEach { (count, isTooMuch) ->
+				val document = documentWith(count)
+				val budget = budget()
+				val outcome = budget.during { runCatching { outlineOf(document) } }
+
+				withClue("$count: $outcome") {
+					budget.exceeded shouldBe isTooMuch
+					(outcome.exceptionOrNull() is ObjectsTooLargeException) shouldBe isTooMuch
+					outcome.getOrNull()?.losesObjectsInUpdate shouldBe if (isTooMuch) null else false
+					outlineOf(document).losesObjectsInUpdate shouldBe false
+				}
+			}
+		}
+	}
+
+	test("a hidden stream of objects that takes little still tells what is lost where memory is limited") {
+		val document = withNotes.getValue("packed objects").updated(small, previous = plain.start())
+		val budget = budget()
+
+		budget.during { outlineOf(document) }.losesObjectsInUpdate shouldBe true
+		budget.exceeded shouldBe false
+	}
+
 	/** A PDF as it stands in the file when it is attached without being packed, which has objects of its own. */
 	val attached = HandwrittenPdf(*(4..30).map { it to "<</Length 9/T(x)/ByteRange[0 1 2 3]>>" }.toTypedArray()).plain()
 		.decodeToString()
@@ -347,14 +413,36 @@ class RepairedDocumentParserTest : FunSpec({
 		}
 	}
 
-	test("an encrypted document that PDFBox takes for an open one, as it finds no trailer, would lose its encryption") {
-		val encrypted = Loader.loadPDF(plain).use { document ->
-			document.protect(
-				StandardProtectionPolicy("owner", "", AccessPermission()).apply { encryptionKeyLength = 128 },
-			)
-			ByteArrayOutputStream().also { document.save(it, CompressParameters.NO_COMPRESSION) }.toByteArray()
-		}
+	/** The document as anybody can open it, but only its owner may change it. */
+	val encrypted = Loader.loadPDF(plain).use { document ->
+		document.protect(
+			StandardProtectionPolicy("owner", "", AccessPermission()).apply { encryptionKeyLength = 128 },
+		)
+		ByteArrayOutputStream().also { document.save(it, CompressParameters.NO_COMPRESSION) }.toByteArray()
+	}
 
+	test("what a hidden stream of objects holds is told in an encrypted document too") {
+		val (catalog, pages, page) = listOf("/Root ", "/Pages ", "/Kids [")
+			.map { encrypted.toString(Charsets.ISO_8859_1).substringAfter(it).substringBefore(' ').toInt() }
+		val anew = page to "<</Type/Page/Parent $pages 0 R/MediaBox[0 0 200 200]>>"
+		val held = "$page 0 ${anew.second}"
+		val data = Loader.loadPDF(encrypted).use { document ->
+			val stream = document.document.createCOSStream()
+			stream.createOutputStream().use { it.write(held.encodeToByteArray()) }
+			document.encryption.securityHandler.encryptStream(stream, 40, 0)
+			stream.createRawInputStream().use { it.readAllBytes() }.toString(Charsets.ISO_8859_1)
+		}
+		val holder = 40 to "<</Type/ObjStm/N 1/First 4/Length ${data.length}>>stream\n$data\nendstream"
+
+		mapOf(anew to false, small to true).forEach { (last, isLost) ->
+			val document = encrypted.updated(holder, asStream = true).updated(last, previous = encrypted.start())
+				.changed { it.replace("/Root 1 0 R", "/Root $catalog 0 R") }
+
+			outlineOf(document).losesObjectsInUpdate shouldBe isLost
+		}
+	}
+
+	test("an encrypted document that PDFBox takes for an open one, as it finds no trailer, would lose its encryption") {
 		outlineOf(encrypted).losesObjectsInUpdate shouldBe false
 		Loader.loadPDF(encrypted.withLongTail()).use { it.isEncrypted } shouldBe false
 		outlineOf(encrypted.withLongTail()).losesObjectsInUpdate shouldBe true

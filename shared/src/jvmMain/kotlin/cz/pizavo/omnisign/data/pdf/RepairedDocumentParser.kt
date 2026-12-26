@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.pdf
 
+import org.apache.pdfbox.cos.COSBase
 import org.apache.pdfbox.cos.COSDictionary
 import org.apache.pdfbox.cos.COSName
 import org.apache.pdfbox.cos.COSObjectKey
@@ -35,6 +36,9 @@ internal class RepairedDocumentParser(private val pdf: ByteArray, private val un
 	private val sections = mutableMapOf<Long, COSDictionary>()
 	private var hasPackedObjects = false
 
+	/** What the objects count towards that are read now, or `null` where [CountingParser] has counted them. */
+	private var meter: ObjectMeter? = null
+
 	init {
 		xrefTrailerResolver = Sections()
 	}
@@ -66,24 +70,53 @@ internal class RepairedDocumentParser(private val pdf: ByteArray, private val un
 		document.document.startXref == NOWHERE && hasPackedObjects ||
 			unlisted.found.any { it.number > document.document.highestXRefObjectNumber }
 
-	/** Whether the file has something that PDFBox misses in the [document] it shows. */
+	/**
+	 * Whether the file has something that PDFBox misses in the [document] it shows.
+	 *
+	 * [CountingParser] counts only what a cross-reference or a reference leads to. What this reads besides, and what it
+	 * keeps of the file, is held to the limit of the objects by itself, as all of it is dropped again.
+	 *
+	 * @throws ObjectsTooLargeException When it takes too much.
+	 */
 	private fun showsLessThanThereIs(document: PDDocument): Boolean {
+		val isMissing = UnpackingBudget.current?.countAlone { missesAny(document, it) }
+			?: missesAny(document, ObjectMeter(Long.MAX_VALUE))
+		meter = null
+		return isMissing
+	}
+
+	/** Whether PDFBox misses a trailer, a state or an object of the [document] it shows, counted by [meter]. */
+	private fun missesAny(document: PDDocument, meter: ObjectMeter): Boolean {
+		this.meter = meter
 		if (NOWHERE in sections) {
-			return missesTrailer(document) || missesObjects(document, chain = emptyList(), beside = emptyList())
+			return missesTrailer(document) || missesObjects(document, meter, chain = emptyList(), beside = emptyList())
 		}
-		val chain = sections.map { (place, trailer) -> CrossReference.of(file, place.toInt(), trailer) }
+		val chain = sections.map { (place, trailer) -> CrossReference.of(file, place.toInt(), trailer, meter) }
 		val beside = sections.values.map { it.getLong(COSName.XREF_STM) }
-		return hasNewerState(document.document.xrefTable.values + beside) || missesObjects(document, chain, beside)
+		return hasNewerState(document.document.xrefTable.values + beside) ||
+			missesObjects(document, meter, chain, beside)
 	}
 
 	/** Whether PDFBox, which goes by the cross-references in [chain], misses objects of the [document] it shows. */
-	private fun missesObjects(document: PDDocument, chain: List<CrossReference>, beside: List<Long>): Boolean =
-		MissedObjects(file, document.document, chain, beside, unlisted, ::numbersPackedAt).any()
+	private fun missesObjects(
+		document: PDDocument,
+		meter: ObjectMeter,
+		chain: List<CrossReference>,
+		beside: List<Long>,
+	): Boolean = MissedObjects(file, document.document, chain, beside, unlisted, meter, ::numbersPackedAt).any()
 
-	/** The numbers of the objects in the stream that begins with [beginning], or none if it cannot be read. */
+	override fun parseDirObject(): COSBase? = super.parseDirObject().also { meter?.add(it) }
+
+	override fun parseCOSName(): COSName? = super.parseCOSName().also { name -> name?.let { meter?.addName(it) } }
+
+	/**
+	 * The numbers of the objects in the stream that begins with [beginning], or none if it cannot be read. They are
+	 * dropped before those of the next stream are read, so those of each stream may take as much as all objects.
+	 */
 	private fun numbersPackedAt(beginning: ObjectBeginning): Set<Long> = try {
 		source.seek(beginning.end.toLong())
 		(parseDirObject() as? COSDictionary)?.let(::parseCOSStream)?.use { stream ->
+			UnpackingBudget.current?.countAlone { it.addPacked(stream) }
 			securityHandler?.decryptStream(stream, beginning.number, beginning.generation.toLong())
 			PDFObjectStreamParser(stream, document).readObjectNumbers().keys
 		}.orEmpty()

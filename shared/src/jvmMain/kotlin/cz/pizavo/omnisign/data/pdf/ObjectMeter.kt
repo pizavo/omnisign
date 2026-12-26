@@ -6,6 +6,7 @@ import org.apache.pdfbox.cos.COSBase
 import org.apache.pdfbox.cos.COSDictionary
 import org.apache.pdfbox.cos.COSFloat
 import org.apache.pdfbox.cos.COSInteger
+import org.apache.pdfbox.cos.COSName
 import org.apache.pdfbox.cos.COSNull
 import org.apache.pdfbox.cos.COSObject
 import org.apache.pdfbox.cos.COSString
@@ -39,6 +40,18 @@ internal class ObjectMeter(private val limit: Long) {
 	/** Count a stream of [size] bytes that DSS has read and keeps, which takes [copies] times that and a bit more. */
 	fun addStream(size: Int, copies: Int) = add(READ_STREAM + copies.toLong() * size)
 
+	/** Count [name], which PDFBox keeps once however often it reads it. */
+	fun addName(name: COSName) = add(NAME + name.bytes.size)
+
+	/**
+	 * Count what PDFBox keeps for each object that the stream with [dictionary] says is packed into it, besides the
+	 * objects themselves. It reads none of them when the stream does not say where the first one is.
+	 */
+	fun addPacked(dictionary: COSDictionary) {
+		val objects = if (dictionary.containsKey(COSName.FIRST)) dictionary.getInt(COSName.N, 0) else 0
+		add(PACKED * maxOf(objects, 0))
+	}
+
 	/** Count [item] as PDFBox has just read it, without the items in it, which it has read before. */
 	fun add(item: COSBase?) = add(
 		when (item) {
@@ -69,6 +82,10 @@ internal class ObjectMeter(private val limit: Long) {
 		const val FLOAT = 80L
 		const val INTEGER = 32L
 		const val READ_STREAM = 6144L
+		const val PACKED = 160L
+
+		/** What it takes for a name, besides its bytes. */
+		const val NAME = 140L
 
 		/** The integers PDFBox has only one object each for. */
 		val SHARED_INTEGERS = -100L..256L

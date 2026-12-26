@@ -130,7 +130,7 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
 
 	/** Count [name] if it is new, as PDFBox keeps each name once. */
 	private fun countName(name: COSName?) {
-		if (name != null && names.add(name)) meter.add(NAME + name.bytes.size)
+		if (name != null && names.add(name)) meter.addName(name)
 	}
 
 	/** The object with [key] from the stream with [number], for PDFBox to go on with while it opens the document. */
@@ -157,9 +157,9 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
 		}
 
 		override fun createCOSStream(dictionary: COSDictionary, start: Long, length: Long): COSStream {
-			val objects = if (dictionary.containsKey(COSName.FIRST)) dictionary.getInt(COSName.N, 0) else 0
 			val decrypted = if (securityHandler == null) 0 else length + DECRYPTED
-			meter.add(STREAM + PACKED * maxOf(objects, 0) + decrypted)
+			meter.addPacked(dictionary)
+			meter.add(STREAM + decrypted)
 			return super.createCOSStream(dictionary, start, length)
 		}
 	}
@@ -216,17 +216,11 @@ internal class CountingParser(pdf: ByteArray, private val meter: ObjectMeter) :
 		/** What it takes for a reference to an object that no table names. */
 		const val UNLISTED = 130L
 
-		/** What it takes for each object in a stream, besides the object. */
-		const val PACKED = 160L
-
 		/** What it takes for a stream, besides its dictionary. */
 		const val STREAM = 150L
 
 		/** What it takes for a stream it decrypts, besides the data. */
 		const val DECRYPTED = 4096L
-
-		/** What it takes for a name, besides its bytes. */
-		const val NAME = 140L
 
 		/** What stands in front of an object, behind its number and a space. */
 		val MARK = "obj".encodeToByteArray()

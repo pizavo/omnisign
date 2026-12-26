@@ -31,10 +31,18 @@ internal class CrossReference private constructor(
 		/** What the entries of a table end with: that of an object, and that of a number without one. */
 		private const val ENTRY_KINDS = "nf"
 
-		/** The cross-reference at [place] in [text], a table with the [trailer] or a stream with that dictionary. */
-		fun of(text: PdfText, place: Int, trailer: COSDictionary): CrossReference {
+		/** What a range takes while it is read, which need not have a single entry to it. */
+		private const val RANGE = 60L
+
+		/**
+		 * The cross-reference at [place] in [text], a table with the [trailer] or a stream with that dictionary.
+		 * Its ranges count towards the memory that [meter] allows.
+		 */
+		fun of(text: PdfText, place: Int, trailer: COSDictionary, meter: ObjectMeter): CrossReference {
 			val begin = text.skipBlanks(place)
-			val numbers = joined(if (text.hasTable(begin)) numbersInTable(text, begin) else numbersInStream(trailer))
+			val numbers = joined(
+				if (text.hasTable(begin)) numbersInTable(text, begin, meter) else numbersInStream(trailer, meter),
+			)
 			val first = numbers.firstOrNull()
 			return CrossReference(
 				place = begin,
@@ -45,7 +53,7 @@ internal class CrossReference private constructor(
 		}
 
 		/** The numbers that the table at [begin] in [text] has an entry for, however many it says there are. */
-		private fun numbersInTable(text: PdfText, begin: Int): List<LongRange> {
+		private fun numbersInTable(text: PdfText, begin: Int, meter: ObjectMeter): List<LongRange> {
 			val ranges = mutableListOf<LongRange>()
 			var place = begin + PdfText.TABLE.length
 			var first = 0L
@@ -61,6 +69,7 @@ internal class CrossReference private constructor(
 					next++
 					place = kind + 1
 				} else {
+					meter.add(RANGE)
 					ranges += first until next
 					first = number
 					next = number
@@ -72,10 +81,11 @@ internal class CrossReference private constructor(
 		}
 
 		/** The numbers that the stream with [dictionary] has an entry for. */
-		private fun numbersInStream(dictionary: COSDictionary): List<LongRange> {
+		private fun numbersInStream(dictionary: COSDictionary, meter: ObjectMeter): List<LongRange> {
 			val index = dictionary.getCOSArray(COSName.INDEX)
 				?: return listOf(0L until dictionary.getLong(COSName.SIZE))
 			return (0 until index.size() - 1 step 2).map { place ->
+				meter.add(RANGE)
 				val first = index.getInt(place).toLong()
 				first until first + index.getInt(place + 1)
 			}

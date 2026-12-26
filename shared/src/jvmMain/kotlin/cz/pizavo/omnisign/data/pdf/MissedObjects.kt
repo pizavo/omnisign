@@ -27,6 +27,7 @@ import org.apache.pdfbox.cos.COSObjectKey
  * @param chain The cross-references that PDFBox goes by, or none when it searched the file for the objects instead.
  * @param beside Where the parts of them are that stand apart, as the stream that a table can have beside it.
  * @param unlisted The objects that the document refers to, but that no cross-reference lists.
+ * @param meter What the search counts towards that keeps something of the file besides.
  * @param packedAt The numbers of the objects in the stream of objects that begins at a place.
  */
 internal class MissedObjects(
@@ -35,6 +36,7 @@ internal class MissedObjects(
 	private val chain: List<CrossReference>,
 	beside: Collection<Long>,
 	private val unlisted: UnlistedObjects,
+	private val meter: ObjectMeter,
 	private val packedAt: (ObjectBeginning) -> Set<Long>,
 ) {
 	private val work = DocumentWork.current()
@@ -73,17 +75,22 @@ internal class MissedObjects(
 		return false
 	}
 
-	/** Whether one of the objects that stand in the file by themselves is missed. */
+	/**
+	 * Whether one of the objects that stand in the file by themselves is missed.
+	 *
+	 * PDFBox searches the file for an object that it does not know and lists it from then on, as it does for the length
+	 * of a stream in a skipped state. So only the numbers that were known before that count as shown.
+	 */
 	private fun isMissed(): Boolean {
 		var isStateMissed = false
 		var isStateUsed = false
-		for (outer in OuterObjects(text, ::numberIn)) {
+		for (outer in OuterObjects(text, meter, ::numberIn)) {
 			val beginning = outer.beginning
 			if (outer.isCrossReference || outer.place in inChain) {
 				if (isStateMissed && !isStateUsed && outer.place !in inChain) return true
 				isStateMissed = false
 				isStateUsed = false
-			} else if (beginning != null && isShown(beginning)) {
+			} else if (beginning != null && beginning.number in known && isShown(beginning)) {
 				isStateUsed = true
 			} else if (beginning != null) {
 				val packed = if (outer.holdsObjects) packedAt(beginning) else emptySet()

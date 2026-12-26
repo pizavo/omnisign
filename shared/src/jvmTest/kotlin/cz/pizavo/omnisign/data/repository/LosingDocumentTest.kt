@@ -456,6 +456,26 @@ class LosingDocumentTest : FunSpec({
 		}
 	}
 
+	test("a document with a hidden stream that says it holds millions of objects is refused as too large") {
+		/** A signed document with a stream that says it holds [count] objects, and that no cross-reference lists. */
+		suspend fun hiding(count: Int): ByteArray = plain.signedBy(first).let { signed ->
+			val stream = "<</Type/ObjStm/N $count/First 6/Length 7>>stream\n990 0 5\nendstream"
+			signed.updated(signed.start(), content = "<<>>\nendobj\n905 0 obj\n$stream")
+		}
+
+		val document = hiding(2_400_000)
+		spendingNothing {
+			sign(document, second).shouldBeLeft() shouldBe SigningError.unpacksTooLarge()
+			extend(document, PADES_BASELINE_LTA).shouldBeLeft() shouldBe ArchivingError.unpacksTooLarge()
+			val (outcome, left) = renewed(document)
+			outcome.status shouldBe RenewFileStatus.Status.ERROR
+			outcome.message shouldBe ArchivingError.unpacksTooLarge().message
+			left shouldBe document
+		}
+		sign(hiding(1), second).shouldBeRight()
+		renewed(hiding(1)).first.status shouldBe RenewFileStatus.Status.RENEWED
+	}
+
 	test("a renewal skips a document that only speaks of signatures") {
 		val document = plain.updated(plain.start(), content = "(1 0 obj <</Type/Sig/ByteRange[0 1 2 3]>>)")
 

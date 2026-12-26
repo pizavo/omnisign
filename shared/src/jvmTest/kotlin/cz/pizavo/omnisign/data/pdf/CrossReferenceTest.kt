@@ -22,9 +22,11 @@ class CrossReferenceTest : FunSpec({
 		}
 	}
 
+	val unlimited = ObjectMeter(Long.MAX_VALUE)
+
 	/** The numbers up to 12 that the cross-reference in [text] with [trailer] tells of. */
-	fun toldIn(text: String, trailer: COSDictionary): List<Long> =
-		CrossReference.of(PdfText(text.encodeToByteArray()), 0, trailer)
+	fun toldIn(text: String, trailer: COSDictionary, meter: ObjectMeter = unlimited): List<Long> =
+		CrossReference.of(PdfText(text.encodeToByteArray()), 0, trailer, meter)
 			.let { found -> (0L..12L).filter(found::tellsOf) }
 
 	val free = "0000000000 65535 f \n"
@@ -50,10 +52,21 @@ class CrossReferenceTest : FunSpec({
 		toldIn(stream, trailer(4)) shouldBe (0L..12L).toList()
 	}
 
+	test("each part of a table or of an index counts, even without an entry in it") {
+		/** What the cross-reference in [text] with [trailer] counts for. */
+		fun sizeOf(text: String, trailer: COSDictionary): Long =
+			ObjectMeter(Long.MAX_VALUE).also { toldIn(text, trailer, it) }.counted
+
+		sizeOf("xref\n${"5 0\n".repeat(1_000)}trailer", trailer(20)) shouldBe 1_000 * 60
+		sizeOf("xref\n${"5 1\n$used".repeat(1_000)}trailer", trailer(20)) shouldBe 1_000 * 60
+		sizeOf("9 0 obj", trailer(20, index = List(2_000) { 0 })) shouldBe 1_000 * 60
+	}
+
 	test("one that nothing comes before is whole when it tells of every number below its size") {
 		/** Whether the table of [count] entries from the number [first] on is whole with [trailer]. */
 		fun isWhole(first: Int, count: Int, trailer: COSDictionary): Boolean =
-			CrossReference.of(PdfText("xref\n$first $count\n${used.repeat(count)}".encodeToByteArray()), 0, trailer)
+			CrossReference
+				.of(PdfText("xref\n$first $count\n${used.repeat(count)}".encodeToByteArray()), 0, trailer, unlimited)
 				.isWhole
 
 		isWhole(0, 4, trailer(4)) shouldBe true
@@ -69,7 +82,7 @@ class CrossReferenceTest : FunSpec({
 	test("the place of one is where its text begins, before which PDFBox accepts blanks") {
 		val text = PdfText("ab \r\n\t\u0000\u000Cxref\n0 1\n$free".encodeToByteArray())
 
-		CrossReference.of(text, 2, trailer(1)).place shouldBe 8
-		CrossReference.of(text, 2, trailer(1)).tellsOf(0) shouldBe true
+		CrossReference.of(text, 2, trailer(1), unlimited).place shouldBe 8
+		CrossReference.of(text, 2, trailer(1), unlimited).tellsOf(0) shouldBe true
 	}
 })

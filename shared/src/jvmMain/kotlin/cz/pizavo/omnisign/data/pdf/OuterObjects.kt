@@ -10,9 +10,14 @@ import cz.pizavo.omnisign.data.repository.DocumentWork
  * built, which makes this cheap enough for a file of any length: the data of a stream is stepped over.
  *
  * @param text The file.
+ * @param meter What the numbers count towards that are kept for the lengths of streams.
  * @param numberIn What the object with a number is, if it is a number itself, as the length of a stream may be.
  */
-internal class OuterObjects(private val text: PdfText, private val numberIn: (Long) -> Long?) : Sequence<OuterObject> {
+internal class OuterObjects(
+	private val text: PdfText,
+	private val meter: ObjectMeter,
+	private val numberIn: (Long) -> Long?,
+) : Sequence<OuterObject> {
 
 	private val work = DocumentWork.current()
 
@@ -25,6 +30,7 @@ internal class OuterObjects(private val text: PdfText, private val numberIn: (Lo
 			.filter { text[it] == 'o' }
 			.mapNotNull(text::objectAt)
 			.mapNotNull { found -> text.numberAt(text.skipBlanks(found.end))?.let { found.number to it } }
+			.onEach { meter.add(NUMBER) }
 			.groupBy({ it.first }, { it.second })
 	}
 
@@ -142,5 +148,8 @@ internal class OuterObjects(private val text: PdfText, private val numberIn: (Lo
 		const val OBJECT_STREAM = "/ObjStm"
 		const val CROSS_REFERENCE = "/XRef"
 		const val CHARACTERS_PER_CHECK = 65_536
+
+		/** What it takes to keep an object that is a number. */
+		const val NUMBER = 170L
 	}
 }
