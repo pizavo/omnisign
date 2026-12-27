@@ -56,10 +56,14 @@ internal class RevocationInquiry(private val verifier: CertificateVerifier) {
 		}
 
 	/**
-	 * Whether the verifier found [answer] to be genuine, which only one of this app's own can tell. An answer it has not
-	 * seen yet, as DSS did not ask for it ([askAbout]), is no reason to give up a signature if it would count.
+	 * Whether the verifier found [answer] to be genuine, which only one of this app's own can tell. An answer it has
+	 * not seen yet, as DSS did not ask for it ([askAbout]), is no reason to give up a signature if it would count.
+	 *
+	 * The judge of trust of the [verifier] itself decides on that. The last validation may have been that of an offline
+	 * copy, for which [OcspResponderVerifier] would not look for data on who signed the answer or on the key above.
 	 */
 	private fun isGenuine(answer: RevocationToken<*>): Boolean =
-		(verifier.revocationDataVerifier as? WorkCheckingRevocationDataVerifier)
-			?.run { isGenuine(answer) || !isAcceptable(answer) && isGenuine(answer) } == true
+		(verifier.revocationDataVerifier as? WorkCheckingRevocationDataVerifier)?.run {
+			isGenuine(answer) || !judgedBy(verifier.trustAnchorVerifier) { isAcceptable(answer) } && isGenuine(answer)
+		} == true
 }

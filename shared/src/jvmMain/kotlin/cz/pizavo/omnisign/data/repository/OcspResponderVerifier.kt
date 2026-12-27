@@ -48,8 +48,7 @@ import java.util.Date
  * Everything else is checked as a [WorkCheckingRevocationDataVerifier] does, which is how DSS checks it by
  * default, within the computing time a document may take.
  *
- * An offline copy of a verifier shares its check. Such a copy downloads nothing here either, as DSS asks about an
- * answer only where it could download something in its place.
+ * An offline copy of a verifier shares its check, and nothing is downloaded for such a copy here either.
  *
  * It also remembers whom each signer has answered for ([answeredFor]), which nothing else tells once an answer is
  * refused.
@@ -273,11 +272,17 @@ internal class OcspResponderVerifier(
 	 * once a day or a week, so that there is none for a fresh answer. When nothing newer can be had, what there is
 	 * decides.
 	 *
+	 * Nor is anything downloaded for an offline copy of the verifier, with which DSS looks up the level of a
+	 * signature. It does that for every one of a document before it gives one its first timestamp. Such a copy has a
+	 * judge of trust of its own. The one of [online] has proven no authority of the document by then
+	 * ([ProvenAuthorities]), so the sources would give nothing, and a trial of an extension would keep to that
+	 * ([RevocationInquiry]).
+	 *
 	 * DSS would refuse a list that is newer than the expiry of the certificate and does not say that it reports on
 	 * expired ones. One that names the certificate all the same tells the truth, so it is taken.
 	 */
 	private fun askForNewerData(certificate: CertificateToken, context: ValidationContext, age: () -> Date) {
-		if (online == null || certificate in askedAbout) return
+		if (online == null || trust !== online.trustAnchorVerifier || certificate in askedAbout) return
 		val held = context.getRevocationData(certificate)
 		if (held.any { !it.isInternal }) return
 		val lists = held.filter { it.revocationType == RevocationType.CRL && it.isValid }

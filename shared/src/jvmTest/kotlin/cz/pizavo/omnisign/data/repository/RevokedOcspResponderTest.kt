@@ -1,9 +1,14 @@
 package cz.pizavo.omnisign.data.repository
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
+import cz.pizavo.omnisign.domain.model.result.RenewFileStatus
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
@@ -28,6 +33,8 @@ import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.mockk.mockk
+import org.bouncycastle.cert.ocsp.CertificateStatus
+import org.slf4j.LoggerFactory
 import java.util.Date
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
@@ -515,6 +522,70 @@ class RevokedOcspResponderTest : FunSpec({
 				asked shouldBe listOf(1, 1)
 				judgedFor(extended, lateRevoked).revocations.map { it.method to it.accepted }
 					.shouldContainExactlyInAnyOrder("CRL" to true, "OCSP" to false)
+			}
+		}
+
+	/** The warnings of certificates without a proven authority that [block] logs. */
+	suspend fun warningsOfForgery(block: suspend () -> Unit): List<String> {
+		val logger = LoggerFactory.getLogger(ProvenAuthorities::class.java) as Logger
+		val appender = ListAppender<ILoggingEvent>().apply { start() }
+		logger.addAppender(appender)
+		try {
+			block()
+		} finally {
+			logger.detachAppender(appender)
+		}
+		return appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+	}
+
+	test("extending a document signed again calls no responder forged whose authority only the document holds")
+		.config(timeout = 2.minutes, blockingTest = true) {
+			val unit = lab.authority("Timestamp unit", tsaRoot)
+			val stamperOfUnit = lab.certificate("Stamper of the unit", unit, timeStamping = true)
+			val responderOfUnit = lab.certificate("Responder of the unit", unit, ocspSigning = true, noCheck = false)
+			val signedFirst = lab.withRevocationData(
+				lab.signed(lab.certificate("Plain signer", issuing), stamperOfUnit, age = 3),
+				ocspResponses = listOf(answer(48, stamperOfUnit, unit, responderOfUnit)),
+			)
+			val document = lab.signed(lab.certificate("Second signer", issuing), document = signedFirst)
+
+			LabRenewal(lab, { tempdir() }, *trustedForAll).of(document, stamper) {
+				warningsOfForgery { extend().first.shouldBeRight() }.shouldBeEmpty()
+			}
+			lab.requests shouldContain lab.listPath(unit)
+		}
+
+	test("no signature is given up for good by an answer whose signer, or the renewed key above it, was revoked")
+		.config(timeout = 4.minutes, blockingTest = true) {
+			val renewed = lab.authority("Issuing CA", root)
+			val ofRenewed = lab.certificate("Responder of the renewed key", renewed, ocspSigning = true)
+			val late = lab.certificate("Late signer", issuing, ocspPath = "/late", until = hoursAgo(24))
+			val document =
+				lab.withRevocationData(lab.signed(late, stamper, age = 3), listOf(lab.revocationList(root, 2)))
+			val saving = TestPki(issuing.certificate, issuing.privateKey).buildOcspResponse(
+				late.certificate, CertificateStatus.GOOD, lab.day(0), lab.day(30), archiveCutoff = lab.day(-365),
+			)
+
+			listOf(
+				answer(subject = late) to listOfRoot(hours = 24),
+				lab.ocspResponse(late, issuing, ofRenewed, alongside = listOf(renewed)) to
+					lab.revocationList(root, 0, renewed to hoursAgo(24)),
+			).forEach { (refused, list) ->
+				lab.published[lab.listPath(root)] = list
+				lab.published["/late"] = refused
+
+				LabRenewal(lab, { tempdir() }, *trustedForAll).of(document, stamper) {
+					/** What the next run makes of the document. */
+					suspend fun next() = renew().first.files.single().status
+
+					repeat(2) {
+						lab.requests.clear()
+						next() shouldBe RenewFileStatus.Status.UNRECOVERABLE
+						lab.requests shouldContain "/late"
+					}
+					lab.published["/late"] = saving
+					next() shouldBe RenewFileStatus.Status.RENEWED
+				}
 			}
 		}
 

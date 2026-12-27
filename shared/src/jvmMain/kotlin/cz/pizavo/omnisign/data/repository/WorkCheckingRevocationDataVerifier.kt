@@ -32,7 +32,18 @@ import java.util.Date
  */
 open class WorkCheckingRevocationDataVerifier : RevocationDataVerifier() {
 
-	private var trust: TrustAnchorVerifier? = null
+	/** The judge of trust of the validation that asked last. */
+	private var asking: TrustAnchorVerifier? = null
+
+	/** The judge of trust that [judgedBy] was given, for as long as its question takes. */
+	private var given: TrustAnchorVerifier? = null
+
+	/**
+	 * The judge of trust of the validation that asks, or the one that [judgedBy] was given. An offline copy of a
+	 * verifier has one of its own.
+	 */
+	protected val trust: TrustAnchorVerifier? get() = given ?: asking
+
 	private var context: ValidationContext? = null
 	private var preparedContext: ValidationContext? = null
 	private var preparedSources = 0
@@ -58,7 +69,20 @@ open class WorkCheckingRevocationDataVerifier : RevocationDataVerifier() {
 	override fun getTrustAnchorVerifier(): TrustAnchorVerifier? = null
 
 	override fun setTrustAnchorVerifier(trustAnchorVerifier: TrustAnchorVerifier?) {
-		trust = trustAnchorVerifier
+		asking = trustAnchorVerifier
+	}
+
+	/**
+	 * What [question] returns while [judge] decides whom to trust, or the judge of the last validation if it is `null`.
+	 * A question that comes from no validation has the last one look things up, which sets its own judge each time.
+	 */
+	fun <T> judgedBy(judge: TrustAnchorVerifier?, question: () -> T): T {
+		given = judge
+		try {
+			return question()
+		} finally {
+			given = null
+		}
 	}
 
 	public override fun setValidationContext(validationContext: ValidationContext?) {

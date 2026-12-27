@@ -14,6 +14,7 @@ import eu.europa.esig.dss.spi.DSSUtils
 import eu.europa.esig.dss.spi.exception.DSSExternalResourceException
 import eu.europa.esig.dss.spi.validation.CertificateVerifier
 import eu.europa.esig.dss.spi.validation.RevocationDataVerifier
+import eu.europa.esig.dss.spi.validation.TrustAnchorVerifier
 import eu.europa.esig.dss.spi.validation.ValidationContext
 import eu.europa.esig.dss.spi.x509.CommonCertificateSource
 import eu.europa.esig.dss.spi.x509.ListCertificateSource
@@ -84,7 +85,10 @@ class OcspResponderVerifierTest : FunSpec({
 		every { processedCertificates } returns processed.map { token(it) }.toSet()
 	}
 
-	/** The verifier under [rule] in the [validation], where the certificates of [trusted] are trusted as [type]. */
+	/**
+	 * The verifier under [rule] in the [validation], where the certificates of [trusted] are trusted as [type]. The
+	 * validation is that of [online], if there is one.
+	 */
 	fun verifierWith(
 		rule: OcspResponderRule,
 		validation: ValidationContext? = null,
@@ -94,8 +98,10 @@ class OcspResponderVerifierTest : FunSpec({
 	): OcspResponderVerifier {
 		val source = sourceOf(*trusted)
 		val authorities = TimestampAuthorityRule(trusted.map { token(it) to type }) { false }
-		return OcspResponderVerifier(rule, authorities, online) { source }
-			.apply { validation?.let { setValidationContext(it) } }
+		return OcspResponderVerifier(rule, authorities, online) { source }.apply {
+			validation?.let { setValidationContext(it) }
+			online?.let { setTrustAnchorVerifier(it.trustAnchorVerifier) }
+		}
 	}
 
 	val answer = lab.ocspResponse(signer, issuing, responder)
@@ -622,6 +628,7 @@ class OcspResponderVerifierTest : FunSpec({
 
 			private val sources: CertificateVerifier = mockk {
 				every { trustedCertSources } returns ListCertificateSource()
+				every { trustAnchorVerifier } returns TrustAnchorVerifier.createDefaultTrustAnchorVerifier()
 				every { ocspSource } returns mockk {
 					every { getRevocationToken(token(about), token(issuing)) } answers {
 						asked += "OCSP"
@@ -639,12 +646,13 @@ class OcspResponderVerifierTest : FunSpec({
 			/**
 			 * Whether the answer counts, asked twice, in a validation that holds [statements] and [timestamps]. It
 			 * tells of the signer once it was given it, as DSS leaves out what it was not given. Of the timestamp
-			 * authority it holds [ofStamper].
+			 * authority it holds [ofStamper]. An [offline] validation is that of a copy of the verifier.
 			 */
 			fun counts(
 				statements: List<RevocationToken<*>>,
 				vararg timestamps: TimestampToken,
 				ofStamper: List<RevocationToken<*>> = emptyList(),
+				offline: Boolean = false,
 			): Boolean {
 				val held = statements.toMutableList()
 				var given = false
@@ -662,6 +670,7 @@ class OcspResponderVerifierTest : FunSpec({
 					held += firstArg<RevocationToken<*>>()
 				}
 				val verifier = verifierWith(rule(by, responder), validation, issuing, tsaRoot, online = sources)
+				if (offline) verifier.setTrustAnchorVerifier(TrustAnchorVerifier.createDefaultTrustAnchorVerifier())
 				return List(2) { verifier.isRevocationDataFresh(ofSigner, lab.day(-9), Context.SIGNATURE) }
 					.distinct().single()
 			}
@@ -713,6 +722,13 @@ class OcspResponderVerifierTest : FunSpec({
 					operation.asked.shouldBeEmpty()
 				}
 			}
+		}
+
+		test("it is not asked for in an offline validation, where what the document holds decides") {
+			val operation = Operation { list(0, asking to lab.day(-3)) }
+
+			operation.counts(listOf(list(-2)), offline = true) shouldBe true
+			operation.asked.shouldBeEmpty()
 		}
 
 		test("it is asked for about the key behind the signer as well, whatever the signer's certificate says") {
@@ -811,6 +827,7 @@ class OcspResponderVerifierTest : FunSpec({
 		fun verifierFor(asked: MutableList<CertificateToken>, published: Boolean): OcspResponderVerifier {
 			val sources = mockk<CertificateVerifier> {
 				every { trustedCertSources } returns ListCertificateSource()
+				every { trustAnchorVerifier } returns TrustAnchorVerifier.createDefaultTrustAnchorVerifier()
 				every { ocspSource } returns null
 				every { crlSource } returns mockk {
 					every { getRevocationToken(any(), token(issuing)) } answers {

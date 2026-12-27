@@ -60,20 +60,39 @@ class WorkCheckingRevocationDataVerifierTest : FunSpec({
 			settings(RevocationDataVerifier.createDefaultRevocationDataVerifier())
 	}
 
+	/** A judge of trust that trusts the leaf at the time [now], and one that does not. */
+	fun judges(now: Date): List<TrustAnchorVerifier> = listOf(true, false).map { trusted ->
+		mockk { every { isTrustedAtTime(leaf.token, now, Context.REVOCATION) } returns trusted }
+	}
+
 	test("it trusts what the validation that asks trusts, and lets the next one set its own judge") {
 		val verifier = WorkCheckingRevocationDataVerifier()
 		val now = Date()
-		val (trusting, distrusting) = listOf(true, false).map { trusted ->
-			mockk<TrustAnchorVerifier> {
-				every { isTrustedAtTime(leaf.token, now, Context.REVOCATION) } returns trusted
-			}
-		}
+		val (trusting, distrusting) = judges(now)
 
 		verifier.isRevocationDataSkip(leaf.token, now) shouldBe false
 		verifier.trustAnchorVerifier = trusting
 		verifier.isRevocationDataSkip(leaf.token, now) shouldBe true
 		verifier.trustAnchorVerifier.shouldBeNull()
 		verifier.trustAnchorVerifier = distrusting
+		verifier.isRevocationDataSkip(leaf.token, now) shouldBe false
+	}
+
+	test("the judge that is given for a question stays until its end, whatever judge a validation sets meanwhile") {
+		val verifier = WorkCheckingRevocationDataVerifier()
+		val now = Date()
+		val (trusting, distrusting) = judges(now)
+
+		/** Whether the leaf is trusted while [judge] is the one that is given. */
+		fun isTrusted(judge: TrustAnchorVerifier?): Boolean = verifier.judgedBy(judge) {
+			verifier.trustAnchorVerifier = distrusting
+			verifier.isRevocationDataSkip(leaf.token, now)
+		}
+
+		isTrusted(trusting) shouldBe true
+		verifier.isRevocationDataSkip(leaf.token, now) shouldBe false
+		isTrusted(null) shouldBe false
+		shouldThrow<DocumentTooCostlyError> { verifier.judgedBy(trusting) { throw DocumentTooCostlyError("") } }
 		verifier.isRevocationDataSkip(leaf.token, now) shouldBe false
 	}
 
