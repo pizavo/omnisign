@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.data.service
 
 import cz.pizavo.omnisign.data.file.replaceFileContents
+import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.IOException
 import java.nio.file.AccessDeniedException
@@ -43,9 +44,10 @@ private val logger = KotlinLogging.logger {}
  *
  * An [install] that fails once it has begun to write leaves the job as it was before: one that was set
  * up goes on with its former units, and where there was none, no unit is left behind for
- * [isInstalled] to find. [isInstalled] asks systemd about the timer, since the file alone does not
+ * [status] to find. [status] asks systemd about the timer, since the file alone does not
  * tell that the timer runs: the user may have disabled it, and systemd refuses a timer whose time it
- * cannot read, as earlier versions wrote for an hour of 24.
+ * cannot read, as earlier versions wrote for an hour of 24. A timer the user disabled gets its new units and
+ * stays disabled, unless [install] is asked to switch the job on.
  *
  * An [uninstall] asks systemd too, once it has told it to stop and disable the timer, and fails without
  * deleting the unit files while the timer still runs, so that it can be tried again. A shell entered with
@@ -84,6 +86,7 @@ class SystemdSchedulerService(
 		runAtHour: Int,
 		runAtMinute: Int,
 		logFilePath: String?,
+		switchOn: Boolean,
 	) {
 		val logFile = logFilePath?.let { appendableLogFile(it).toString() }
 		check(isSystemdAvailable()) {
@@ -94,15 +97,16 @@ class SystemdSchedulerService(
 		val unitDir = userUnitDir()
 		val units = mapOf(unitDir / SERVICE_UNIT to serviceUnit, unitDir / TIMER_UNIT to timerUnit)
 		val formerUnits = units.keys.associateWith { if (it.exists()) it.readBytes() else null }
-		val wasInstalled = isInstalled()
+		val formerStatus = status()
 		try {
 			units.forEach { (unit, contents) -> replaceFileContents(unit, contents.encodeToByteArray()) }
 			run(systemctl, "--user", "daemon-reload")
+			if (formerStatus == SchedulerStatus.SWITCHED_OFF && !switchOn) return
 			run(systemctl, "--user", "enable", TIMER_UNIT)
 			run(systemctl, "--user", "start", TIMER_UNIT)
 		} catch (e: Exception) {
 			try {
-				restore(formerUnits, wasInstalled)
+				restore(formerUnits, wasOn = formerStatus == SchedulerStatus.INSTALLED)
 			} catch (failure: IOException) {
 				e.addSuppressed(failure)
 			}
@@ -112,20 +116,20 @@ class SystemdSchedulerService(
 
 	/**
 	 * Put the job back as it was before an [install] that failed part way: each unit file with its former
-	 * contents, or gone where there was none, and the timer running again where the job was installed, or
+	 * contents, or gone where there was none, and the timer running again where the job was switched on, or
 	 * disabled where it was not.
 	 *
 	 * @param formerUnits What each unit file held before, `null` for one that did not exist.
-	 * @param wasInstalled Whether the job was installed before, as [isInstalled] told.
+	 * @param wasOn Whether the job was installed and switched on before, as [status] told.
 	 * @throws IOException When a unit file cannot be put back.
 	 */
-	private fun restore(formerUnits: Map<Path, ByteArray?>, wasInstalled: Boolean) {
-		if (!wasInstalled) runQuietly(systemctl, "--user", "disable", "--now", TIMER_UNIT)
+	private fun restore(formerUnits: Map<Path, ByteArray?>, wasOn: Boolean) {
+		if (!wasOn) runQuietly(systemctl, "--user", "disable", "--now", TIMER_UNIT)
 		formerUnits.forEach { (unit, contents) ->
 			if (contents == null) unit.deleteIfExists() else replaceFileContents(unit, contents)
 		}
 		runQuietly(systemctl, "--user", "daemon-reload")
-		if (wasInstalled) {
+		if (wasOn) {
 			runQuietly(systemctl, "--user", "enable", TIMER_UNIT)
 			runQuietly(systemctl, "--user", "start", TIMER_UNIT)
 		}
@@ -144,46 +148,49 @@ class SystemdSchedulerService(
 	}
 
 	/**
-	 * Whether the timer's unit file exists and systemd does not say that the timer is off, disabled by
-	 * the user for example, or refused for what its file holds (see [timerEnabled]). Where systemd says
-	 * nothing either way, as without a user session, the file alone decides. A timer that is enabled but
-	 * was only stopped counts as installed, as systemd starts it again with the user's service manager, at
-	 * their next login or, with lingering, at the next boot.
+	 * Whether the timer's unit file exists, and whether systemd says that the user switched the timer off, or
+	 * that it refuses it for what its file holds, which counts as not installed (see [timerStatus]). Where
+	 * systemd says nothing either way, as without a user session, the file alone decides. A timer that is
+	 * enabled but was only stopped counts as installed, as systemd starts it again with the user's service
+	 * manager, at their next login or, with lingering, at the next boot.
 	 */
-	override fun isInstalled(): Boolean {
-		if (!(userUnitDir() / TIMER_UNIT).exists()) return false
+	override fun status(): SchedulerStatus {
+		if (!(userUnitDir() / TIMER_UNIT).exists()) return SchedulerStatus.NOT_INSTALLED
 		return try {
 			val (exitCode, output) = execute(
 				systemctl, "--user", "show", TIMER_UNIT, "--property=LoadState", "--property=UnitFileState",
 			)
-			timerEnabled(exitCode, output) ?: true
+			timerStatus(exitCode, output) ?: SchedulerStatus.INSTALLED
 		} catch (e: IOException) {
 			logger.debug(e) { "systemctl is not available on this host" }
-			true
+			SchedulerStatus.INSTALLED
 		}
 	}
 
 	/**
-	 * Whether `systemctl --user show` of the timer's `LoadState` and `UnitFileState`, which exited with
-	 * [exitCode] and wrote [output], says that the timer is on: systemd could load its unit, and its state
-	 * is one `systemctl is-enabled` counts as enabled. Both are asked for, as a timer whose unit systemd
-	 * refuses for a setting in it, and so never starts, still counts as enabled.
+	 * What `systemctl --user show` of the timer's `LoadState` and `UnitFileState`, which exited with
+	 * [exitCode] and wrote [output], says of the job. It is installed when systemd could load the timer's unit
+	 * and its state is one `systemctl is-enabled` counts as enabled, and switched off when the state is another,
+	 * as after `systemctl --user disable`. Both are asked for, as a timer whose unit systemd refuses for a
+	 * setting in it, and so never starts, still counts as enabled. Nobody switched that one off, and setting the
+	 * job up again repairs it, so it counts as not installed.
 	 *
 	 * @param exitCode The exit code of `systemctl`.
 	 * @param output What `systemctl` wrote, its standard error included.
-	 * @return Whether the timer is on, or `null` when `systemctl` failed or did not say, so that nothing
+	 * @return The status of the job, or `null` when `systemctl` failed or did not say, so that nothing
 	 *   rests on a guess.
 	 */
-	internal fun timerEnabled(exitCode: Int, output: String): Boolean? {
+	internal fun timerStatus(exitCode: Int, output: String): SchedulerStatus? {
 		if (exitCode != 0) return null
 		val properties = output.lines().associate { it.substringBefore('=').trim() to it.substringAfter('=', "").trim() }
 		val loadState = properties["LoadState"].orEmpty()
 		val unitFileState = properties["UnitFileState"].orEmpty()
 		return when {
 			loadState.isEmpty() -> null
-			loadState != "loaded" -> false
+			loadState != "loaded" || unitFileState == UNREADABLE_STATE -> SchedulerStatus.NOT_INSTALLED
 			unitFileState.isEmpty() -> null
-			else -> unitFileState in ENABLED_STATES
+			unitFileState in ENABLED_STATES -> SchedulerStatus.INSTALLED
+			else -> SchedulerStatus.SWITCHED_OFF
 		}
 	}
 
@@ -539,5 +546,8 @@ class SystemdSchedulerService(
 
 		/** The states of a unit file for which `systemctl is-enabled` succeeds. */
 		private val ENABLED_STATES = setOf("enabled", "enabled-runtime", "static", "alias", "indirect", "generated")
+
+		/** The state of a unit file that systemd cannot read. */
+		private const val UNREADABLE_STATE = "bad"
 	}
 }

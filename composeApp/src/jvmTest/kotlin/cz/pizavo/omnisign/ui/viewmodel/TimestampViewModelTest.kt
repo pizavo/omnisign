@@ -18,8 +18,10 @@ import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
 import cz.pizavo.omnisign.domain.model.result.ArchivingResult
 import cz.pizavo.omnisign.domain.model.result.DocumentTimestampInfo
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.port.SchedulerPort
 import cz.pizavo.omnisign.domain.repository.ArchivingRepository
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.usecase.ExtendDocumentUseCase
@@ -39,6 +41,7 @@ import io.kotest.matchers.types.shouldBeInstanceOf
 import io.kotest.matchers.types.shouldBeSameInstanceAs
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import kotlinx.coroutines.CompletableDeferred
@@ -1189,9 +1192,12 @@ class TimestampViewModelTest : FunSpec({
 	/**
 	 * Extend a document to B-LTA with Add to renewal job ticked, with the renewal job `nightly` configured and
 	 * every save of the configuration answered by [saved], and return the ViewModel with its renewal offer
-	 * pending.
+	 * pending. The renewal jobs are run by [scheduler], when there is one.
 	 */
-	suspend fun TestScope.extendWithRenewalOffer(saved: OperationResult<Unit>): TimestampViewModel {
+	suspend fun TestScope.extendWithRenewalOffer(
+		saved: OperationResult<Unit>,
+		scheduler: SchedulerPort? = null,
+	): TimestampViewModel {
 		val config = AppConfig(
 			global = GlobalConfig(),
 			renewalJobs = mapOf("nightly" to RenewalJob(name = "nightly", globs = listOf("/archive/*.pdf"))),
@@ -1205,7 +1211,7 @@ class TimestampViewModelTest : FunSpec({
 					newSignatureLevel = "PAdES-BASELINE-LTA",
 				).right()
 		val vm = TimestampViewModel(
-			extendUseCase, getTimestampInfoUseCase, configRepository, RenewalJobAssigner(configRepository),
+			extendUseCase, getTimestampInfoUseCase, configRepository, RenewalJobAssigner(configRepository, scheduler),
 			testDispatcher,
 		)
 		vm.onDocumentChanged(sampleDoc())
@@ -1238,6 +1244,34 @@ class TimestampViewModelTest : FunSpec({
 				offer.assignedJobName shouldBe jobName
 				offer.error.shouldBeNull()
 			}
+		}
+	}
+
+	test("the renewal offer says whether the scheduler is switched off once a job is assigned") {
+		runTest(testDispatcher) {
+			val scheduler = mockk<SchedulerPort>()
+			every { scheduler.status() } returns SchedulerStatus.SWITCHED_OFF
+			val assigning = extendWithRenewalOffer(saved = Unit.right(), scheduler)
+			assigning.pendingRenewalOffer.value.shouldNotBeNull().schedulerSwitchedOff shouldBe false
+			assigning.assignToExistingJob("nightly")
+			val creating = extendWithRenewalOffer(saved = Unit.right(), scheduler)
+			creating.createAndAssignJob(RenewalJob(name = "weekly", globs = listOf(extendedPath)))
+			advanceUntilIdle()
+
+			for ((vm, jobName) in listOf(assigning to "nightly", creating to "weekly")) {
+				val offer = vm.pendingRenewalOffer.value.shouldNotBeNull()
+				offer.assignedJobName shouldBe jobName
+				offer.schedulerSwitchedOff shouldBe true
+			}
+
+			every { scheduler.status() } returns SchedulerStatus.INSTALLED
+			val running = extendWithRenewalOffer(saved = Unit.right(), scheduler)
+			running.assignToExistingJob("nightly")
+			advanceUntilIdle()
+
+			val offer = running.pendingRenewalOffer.value.shouldNotBeNull()
+			offer.assignedJobName shouldBe "nightly"
+			offer.schedulerSwitchedOff shouldBe false
 		}
 	}
 

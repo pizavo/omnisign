@@ -10,10 +10,12 @@ import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
 import cz.pizavo.omnisign.domain.model.config.literalRenewalGlob
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.port.SchedulerPort
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
+import cz.pizavo.omnisign.ui.model.RenewalJobAssignment
 import cz.pizavo.omnisign.ui.model.RenewalOfferError
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
@@ -98,9 +100,9 @@ class RenewalJobAssignerTest : FunSpec({
 		return repository
 	}
 
-	/** A scheduler port that reports the daily renewal job as registered when [installed] is `true`. */
-	fun schedulerInstalled(installed: Boolean): SchedulerPort =
-		mockk<SchedulerPort>(relaxed = true).also { every { it.isInstalled() } returns installed }
+	/** A scheduler port that says that the daily renewal job is in [status]. */
+	fun schedulerIn(status: SchedulerStatus): SchedulerPort =
+		mockk<SchedulerPort>(relaxed = true).also { every { it.status() } returns status }
 
 	test("findCoveringJob covers the file a literal glob names and no other") {
 		covers("/tmp/doc.pdf", "/tmp/doc.pdf") shouldBe true
@@ -281,7 +283,7 @@ class RenewalJobAssignerTest : FunSpec({
 			val assigner = RenewalJobAssigner(configRepository)
 			val result = assigner.assignToExistingJob("myjob", "/new/doc.pdf")
 
-			result.shouldBeRight() shouldBe "myjob"
+			result.shouldBeRight() shouldBe RenewalJobAssignment("myjob")
 			saved.captured.renewalJobs["myjob"]!!.globs shouldBe listOf("/old/*.pdf", "/new/doc.pdf")
 			coVerify(exactly = 1) { configRepository.saveConfig(any()) }
 		}
@@ -325,7 +327,7 @@ class RenewalJobAssignerTest : FunSpec({
 			val job = RenewalJob(name = "newjob", globs = listOf("/docs/file.pdf"))
 			val result = assigner.createNewJob(job)
 
-			result.shouldBeRight() shouldBe "newjob"
+			result.shouldBeRight() shouldBe RenewalJobAssignment("newjob")
 			saved.captured.renewalJobs["newjob"]!!.globs shouldBe listOf("/docs/file.pdf")
 		}
 	}
@@ -353,13 +355,13 @@ class RenewalJobAssignerTest : FunSpec({
 			coEvery { configRepository.loadConfig() } returns appConfig.right()
 			coEvery { configRepository.saveConfig(any()) } returns Unit.right()
 			val scheduler = mockk<SchedulerPort>(relaxed = true)
-			every { scheduler.isInstalled() } returns false
+			every { scheduler.status() } returns SchedulerStatus.NOT_INSTALLED
 
 			val assigner = RenewalJobAssigner(configRepository, scheduler, "/opt/omnisign/bin/OmniSign")
 			assigner.createNewJob(RenewalJob(name = "newjob", globs = listOf("/docs/file.pdf")))
 
 			verify(exactly = 1) {
-				scheduler.install("/opt/omnisign/bin/OmniSign", 5, 30, "/var/log/r.log")
+				scheduler.install("/opt/omnisign/bin/OmniSign", 5, 30, "/var/log/r.log", false)
 			}
 		}
 	}
@@ -371,12 +373,12 @@ class RenewalJobAssignerTest : FunSpec({
 					emptyConfig().copy(renewalJobs = mapOf("myjob" to job)).right()
 			coEvery { configRepository.saveConfig(any()) } returns Unit.right()
 			val scheduler = mockk<SchedulerPort>(relaxed = true)
-			every { scheduler.isInstalled() } returns false
+			every { scheduler.status() } returns SchedulerStatus.NOT_INSTALLED
 
 			val assigner = RenewalJobAssigner(configRepository, scheduler, "/opt/omnisign/bin/OmniSign")
 			assigner.assignToExistingJob("myjob", "/new/doc.pdf")
 
-			verify(exactly = 1) { scheduler.install(any(), any(), any(), any()) }
+			verify(exactly = 1) { scheduler.install(any(), any(), any(), any(), any()) }
 		}
 	}
 
@@ -385,12 +387,69 @@ class RenewalJobAssignerTest : FunSpec({
 			coEvery { configRepository.loadConfig() } returns emptyConfig().right()
 			coEvery { configRepository.saveConfig(any()) } returns Unit.right()
 			val scheduler = mockk<SchedulerPort>(relaxed = true)
-			every { scheduler.isInstalled() } returns true
+			every { scheduler.status() } returns SchedulerStatus.INSTALLED
 
 			val assigner = RenewalJobAssigner(configRepository, scheduler, "/opt/omnisign/bin/OmniSign")
 			assigner.createNewJob(RenewalJob(name = "newjob", globs = listOf("/docs/file.pdf")))
 
-			verify(exactly = 0) { scheduler.install(any(), any(), any(), any()) }
+			verify(exactly = 0) { scheduler.install(any(), any(), any(), any(), any()) }
+		}
+	}
+
+	test("a scheduler the user switched off stays off, and the assignment says so, whatever program would run") {
+		runTest {
+			val job = RenewalJob(name = "myjob", globs = listOf("/old/*.pdf"))
+			for (program in listOf("/opt/omnisign/bin/OmniSign", null)) {
+				coEvery { configRepository.loadConfig() } returns
+						emptyConfig().copy(renewalJobs = mapOf("myjob" to job)).right()
+				coEvery { configRepository.saveConfig(any()) } returns Unit.right()
+				val scheduler = mockk<SchedulerPort>(relaxed = true)
+				every { scheduler.status() } returns SchedulerStatus.SWITCHED_OFF
+				val assigner = RenewalJobAssigner(configRepository, scheduler, program)
+
+				assigner.assignToExistingJob("myjob", "/new/doc.pdf").shouldBeRight() shouldBe
+					RenewalJobAssignment("myjob", schedulerSwitchedOff = true)
+				assigner.createNewJob(RenewalJob("newjob", listOf("/docs/file.pdf"))).shouldBeRight() shouldBe
+					RenewalJobAssignment("newjob", schedulerSwitchedOff = true)
+
+				verify(exactly = 0) { scheduler.install(any(), any(), any(), any(), any()) }
+				coVerify(exactly = 2) { configRepository.saveConfig(any()) }
+				clearMocks(configRepository)
+			}
+		}
+	}
+
+	test("an assignment to a job registers nothing and says nothing where the scheduler cannot be asked") {
+		runTest {
+			coEvery { configRepository.loadConfig() } returns emptyConfig().right()
+			coEvery { configRepository.saveConfig(any()) } returns Unit.right()
+			val scheduler = mockk<SchedulerPort>(relaxed = true)
+			every { scheduler.status() } throws IllegalStateException("schtasks not found")
+
+			val result = RenewalJobAssigner(configRepository, scheduler, "/opt/omnisign/bin/OmniSign")
+				.createNewJob(RenewalJob(name = "newjob", globs = listOf("/docs/file.pdf")))
+
+			result.shouldBeRight() shouldBe RenewalJobAssignment("newjob")
+			verify(exactly = 0) { scheduler.install(any(), any(), any(), any(), any()) }
+		}
+	}
+
+	test("the offer for a file a job covers says whether the scheduler is switched off, and asks for no other file") {
+		runTest {
+			val job = RenewalJob(name = "archive", globs = listOf("/archive/**/*.pdf"))
+			coEvery { configRepository.getCurrentConfig() } returns
+					emptyConfig().copy(renewalJobs = mapOf("archive" to job))
+
+			for (status in SchedulerStatus.entries) {
+				val scheduler = mockk<SchedulerPort>()
+				every { scheduler.status() } returns status
+				val assigner = RenewalJobAssigner(configRepository, scheduler)
+
+				assigner.buildOfferState("/other/doc.pdf").schedulerSwitchedOff shouldBe false
+				verify(exactly = 0) { scheduler.status() }
+				assigner.buildOfferState("/archive/deep/doc.pdf").schedulerSwitchedOff shouldBe
+					(status == SchedulerStatus.SWITCHED_OFF)
+			}
 		}
 	}
 
@@ -399,7 +458,7 @@ class RenewalJobAssignerTest : FunSpec({
 			coEvery { configRepository.loadConfig() } returns emptyConfig().right()
 			coEvery { configRepository.saveConfig(any()) } returns Unit.right()
 			val scheduler = mockk<SchedulerPort>(relaxed = true)
-			every { scheduler.isInstalled() } returns true
+			every { scheduler.status() } returns SchedulerStatus.INSTALLED
 
 			val assigner = RenewalJobAssigner(configRepository, scheduler, null)
 			assigner.createNewJob(RenewalJob(name = "newjob", globs = listOf("/docs/file.pdf")))
@@ -414,12 +473,12 @@ class RenewalJobAssignerTest : FunSpec({
 					emptyConfig(SchedulerConfig(cliExecutablePath = "/usr/bin/omnisign-cli")).right()
 			coEvery { configRepository.saveConfig(any()) } returns Unit.right()
 			val scheduler = mockk<SchedulerPort>(relaxed = true)
-			every { scheduler.isInstalled() } returns false
+			every { scheduler.status() } returns SchedulerStatus.NOT_INSTALLED
 
 			val assigner = RenewalJobAssigner(configRepository, scheduler, autoDetectedExecutablePath = null)
 			assigner.createNewJob(RenewalJob(name = "newjob", globs = listOf("/docs/file.pdf")))
 
-			verify(exactly = 1) { scheduler.install("/usr/bin/omnisign-cli", any(), any(), any()) }
+			verify(exactly = 1) { scheduler.install("/usr/bin/omnisign-cli", any(), any(), any(), any()) }
 		}
 	}
 
@@ -428,12 +487,13 @@ class RenewalJobAssignerTest : FunSpec({
 			coEvery { configRepository.loadConfig() } returns emptyConfig().right()
 			coEvery { configRepository.saveConfig(any()) } returns Unit.right()
 			val scheduler = mockk<SchedulerPort>(relaxed = true)
+			every { scheduler.status() } returns SchedulerStatus.NOT_INSTALLED
 
 			val assigner = RenewalJobAssigner(configRepository, scheduler, autoDetectedExecutablePath = null)
 			val result = assigner.createNewJob(RenewalJob(name = "newjob", globs = listOf("/docs/file.pdf")))
 
-			result.shouldBeRight() shouldBe "newjob"
-			verify(exactly = 0) { scheduler.install(any(), any(), any(), any()) }
+			result.shouldBeRight() shouldBe RenewalJobAssignment("newjob")
+			verify(exactly = 0) { scheduler.install(any(), any(), any(), any(), any()) }
 		}
 	}
 
@@ -443,13 +503,14 @@ class RenewalJobAssignerTest : FunSpec({
 			val saved = slot<AppConfig>()
 			coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 			val scheduler = mockk<SchedulerPort>(relaxed = true)
-			every { scheduler.isInstalled() } returns false
-			every { scheduler.install(any(), any(), any(), any()) } throws IllegalStateException("schtasks failed")
+			every { scheduler.status() } returns SchedulerStatus.NOT_INSTALLED
+			every { scheduler.install(any(), any(), any(), any(), any()) } throws
+				IllegalStateException("schtasks failed")
 
 			val assigner = RenewalJobAssigner(configRepository, scheduler, "/opt/omnisign/bin/OmniSign")
 			val result = assigner.createNewJob(RenewalJob(name = "newjob", globs = listOf("/docs/file.pdf")))
 
-			result.shouldBeRight() shouldBe "newjob"
+			result.shouldBeRight() shouldBe RenewalJobAssignment("newjob")
 			saved.captured.renewalJobs["newjob"].shouldNotBeNull()
 		}
 	}
@@ -463,7 +524,7 @@ class RenewalJobAssignerTest : FunSpec({
 			val assigner = RenewalJobAssigner(configRepository)
 			val result = assigner.createNewJob(RenewalJob(name = "newjob", globs = listOf("/docs/file.pdf")))
 
-			result.shouldBeRight() shouldBe "newjob"
+			result.shouldBeRight() shouldBe RenewalJobAssignment("newjob")
 			saved.captured.renewalJobs["newjob"].shouldNotBeNull()
 		}
 	}
@@ -475,14 +536,14 @@ class RenewalJobAssignerTest : FunSpec({
 			coEvery { repository.loadConfig() } returns emptyConfig().copy(renewalJobs = mapOf("myjob" to job)).right()
 			coEvery { repository.saveConfig(any()) } returns ConfigurationError.readOnly("/cfg/config.json").left()
 			val scheduler = mockk<SchedulerPort>(relaxed = true)
-			every { scheduler.isInstalled() } returns false
+			every { scheduler.status() } returns SchedulerStatus.NOT_INSTALLED
 
 			val result = RenewalJobAssigner(repository, scheduler, "/opt/omnisign/bin/OmniSign")
 				.assignToExistingJob("myjob", "/new/doc.pdf")
 
 			result.shouldBeLeft() shouldBe
 				RenewalOfferError.SaveFailed(LocalizableText.of(MessageKey.CONFIG_READ_ONLY, "/cfg/config.json"))
-			verify(exactly = 0) { scheduler.install(any(), any(), any(), any()) }
+			verify(exactly = 0) { scheduler.install(any(), any(), any(), any(), any()) }
 		}
 	}
 
@@ -492,14 +553,14 @@ class RenewalJobAssignerTest : FunSpec({
 			coEvery { repository.loadConfig() } returns emptyConfig().right()
 			coEvery { repository.saveConfig(any()) } returns ConfigurationError.saveFailed(details = "disk full").left()
 			val scheduler = mockk<SchedulerPort>(relaxed = true)
-			every { scheduler.isInstalled() } returns false
+			every { scheduler.status() } returns SchedulerStatus.NOT_INSTALLED
 
 			val result = RenewalJobAssigner(repository, scheduler, "/opt/omnisign/bin/OmniSign")
 				.createNewJob(RenewalJob(name = "newjob", globs = listOf("/docs/file.pdf")))
 
 			result.shouldBeLeft() shouldBe
 				RenewalOfferError.SaveFailed(LocalizableText.of(MessageKey.CONFIG_SAVE_FAILED))
-			verify(exactly = 0) { scheduler.install(any(), any(), any(), any()) }
+			verify(exactly = 0) { scheduler.install(any(), any(), any(), any(), any()) }
 		}
 	}
 
@@ -509,7 +570,8 @@ class RenewalJobAssignerTest : FunSpec({
 			val repository = storing(emptyConfig(schedulerConfig))
 			val job = RenewalJob(name = "newjob", globs = listOf("/docs/file.pdf"))
 
-			RenewalJobAssigner(repository, schedulerInstalled(false), "/opt/omnisign/bin/OmniSign").createNewJob(job)
+			RenewalJobAssigner(repository, schedulerIn(SchedulerStatus.NOT_INSTALLED), "/opt/omnisign/bin/OmniSign")
+				.createNewJob(job)
 
 			repository.getCurrentConfig() shouldBe
 				emptyConfig(schedulerConfig.copy(cliExecutablePath = "/opt/omnisign/bin/OmniSign"))
@@ -522,7 +584,7 @@ class RenewalJobAssignerTest : FunSpec({
 			val job = RenewalJob(name = "myjob", globs = listOf("/old/*.pdf"))
 			val repository = storing(emptyConfig().copy(renewalJobs = mapOf("myjob" to job)))
 
-			RenewalJobAssigner(repository, schedulerInstalled(false), "/opt/omnisign/bin/OmniSign")
+			RenewalJobAssigner(repository, schedulerIn(SchedulerStatus.NOT_INSTALLED), "/opt/omnisign/bin/OmniSign")
 				.assignToExistingJob("myjob", "/new/doc.pdf")
 
 			val stored = repository.getCurrentConfig()
@@ -534,8 +596,8 @@ class RenewalJobAssignerTest : FunSpec({
 	test("the program is saved beside a change saved while the scheduler was being registered") {
 		runTest {
 			val repository = storing(emptyConfig())
-			val scheduler = schedulerInstalled(false)
-			every { scheduler.install(any(), any(), any(), any()) } answers {
+			val scheduler = schedulerIn(SchedulerStatus.NOT_INSTALLED)
+			every { scheduler.install(any(), any(), any(), any(), any()) } answers {
 				runBlocking {
 					repository.saveConfig(repository.getCurrentConfig().copy(activeProfile = "work"))
 				}
@@ -555,7 +617,7 @@ class RenewalJobAssignerTest : FunSpec({
 		runTest {
 			val repository = storing(emptyConfig(SchedulerConfig(cliExecutablePath = "/usr/bin/omnisign-cli")))
 
-			RenewalJobAssigner(repository, schedulerInstalled(true), "/opt/omnisign/bin/OmniSign")
+			RenewalJobAssigner(repository, schedulerIn(SchedulerStatus.INSTALLED), "/opt/omnisign/bin/OmniSign")
 				.createNewJob(RenewalJob(name = "newjob", globs = listOf("/docs/file.pdf")))
 
 			repository.getCurrentConfig().schedulerConfig.cliExecutablePath shouldBe "/usr/bin/omnisign-cli"
@@ -565,8 +627,9 @@ class RenewalJobAssignerTest : FunSpec({
 	test("a scheduler that could not be registered saves no program") {
 		runTest {
 			val repository = storing(emptyConfig())
-			val scheduler = schedulerInstalled(false)
-			every { scheduler.install(any(), any(), any(), any()) } throws IllegalStateException("schtasks failed")
+			val scheduler = schedulerIn(SchedulerStatus.NOT_INSTALLED)
+			every { scheduler.install(any(), any(), any(), any(), any()) } throws
+				IllegalStateException("schtasks failed")
 
 			RenewalJobAssigner(repository, scheduler, "/opt/omnisign/bin/OmniSign")
 				.createNewJob(RenewalJob(name = "newjob", globs = listOf("/docs/file.pdf")))
@@ -583,13 +646,13 @@ class RenewalJobAssignerTest : FunSpec({
 				Unit.right(),
 				ConfigurationError.saveFailed(details = "disk full").left(),
 			)
-			val scheduler = schedulerInstalled(false)
+			val scheduler = schedulerIn(SchedulerStatus.NOT_INSTALLED)
 
 			val result = RenewalJobAssigner(repository, scheduler, "/opt/omnisign/bin/OmniSign")
 				.createNewJob(RenewalJob(name = "newjob", globs = listOf("/docs/file.pdf")))
 
-			result.shouldBeRight() shouldBe "newjob"
-			verify(exactly = 1) { scheduler.install("/opt/omnisign/bin/OmniSign", any(), any(), any()) }
+			result.shouldBeRight() shouldBe RenewalJobAssignment("newjob")
+			verify(exactly = 1) { scheduler.install("/opt/omnisign/bin/OmniSign", any(), any(), any(), any()) }
 			coVerify(exactly = 2) { repository.saveConfig(any()) }
 		}
 	}
@@ -601,7 +664,7 @@ class RenewalJobAssignerTest : FunSpec({
 				emptyConfig().copy(renewalJobs = mapOf("myjob" to RenewalJob("myjob", listOf("/old/*.pdf"))))
 			coEvery { repository.loadConfig() } returns ConfigurationError.unreadable("/cfg/config.json").left()
 			coEvery { repository.saveConfig(any()) } returns Unit.right()
-			val scheduler = schedulerInstalled(false)
+			val scheduler = schedulerIn(SchedulerStatus.NOT_INSTALLED)
 			val assigner = RenewalJobAssigner(repository, scheduler, "/opt/omnisign/bin/OmniSign")
 			val unreadable =
 				RenewalOfferError.SaveFailed(LocalizableText.of(MessageKey.CONFIG_UNREADABLE, "/cfg/config.json"))
@@ -610,7 +673,7 @@ class RenewalJobAssignerTest : FunSpec({
 			assigner.createNewJob(RenewalJob("newjob", listOf("/docs/file.pdf"))).shouldBeLeft() shouldBe unreadable
 
 			coVerify(exactly = 0) { repository.saveConfig(any()) }
-			verify(exactly = 0) { scheduler.install(any(), any(), any(), any()) }
+			verify(exactly = 0) { scheduler.install(any(), any(), any(), any(), any()) }
 		}
 	}
 
@@ -619,7 +682,7 @@ class RenewalJobAssignerTest : FunSpec({
 			val folder = tempdir().toPath().resolve("folder-away")
 			folder.writeText("a file where the folder of the configuration should be")
 			val configFile = folder.resolve("config.json")
-			val scheduler = schedulerInstalled(false)
+			val scheduler = schedulerIn(SchedulerStatus.NOT_INSTALLED)
 			val assigner = RenewalJobAssigner(FileConfigRepository(configFile), scheduler, "/opt/omnisign/bin/OmniSign")
 			val job = RenewalJob("newjob", listOf("/docs/file.pdf"))
 
@@ -627,7 +690,7 @@ class RenewalJobAssignerTest : FunSpec({
 			assigner.createNewJob(job).shouldBeLeft() shouldBe RenewalOfferError.SaveFailed(
 				LocalizableText.of(MessageKey.CONFIG_NOT_CREATED, configFile.toAbsolutePath().toString()),
 			)
-			verify(exactly = 0) { scheduler.install(any(), any(), any(), any()) }
+			verify(exactly = 0) { scheduler.install(any(), any(), any(), any(), any()) }
 
 			folder.deleteExisting()
 			val stored = AppConfig(
@@ -635,7 +698,7 @@ class RenewalJobAssignerTest : FunSpec({
 				renewalJobs = mapOf("old" to RenewalJob("old", listOf("/old/*.pdf"))),
 			)
 			FileConfigRepository(configFile).saveConfig(stored).shouldBeRight()
-			assigner.createNewJob(job).shouldBeRight() shouldBe "newjob"
+			assigner.createNewJob(job).shouldBeRight() shouldBe RenewalJobAssignment("newjob")
 
 			val saved = FileConfigRepository(configFile).loadConfig().shouldBeRight()
 			saved.global shouldBe stored.global
@@ -648,13 +711,13 @@ class RenewalJobAssignerTest : FunSpec({
 			val repository = loadingAs { ConfigurationError.unreadable("/cfg/config.json").left() }
 			val saved = mutableListOf<AppConfig>()
 			coEvery { repository.saveConfig(capture(saved)) } returns Unit.right()
-			val scheduler = schedulerInstalled(false)
+			val scheduler = schedulerIn(SchedulerStatus.NOT_INSTALLED)
 
 			val result = RenewalJobAssigner(repository, scheduler, "/opt/omnisign/bin/OmniSign")
 				.createNewJob(RenewalJob(name = "newjob", globs = listOf("/docs/file.pdf")))
 
-			result.shouldBeRight() shouldBe "newjob"
-			verify(exactly = 1) { scheduler.install("/opt/omnisign/bin/OmniSign", any(), any(), any()) }
+			result.shouldBeRight() shouldBe RenewalJobAssignment("newjob")
+			verify(exactly = 1) { scheduler.install("/opt/omnisign/bin/OmniSign", any(), any(), any(), any()) }
 			saved.single().renewalJobs.keys shouldBe setOf("newjob")
 			saved.single().schedulerConfig.cliExecutablePath.shouldBeNull()
 		}
@@ -663,13 +726,13 @@ class RenewalJobAssignerTest : FunSpec({
 	test("a configuration that throws when read again for the program leaves the job assigned and registered") {
 		runTest {
 			val repository = loadingAs { throw IllegalStateException("the configuration file went away") }
-			val scheduler = schedulerInstalled(false)
+			val scheduler = schedulerIn(SchedulerStatus.NOT_INSTALLED)
 
 			val result = RenewalJobAssigner(repository, scheduler, "/opt/omnisign/bin/OmniSign")
 				.createNewJob(RenewalJob(name = "newjob", globs = listOf("/docs/file.pdf")))
 
-			result.shouldBeRight() shouldBe "newjob"
-			verify(exactly = 1) { scheduler.install("/opt/omnisign/bin/OmniSign", any(), any(), any()) }
+			result.shouldBeRight() shouldBe RenewalJobAssignment("newjob")
+			verify(exactly = 1) { scheduler.install("/opt/omnisign/bin/OmniSign", any(), any(), any(), any()) }
 			coVerify(exactly = 1) { repository.saveConfig(any()) }
 		}
 	}
@@ -679,7 +742,7 @@ class RenewalJobAssignerTest : FunSpec({
 			val repository = loadingAs { throw CancellationException("the offer was closed") }
 
 			shouldThrow<CancellationException> {
-				RenewalJobAssigner(repository, schedulerInstalled(false), "/opt/omnisign/bin/OmniSign")
+				RenewalJobAssigner(repository, schedulerIn(SchedulerStatus.NOT_INSTALLED), "/opt/omnisign/bin/OmniSign")
 					.createNewJob(RenewalJob(name = "newjob", globs = listOf("/docs/file.pdf")))
 			}
 		}

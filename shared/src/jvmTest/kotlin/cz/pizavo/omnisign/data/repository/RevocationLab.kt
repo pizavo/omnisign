@@ -11,6 +11,7 @@ import cz.pizavo.omnisign.domain.model.parameters.ValidationParameters
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.validation.ValidationReport
 import cz.pizavo.omnisign.domain.port.RenewalCheckCache
+import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
 import cz.pizavo.omnisign.domain.service.TimestampHashAlgorithmGuard
 import cz.pizavo.omnisign.e2e.LocalTestTsa
@@ -18,6 +19,7 @@ import cz.pizavo.omnisign.e2e.TestPki
 import cz.pizavo.omnisign.e2e.testKeyPair
 import eu.europa.esig.dss.enumerations.Context
 import eu.europa.esig.dss.enumerations.DigestAlgorithm
+import eu.europa.esig.dss.enumerations.Indication
 import eu.europa.esig.dss.enumerations.SignatureLevel
 import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.model.TimestampBinary
@@ -25,11 +27,16 @@ import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
 import eu.europa.esig.dss.pades.PAdESTimestampParameters
 import eu.europa.esig.dss.pades.signature.PAdESService
+import eu.europa.esig.dss.pades.timestamp.PAdESTimestampService
+import eu.europa.esig.dss.pades.validation.PDFDocumentAnalyzer
+import eu.europa.esig.dss.pades.validation.PDFDocumentValidator
 import eu.europa.esig.dss.pdf.pdfbox.PdfBoxNativeObjectFactory
 import eu.europa.esig.dss.service.http.commons.TimestampDataLoader
 import eu.europa.esig.dss.service.tsp.OnlineTSPSource
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
 import eu.europa.esig.dss.spi.validation.RevocationDataVerifier
+import eu.europa.esig.dss.spi.validation.executor.CompleteValidationContextExecutor
+import eu.europa.esig.dss.spi.x509.CommonTrustedCertificateSource
 import eu.europa.esig.dss.spi.x509.revocation.RevocationToken
 import eu.europa.esig.dss.spi.x509.revocation.crl.ExternalResourcesCRLSource
 import eu.europa.esig.dss.spi.x509.revocation.ocsp.ExternalResourcesOCSPSource
@@ -166,19 +173,21 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 
 	/**
 	 * The revocation list of [issuer], [age] days old, that names the [revoked] certificates, each with the
-	 * time it was revoked. The issuer promises the next one for [until].
+	 * time it was revoked. The issuer promises the next one for [until], and signs with [algorithm].
 	 */
 	fun revocationList(
 		issuer: TestPki.Leaf,
 		age: Int = 0,
 		vararg revoked: Pair<TestPki.Leaf, Date>,
 		until: Date = day(30),
+		algorithm: String = "SHA256withRSA",
 	): ByteArray =
 		TestPki(issuer.certificate, issuer.privateKey).buildCrl(
 			day(-age),
 			until,
 			expiredCertsOnCRL = day(-365),
 			revoked = revoked.associate { (certificate, date) -> certificate.certificate.serialNumber to date },
+			signatureAlgorithm = algorithm,
 		).encoded
 
 	/** The address the revocation list of [issuer] is published at, once it is. */
@@ -382,7 +391,7 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 		}
 	}
 
-	/** A verifier with which DSS changes a document whatever it finds out about its certificates. */
+	/** A verifier with which DSS changes a document whatever it finds out about its certificates and its level. */
 	private fun lenientVerifier() = CommonCertificateVerifier(true).apply {
 		alertOnMissingRevocationData = null
 		alertOnInvalidTimestamp = null
@@ -390,6 +399,7 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 		alertOnExpiredCertificate = null
 		alertOnUncoveredPOE = null
 		alertOnNoRevocationAfterBestSignatureTime = null
+		augmentationAlertOnHigherSignatureLevel = null
 	}
 
 	/** Takes every answer for good and none for fresh, so that DSS embeds whatever a source gives it. */
@@ -434,10 +444,40 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 		}
 	}
 
-	/** [document] with a document timestamp by [tsa] that says it was made [age] days ago. */
-	fun stamped(document: ByteArray, tsa: TestPki.Leaf, age: Int = 10): ByteArray =
+	/**
+	 * [document] with those of the revocation [lists] in it that are about its certificates. PDF viewers add them so
+	 * also to a signature without a timestamp, for which DSS adds none ([withRevocationData]).
+	 */
+	fun withViewerData(document: ByteArray, vararg lists: ByteArray): ByteArray {
+		val analyzer = PDFDocumentAnalyzer(InMemoryDocument(document)).apply {
+			setCertificateVerifier(
+				lenientVerifier().apply {
+					crlSource = ExternalResourcesCRLSource(*lists.map { InMemoryDocument(it) }.toTypedArray())
+					isCheckRevocationForUntrustedChains = true
+					revocationDataVerifier = Credulous()
+				},
+			)
+			setValidationContextExecutor(CompleteValidationContextExecutor.INSTANCE)
+			setPdfObjFactory(PdfBoxNativeObjectFactory())
+		}
+		val data = analyzer.getValidationData(analyzer.signatures, analyzer.detachedTimestamps)
+		return PdfBoxNativeObjectFactory().newPAdESSignatureService()
+			.addDssDictionary(InMemoryDocument(document), data, null, false).openStream().use { it.readBytes() }
+	}
+
+	/**
+	 * [document] with a document timestamp by [tsa] that says it was made [age] days ago.
+	 *
+	 * @param alone Whether it is added alone. Otherwise DSS first writes into the document, for each of its signatures,
+	 *   all that is known about the certificates in it.
+	 */
+	fun stamped(document: ByteArray, tsa: TestPki.Leaf, age: Int = 10, alone: Boolean = false): ByteArray =
 		LocalTestTsa.start(tsa.p12, password, genTime = { day(-age) }).use { server ->
-			timestamped(document, OnlineTSPSource(server.url).apply { setDataLoader(TimestampDataLoader()) })
+			val source = OnlineTSPSource(server.url).apply { setDataLoader(TimestampDataLoader()) }
+			if (!alone) return@use timestamped(document, source)
+			PAdESTimestampService(source, PdfBoxNativeObjectFactory().newArchiveTimestampService())
+				.timestampDocument(InMemoryDocument(document), PAdESTimestampParameters())
+				.openStream().use { it.readBytes() }
 		}
 
 	/**
@@ -500,9 +540,10 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 		vararg trusted: Pair<TestPki.Leaf, TrustedCertificateType>,
 		services: DssServiceFactory = factory,
 		cache: RenewalCheckCache = mockk(relaxed = true) { every { this@mockk.get(any()) } returns null },
+		config: ConfigRepository = mockk { coEvery { getCurrentConfig() } returns AppConfig() },
 	): DssArchivingRepository {
 		return DssArchivingRepository(
-			mockk { coEvery { getCurrentConfig() } returns AppConfig() },
+			config,
 			services,
 			DssWarningSanitizer(),
 			TspErrorDetector(),
@@ -514,6 +555,32 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 			DssLogCapture(),
 			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
 		)
+	}
+
+	/**
+	 * What DSS's own validator makes of the signatures in [pdf] at [time], by the names of their signers: the verdict
+	 * and the level. It trusts [trusted], and has nothing to go by but the document and the revocation [lists] that
+	 * are published at that time.
+	 */
+	fun verdictsAt(
+		time: Date,
+		pdf: ByteArray,
+		trusted: List<TestPki.Leaf>,
+		lists: List<ByteArray> = emptyList(),
+	): Map<String, Pair<Indication, String>> {
+		val anchors = CommonTrustedCertificateSource()
+		trusted.forEach { anchors.addCertificate(CertificateToken(it.certificate)) }
+		val report = PDFDocumentValidator(InMemoryDocument(pdf)).apply {
+			val verifier = CommonCertificateVerifier(true).apply { setTrustedCertSources(anchors) }
+			if (lists.isNotEmpty()) {
+				verifier.crlSource = ExternalResourcesCRLSource(*lists.map { InMemoryDocument(it) }.toTypedArray())
+			}
+			setCertificateVerifier(verifier)
+			setPdfObjFactory(PdfBoxNativeObjectFactory())
+			setValidationTime(time)
+		}.validateDocument().simpleReport
+		return report.signatureIdList
+			.associate { report.getSignedBy(it) to (report.getIndication(it) to report.getSignatureFormat(it).name) }
 	}
 
 	/**

@@ -19,9 +19,11 @@ import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
 import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
 import cz.pizavo.omnisign.domain.model.result.SigningResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.port.SchedulerPort
 import cz.pizavo.omnisign.domain.repository.*
 import cz.pizavo.omnisign.domain.service.TokenService
 import cz.pizavo.omnisign.domain.usecase.ListCertificatesUseCase
@@ -1272,9 +1274,12 @@ class SigningViewModelTest : FunSpec({
 	/**
 	 * Sign a document at B-LTA with Add to renewal job ticked, with the renewal job `nightly` configured and
 	 * every save of the configuration answered by [saved], and return the ViewModel with its renewal offer
-	 * pending.
+	 * pending. The renewal jobs are run by [scheduler], when there is one.
 	 */
-	suspend fun TestScope.signWithRenewalOffer(saved: OperationResult<Unit>): SigningViewModel {
+	suspend fun TestScope.signWithRenewalOffer(
+		saved: OperationResult<Unit>,
+		scheduler: SchedulerPort? = null,
+	): SigningViewModel {
 		val config = AppConfig(
 			global = GlobalConfig(defaultSignatureLevel = SignatureLevel.PADES_BASELINE_LTA),
 			renewalJobs = mapOf("nightly" to RenewalJob(name = "nightly", globs = listOf("/archive/*.pdf"))),
@@ -1293,7 +1298,7 @@ class SigningViewModelTest : FunSpec({
 				).right()
 		val vm = SigningViewModel(
 			signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository, tokenService,
-			RenewalJobAssigner(configRepository), ioDispatcher = testDispatcher,
+			RenewalJobAssigner(configRepository, scheduler), ioDispatcher = testDispatcher,
 		)
 		vm.open(sampleDoc())
 		advanceUntilIdle()
@@ -1323,6 +1328,34 @@ class SigningViewModelTest : FunSpec({
 				offer.assignedJobName shouldBe jobName
 				offer.error.shouldBeNull()
 			}
+		}
+	}
+
+	test("the renewal offer says whether the scheduler is switched off once a job is assigned") {
+		runTest(testDispatcher) {
+			val scheduler = mockk<SchedulerPort>()
+			every { scheduler.status() } returns SchedulerStatus.SWITCHED_OFF
+			val assigning = signWithRenewalOffer(saved = Unit.right(), scheduler)
+			assigning.pendingRenewalOffer.value.shouldNotBeNull().schedulerSwitchedOff shouldBe false
+			assigning.assignToExistingJob("nightly")
+			val creating = signWithRenewalOffer(saved = Unit.right(), scheduler)
+			creating.createAndAssignJob(RenewalJob(name = "weekly", globs = listOf(signedPath)))
+			advanceUntilIdle()
+
+			for ((vm, jobName) in listOf(assigning to "nightly", creating to "weekly")) {
+				val offer = vm.pendingRenewalOffer.value.shouldNotBeNull()
+				offer.assignedJobName shouldBe jobName
+				offer.schedulerSwitchedOff shouldBe true
+			}
+
+			every { scheduler.status() } returns SchedulerStatus.INSTALLED
+			val running = signWithRenewalOffer(saved = Unit.right(), scheduler)
+			running.assignToExistingJob("nightly")
+			advanceUntilIdle()
+
+			val offer = running.pendingRenewalOffer.value.shouldNotBeNull()
+			offer.assignedJobName shouldBe "nightly"
+			offer.schedulerSwitchedOff shouldBe false
 		}
 	}
 

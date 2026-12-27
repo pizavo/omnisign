@@ -5,6 +5,7 @@ import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.model.x509.revocation.crl.CRL
 import eu.europa.esig.dss.model.x509.revocation.ocsp.OCSP
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
+import eu.europa.esig.dss.spi.validation.TrustAnchorVerifier
 import eu.europa.esig.dss.spi.x509.revocation.RevocationSourceAlternateUrlsSupport
 import eu.europa.esig.dss.spi.x509.revocation.RevocationToken
 import io.kotest.core.spec.style.FunSpec
@@ -27,7 +28,8 @@ class RevocationInquiryTest : FunSpec({
 	/**
 	 * Whether the certificate counts as answered when it names an OCSP responder if [namesOcsp] and a revocation list
 	 * if [namesList], and its sources give [ocsp] and [crl]. The sources are asked at [others] too, and neither is
-	 * asked at all unless they are [asked]. An answer the verifier has not seen yet is genuine and counts if [counts].
+	 * asked at all unless they are [asked]. An answer the verifier has not seen yet is genuine and counts if [counts],
+	 * which only a validation with the [judge] of trust of the verifier can tell. The last one was an offline copy's.
 	 */
 	fun isAnswered(
 		namesOcsp: Boolean,
@@ -37,16 +39,23 @@ class RevocationInquiryTest : FunSpec({
 		others: List<String> = emptyList(),
 		asked: Boolean = true,
 		counts: Boolean = false,
+		judge: TrustAnchorVerifier? = null,
 	): Boolean {
 		var isSeen = false
+		var judging: TrustAnchorVerifier? = null
 		val verifier = CommonCertificateVerifier().apply {
+			trustAnchorVerifier = judge
 			revocationDataVerifier = mockk<WorkCheckingRevocationDataVerifier>(relaxed = true) {
 				every { isGenuine(genuine) } returns true
 				every { isGenuine(doubtful) } returns false
 				every { isAcceptable(any<RevocationToken<*>>()) } returns false
+				every { judgedBy<Boolean>(any(), any()) } answers {
+					judging = firstArg()
+					secondArg<() -> Boolean>()()
+				}
 				every { isGenuine(unseen) } answers { isSeen }
 				every { isAcceptable(unseen) } answers {
-					isSeen = true
+					isSeen = judging === judge
 					counts
 				}
 			}
@@ -100,6 +109,12 @@ class RevocationInquiryTest : FunSpec({
 		listOf(false, true).forEach { counts ->
 			isAnswered(namesOcsp = false, namesList = true, { null }, { unseen }, counts = counts) shouldBe !counts
 		}
+	}
+
+	test("such an answer is judged as in a validation of the verifier itself, and not of an offline copy") {
+		val judge = TrustAnchorVerifier.createDefaultTrustAnchorVerifier()
+
+		isAnswered(namesOcsp = true, namesList = false, { unseen }, { null }, judge = judge) shouldBe true
 	}
 
 	test("an address that only a trusted list names has to answer too") {

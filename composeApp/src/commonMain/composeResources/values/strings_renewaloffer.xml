@@ -14,5 +14,6 @@
 	<string name="renewaloffer_job_already_exists">A renewal job named '%1$s' already exists.</string>
 	<string name="renewaloffer_assigned_message">The output file has been added to the renewal job "%1$s". The job will add the revocation data or archival timestamp it still lacks, and re-timestamp it whenever its archival timestamp nears expiry.</string>
 	<string name="renewaloffer_covered_message">The output file is already covered by the renewal job "%1$s". No additional configuration is needed — the job will add the revocation data or archival timestamp the file still lacks, and re-timestamp it whenever its archival timestamp nears expiry.</string>
+	<string name="renewaloffer_scheduler_switched_off">Renewal does not run now, because the scheduler is switched off. You can switch it on in Settings → Archiving → Scheduler.</string>
 	<string name="renewaloffer_add_to_existing">Add to "%1$s"</string>
 </resources>

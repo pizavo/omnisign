@@ -207,6 +207,99 @@ such a chain, or with a timestamp by such a server, cannot reach B-LT. The asses
 beside another one too (`leadsToNoTrust`, `LostSignature.isUntrusted`), unless a trusted list could not
 be loaded, and does not cache that verdict, as the user may trust the authority later.
 
+A document timestamp is no part of a signature, and anyone can add one, so one by a server that nobody
+trusts is not held against the signatures it covers. DSS would do so: it calls a signature B-LT only
+while the document has revocation data for each timestamp over it but the last, and it asks for none
+here. Extensions, renewals and the renewal check therefore take such timestamps out of what DSS sees.
+`timestampTrust` finds them. `TrustSearch` goes up from the certificate of each server by every
+certificate that may have issued the one below, as DSS picks one of several that hold the same key. It
+calls a chain untrusted only when all of it is known and none of it is trusted. A chain that lacks an
+issuer which could not be downloaded either is in doubt, and its timestamp counts as before. The same is
+true of every timestamp while a trusted list could not be loaded, and in a configuration that trusts
+nothing. `TimestampHidingPdfObjectFactory` then leaves the untrusted ones out of the revisions of the
+document, and with them out of the levels, the diagnostic data, the times that prove a signature, and
+the deadline of a renewal.
+
+Only a timestamp that does harm is left out. A document that was archived while the server was trusted,
+or by another program, can hold the revocation data about it, with a timestamp by a trusted server above
+both. DSS then puts the signatures below at B-LTA, but it would not without the strange timestamp: an
+archive timestamp has to cover another timestamp or the data about its own server, so DSS would take the
+trusted one for the timestamp of the signature. The document would be archived again, or end in an error
+in each run while the data about the trusted server cannot be had. So `timestampTrust` leaves a timestamp
+in place when a later one verifies that counts, by a trusted server or by one of which nobody can tell
+yet, and every signature below has the data (`harmsNone`). Each has to have it by itself, as DSS judges a
+signature by the validation data that the document got after it and by what the signature brought: a
+revocation list in an attribute of one signature is none of another's. `haveDataAbout` asks DSS's own
+`SignatureValidationContext` for the data, as DSS does when it determines a level.
+
+`TrustSearch` takes the issuers from where DSS takes them: from the document, from the trusted
+certificates and, only for a certificate whose issuer neither holds, from the addresses it names. It goes
+up again after each answer, as that can complete another chain as well. The downloads come from a source
+of its own (`buildSearchAiaSource`) with a small budget, because whoever made the document chose the
+addresses: a search that took them out of the verifier's budget could leave none for the issuers that the
+signatures need. When its own budget runs out, the timestamp counts as before. The certificates that came
+with an untrusted timestamp are hidden from DSS together with it.
+
+No timestamp is hidden while a signature needs it (`TimestampTrust.signaturesInNeedOf`), which is the
+case when its certificate has expired and no other timestamp is from before that. Nobody can add one
+later, so without this timestamp the signature would be lost, while with it the signature is saved once
+somebody trusts the server. An extension by hand and the dialog before it then hide none. The renewal
+check judges the document without the untrusted timestamps first. It gives such a signature up as soon as
+an extension is due for another one, and hands it on in `ArchivingParameters.lostSignatures`, by which the
+extension knows that it may pass the timestamps over. When no other signature is left to save, or DSS would
+refuse the extension, the check judges the document again with all its timestamps.
+
+It also does so when a seal is all that those timestamps lack, as the signatures have the data about
+their servers between them (`TimestampTrust.lackOnlySeal`). Under an archive timestamp they still prove
+the signature when somebody trusts a server only after its certificate has ended. An extension then hides
+none of them, as DSS would add one more timestamp for a signature that has none in sight, and it writes
+the data into the document for every signature. The second look starts from what the first one found due.
+There it is up to DSS whether the signature that needs the timestamps is given up.
+
+Check and extension have to go by the same rule, also where expired certificates are allowed and DSS
+refuses nothing: a check that missed a timestamp which the extension counts would call for the same
+extension in every run. The rule also covers a server that only seems untrusted. A document may hold a
+certificate for one of its authorities that leads elsewhere or nowhere. DSS goes by that one, as it
+downloads no issuer that it knows, and so does the search.
+
+An extension finds the timestamps once, in the document it is given, and hides the same ones wherever
+it reads the document: in the trial of a renewal, in the extension itself, and in every level read from
+the result. If two of these disagreed, a renewed document would look unfinished, and get another
+timestamp in each run. The timestamps it adds are not hidden from the levels of its own result, which a
+user reads as DSS counts them. A verdict on a document that has an untrusted timestamp is not cached, so
+that the timestamp counts as soon as its server is trusted. Neither is one on a document with a timestamp
+in doubt (`TimestampTrust.isSettled`), which may hide that an archive timestamp below it is due. A
+validation hides nothing. It reports such a document as other programs do, and so names a lower level
+for the signatures below the timestamp, which `WARNING_TIMESTAMP_PASSED_OVER` announces. The verdict
+on them does not suffer: the archive timestamp above proves the signatures and the revocation data that
+the document holds.
+
+The configured server can be one that nobody trusts, too. Its timestamps stay in the document, as the
+authority behind it can be trusted at any later time, and `WARNING_TIMESTAMP_SERVER_UNTRUSTED` says what
+they are worth until then. An extension hides those of an earlier one like any other. The renewal check
+and the inspection for the dialog must not hide them all, or each run would find the document unsealed
+and add one more. They count the newest document timestamp when it is by the authority of the configured
+server (`passedOverInCheck`): with the same certificate, or with an issuer in common. Nothing but a
+timestamp shows the certificate of a server, so an extension keeps those that came with an untrusted one
+it added in the `RenewalCheckCache`, by the server's URL and without a time limit
+(`keepUntrustedServer`). A server that nothing is known of yet costs one timestamp to find out. When two
+renewal jobs with an untrusted server each cover the same document, the timestamps of both count for
+either, as the two would otherwise take turns in adding one.
+
+Such a server can seal a signature that has a timestamp, but it cannot give one its first. DSS wants
+revocation data about the first timestamp once the archive timestamp covers it, and looks for none in an
+untrusted chain. So nothing is hidden while a signature has no timestamp but untrusted ones, if the
+certificates kept of the configured server show that nobody trusts it and that it needs such data
+(`ifReplaceableBy`; a self-signed one needs none). DSS then counts the timestamps that the signature has:
+a document that strangers archived stays as it is, and one that has to wait costs no timestamps. What is
+kept of a server is never dropped, so this holds also after it has moved to another authority, until
+somebody trusts the one it had before.
+
+Which timestamp is the newest, and which ones an extension added, does not hang on what the document
+says of itself. Whoever made it can write any length for a timestamp in it, so a length counts only when
+it holds in the document, and only a timestamp that the original lacks counts as added (`addedTo`).
+Otherwise a stranger's timestamp could pass for one by the configured server.
+
 Signing suppresses the two revocation alerts because they fire in the verifier's pre-extension check,
 before the PAdES extension embeds CRL/OCSP data — on a signing operation that reaches B-LT or B-LTA
 they describe a gap the very next step closes.
@@ -259,6 +352,18 @@ issuer covers it. So `DssArchivingRepository` hands `DssWarningSanitizer` the ce
 finished document holds revocation data that passes the acceptance rule, and what DSS said of missing
 data for those is left out; it stays in the raw warnings. At B-T, which needs no revocation data, that
 category is left out altogether.
+
+DSS checks the document timestamps that a file already has just as early. Of a server about which the
+file holds no revocation data yet, as below a timestamp that a PDF viewer added, it logs `The certificate
+… is not known to be not revoked!`, which is also what it logs of a server whose certificate was
+revoked. This is left out only for a certificate that DSS finds not to be revoked when it reads the
+finished document, and only when none of the data there says that it or an authority above it was
+revoked. DSS accepts no data for that which is signed with SHA-1, was issued before the certificate, or
+is signed by an authority that DSS doubts itself. It logs nothing of a certificate that it finds in
+order, nor of one that it does not ask about, so `WorkCheckingRevocationDataVerifier` notes its answers.
+About an authority or a responder that only a signer needs, DSS asks only while it can download data, so
+what it logged of that one stays. So does what it logged of a responder whose answers it can do without
+in the finished document, as it does not ask about that one again.
 
 A download that failed is the exception, as it can matter to such a certificate too. DSS downloads
 again when the data a document holds is older than something the certificate was used for, and when that
@@ -407,7 +512,8 @@ spent on downloads counts, so a slow CRL or a PIN the user has yet to enter cost
 also remembers what came of each address, as DSS builds the same chains again for each step of an
 operation, and which servers did not answer, in an `UnreachableServers` like the one of the revocation
 loader below. Each verifier gets a source, a loader and a budget of its own, and each repository call
-builds one verifier, so nothing of this outlives an operation or reaches another one. A refused download
+builds one verifier, so nothing of this outlives an operation or reaches another one. Only `TrustSearch`
+has a source besides the verifier's, with a budget of 30 seconds and 20 addresses. A refused download
 fails like any other: DSS logs it and leaves the chain incomplete.
 
 DSS fetches revocation data for every chain that ends at a trust anchor, and only the validation
@@ -595,9 +701,10 @@ answer until the next list is out: when nothing newer can be had, or the signer'
 `id-pkix-ocsp-nocheck`, the answer counts as before. The question is asked once for each certificate in
 a validation, and not at all when DSS downloaded the data itself. DSS asks the verifier only about the
 answers it needs, but its verdict chooses among all, so `DssValidationRepository` has
-`checkAllResponders` look at the others before DSS's alerts. An offline copy of a verifier never asks.
-DSS causes the same requests by itself for a document that does not prove the signer's certificate to be
-older than the answer.
+`checkAllResponders` look at the others before DSS's alerts. An offline copy of a verifier never asks:
+it shares the check, but has a judge of trust of its own, by which the check tells it apart. DSS causes
+the same requests by itself for a document that does not prove the signer's certificate to be older than
+the answer.
 
 Only a timestamp that the verdict accepts proves how old an answer is, or anybody could date one back
 with a certificate of their own. There is no verdict yet while DSS gathers revocation data, and at

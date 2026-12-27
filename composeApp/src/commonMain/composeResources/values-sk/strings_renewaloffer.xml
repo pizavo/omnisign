@@ -14,5 +14,6 @@
 	<string name="renewaloffer_job_already_exists">Úloha obnovy s názvom '%1$s' už existuje.</string>
 	<string name="renewaloffer_assigned_message">Výstupný súbor bol pridaný do úlohy obnovy "%1$s". Úloha doň doplní informácie o zrušení alebo archívnu časovú pečiatku, ktoré mu ešte chýbajú, a vždy pri blížiacom sa skončení platnosti jeho archívnej časovej pečiatky ho opatrí novou časovou pečiatkou.</string>
 	<string name="renewaloffer_covered_message">Výstupný súbor je už pokrytý úlohou obnovy "%1$s". Nie je potrebná žiadna ďalšia konfigurácia – úloha do súboru doplní informácie o zrušení alebo archívnu časovú pečiatku, ktoré mu ešte chýbajú, a vždy pri blížiacom sa skončení platnosti jeho archívnej časovej pečiatky ho opatrí novou časovou pečiatkou.</string>
+	<string name="renewaloffer_scheduler_switched_off">Obnova teraz nebeží, pretože plánovač je vypnutý. Zapnúť ho môžete v časti Nastavenia → Archivácia → Plánovač.</string>
 	<string name="renewaloffer_add_to_existing">Pridať do "%1$s"</string>
 </resources>

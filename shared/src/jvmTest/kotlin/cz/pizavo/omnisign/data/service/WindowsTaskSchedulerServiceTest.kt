@@ -1,10 +1,9 @@
 package cz.pizavo.omnisign.data.service
 
+import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
-import io.kotest.matchers.booleans.shouldBeFalse
-import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -19,11 +18,13 @@ import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
 /**
- * Verifies [WindowsTaskSchedulerService] install/uninstall/idempotency, that it reports a
+ * Verifies [WindowsTaskSchedulerService] install/uninstall/idempotency, that it recognises a task that
+ * was disabled and leaves it so unless it is asked to switch it on, that it reports a
  * registration Task Scheduler refuses as plain text, and that the task's command line keeps its
  * quotes, from the registered action to the `cmd` line the task runs, when the executable or the
  * log file has a space in its path. The registration script, the action and the PowerShell command
- * line, which can be checked without registering a task, are verified in [WindowsTaskScriptTest].
+ * line, which can be checked without registering a task, are verified in [WindowsTaskScriptTest], and
+ * how the task's definition is read in [WindowsTaskStatusTest].
  *
  * The tests that reach Task Scheduler run only on Windows, and only for an account that may create
  * scheduled tasks. They work on a task with a random name instead of [OsSchedulerService.JOB_TAG],
@@ -35,7 +36,7 @@ import kotlin.uuid.Uuid
 class WindowsTaskSchedulerServiceTest : FunSpec({
 
 	val taskName = "omnisign-test-${Uuid.random()}"
-	val service = WindowsTaskSchedulerService(taskName = taskName)
+	val service = WindowsTaskSchedulerService(ProcessBuilder::start, taskName = taskName)
 	val spacedExe = "C:\\Users\\Jan Novak\\AppData\\Local\\omnisign-cli\\omnisign.exe"
 	val spacedLog = "C:\\Users\\Jan Novak\\renewal logs\\renew.log"
 
@@ -107,30 +108,44 @@ class WindowsTaskSchedulerServiceTest : FunSpec({
 
 	afterTest { if (isWindows()) schtasks("/delete", "/tn", taskName, "/f") }
 
-	test("install registers the task and isInstalled returns true").config(enabledIf = { canCreateTasks }) {
-		service.install(cliExecutablePath = "C:\\Program Files\\omnisign\\omnisign.exe")
-		service.isInstalled().shouldBeTrue()
+	test("install registers the task, which then counts as installed").config(enabledIf = { canCreateTasks }) {
+		service.install(cliExecutablePath = "C:\\Program Files\\omnisign\\omnisign.exe", switchOn = false)
+		service.status() shouldBe SchedulerStatus.INSTALLED
 	}
 
-	test("uninstall removes the task and isInstalled returns false").config(enabledIf = { canCreateTasks }) {
-		service.install(cliExecutablePath = "C:\\Program Files\\omnisign\\omnisign.exe")
+	test("uninstall removes the task, which then counts as not installed").config(enabledIf = { canCreateTasks }) {
+		service.install(cliExecutablePath = "C:\\Program Files\\omnisign\\omnisign.exe", switchOn = false)
 		service.uninstall()
-		service.isInstalled().shouldBeFalse()
+		service.status() shouldBe SchedulerStatus.NOT_INSTALLED
 	}
 
 	test("install is idempotent — calling twice leaves exactly one task").config(enabledIf = { canCreateTasks }) {
-		service.install(cliExecutablePath = "C:\\omnisign\\omnisign.exe")
-		service.install(cliExecutablePath = "C:\\omnisign\\omnisign.exe")
-		service.isInstalled().shouldBeTrue()
+		service.install(cliExecutablePath = "C:\\omnisign\\omnisign.exe", switchOn = false)
+		service.install(cliExecutablePath = "C:\\omnisign\\omnisign.exe", switchOn = false)
+		service.status() shouldBe SchedulerStatus.INSTALLED
 	}
+
+	test("install updates a task that was disabled without switching it on, unless it is asked to")
+		.config(enabledIf = { canCreateTasks }) {
+			service.install(cliExecutablePath = spacedExe, switchOn = false)
+			schtasks("/change", "/tn", taskName, "/disable") shouldBe 0
+			service.status() shouldBe SchedulerStatus.SWITCHED_OFF
+
+			service.install(cliExecutablePath = spacedExe, logFilePath = spacedLog, switchOn = false)
+			service.status() shouldBe SchedulerStatus.SWITCHED_OFF
+			registeredAction() shouldBe service.buildAction(spacedExe, spacedLog)
+
+			service.install(cliExecutablePath = spacedExe, logFilePath = spacedLog, switchOn = true)
+			service.status() shouldBe SchedulerStatus.INSTALLED
+		}
 
 	test("uninstall on absent task does not throw").config(enabled = isWindows()) {
 		service.uninstall()
-		service.isInstalled().shouldBeFalse()
+		service.status() shouldBe SchedulerStatus.NOT_INSTALLED
 	}
 
 	test("install registers the action's arguments with their quotes intact").config(enabledIf = { canCreateTasks }) {
-		service.install(cliExecutablePath = spacedExe, logFilePath = spacedLog)
+		service.install(cliExecutablePath = spacedExe, logFilePath = spacedLog, switchOn = false)
 
 		registeredAction() shouldBe service.buildAction(spacedExe, spacedLog)
 	}
@@ -138,21 +153,21 @@ class WindowsTaskSchedulerServiceTest : FunSpec({
 	test("install reports a registration PowerShell refuses as plain text, the value it refused included")
 		.config(enabled = isWindows()) {
 			val failure = shouldThrow<IllegalStateException> {
-				service.install(cliExecutablePath = "C:\\omnisign\\omnisign.exe", runAtHour = 25, runAtMinute = 99)
+				service.install("C:\\omnisign\\omnisign.exe", runAtHour = 25, runAtMinute = 99, switchOn = false)
 			}
 
 			failure.message shouldContain "25:99"
 			failure.message shouldNotContain "CLIXML"
 			failure.message shouldNotContain "_x000D__x000A_"
 			failure.message shouldNotContain "\uFFFD"
-			service.isInstalled().shouldBeFalse()
+			service.status() shouldBe SchedulerStatus.NOT_INSTALLED
 		}
 
 	test("install reports a task name Register-ScheduledTask refuses as plain text")
 		.config(enabled = isWindows()) {
-			val refused = WindowsTaskSchedulerService(taskName = "$taskName|refused")
+			val refused = WindowsTaskSchedulerService(ProcessBuilder::start, taskName = "$taskName|refused")
 			val failure = shouldThrow<IllegalStateException> {
-				refused.install(cliExecutablePath = "C:\\omnisign\\omnisign.exe")
+				refused.install(cliExecutablePath = "C:\\omnisign\\omnisign.exe", switchOn = false)
 			}
 
 			failure.message.shouldNotBeNull().substringAfter("): ").shouldNotBeBlank()
@@ -164,7 +179,7 @@ class WindowsTaskSchedulerServiceTest : FunSpec({
 	test("install registers paths with a typographic apostrophe as written").config(enabledIf = { canCreateTasks }) {
 		val exe = "C:\\Users\\O\u2019Brien\\omnisign.exe"
 		val log = "C:\\Users\\O\u2019Brien\\renew.log"
-		service.install(cliExecutablePath = exe, logFilePath = log)
+		service.install(cliExecutablePath = exe, logFilePath = log, switchOn = false)
 
 		registeredAction() shouldBe service.buildAction(exe, log)
 	}

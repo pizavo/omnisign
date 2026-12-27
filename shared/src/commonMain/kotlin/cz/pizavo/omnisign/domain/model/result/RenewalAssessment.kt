@@ -40,7 +40,8 @@ import kotlin.time.Instant
  *   replayed.
  * @property sealsRefresh Whether the step of [RenewalReason.LT_REFRESH_NEEDED] has to seal the new data as well,
  *   rather than leave that to a next one. An extension to any level first adds a timestamp to a document that holds a
- *   signature without one, also when that signature is given up, and that timestamp would seal the old data.
+ *   signature without one, also when that signature is given up, and that timestamp would seal the old data. And one
+ *   to B-LT is refused while all signatures are archived already, if only by timestamps that nobody trusts yet.
  */
 data class RenewalAssessment(
     val need: RenewalNeed,

@@ -6,6 +6,7 @@ import cz.pizavo.omnisign.domain.model.config.service.CrlConfig
 import cz.pizavo.omnisign.domain.model.config.service.OcspConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
+import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.domain.model.value.Sensitive
@@ -90,7 +91,10 @@ import kotlinx.datetime.LocalDate
  * @property stalenessThresholdDays Days without a successful run before the staleness warning fires,
  *   stored as a string for the text field. A save refuses a value below 1 while the warning is on,
  *   and coerces one to 1 while it is off, as the field is then hidden.
- * @property schedulerInstalled Whether the OS scheduler job is currently registered (read-only, queried on the load).
+ * @property schedulerStatus Whether the OS scheduler job is currently registered, and whether the user switched it off
+ *   there (read-only, queried on load and after a save).
+ * @property schedulerSwitchOn Whether the next save switches the OS scheduler job on again after the user switched it
+ *   off. Off until they ask for it, so that no other save does; see [canSwitchSchedulerOn] for when it can be asked.
  * @property schedulerInstallPending Whether the OS scheduler job is missing where Save can register
  *   it: the last save wrote the configuration but could not register the job, or the dialog loaded
  *   renewal jobs and an executable path while the job was not registered, in both cases on a system
@@ -99,8 +103,8 @@ import kotlinx.datetime.LocalDate
  *   change, so Save stays enabled to try again, and is left out of [contentEquals].
  * @property schedulerNeedsLingering Whether the registered OS scheduler job stops running while the
  *   user is logged out, as a systemd user timer does on Linux until lingering is enabled for their
- *   account (read-only, queried on load and after a save while the job is registered, and `false`
- *   while it is not).
+ *   account (read-only, queried on load and after a save while the job is registered and switched on,
+ *   and `false` while it is not).
  * @property renewalRunRecord Status of the most recent renewal batch run (read-only, queried on load), or `null` when none has run or no backend is available.
  * @property renewalRunInFlight Whether a renewal run is executing right now (read-only, queried on
  *   load). Tells a [RenewalRunRecord.runStartedAt] marker belonging to a live run apart from one a
@@ -162,7 +166,8 @@ data class GlobalConfigEditState(
 	val schedulerLogFile: String = "",
 	val stalenessNotificationEnabled: Boolean = SCHEDULER_DEFAULTS.stalenessNotificationEnabled,
 	val stalenessThresholdDays: String = SCHEDULER_DEFAULTS.stalenessThresholdDays.toString(),
-	val schedulerInstalled: Boolean = false,
+	val schedulerStatus: SchedulerStatus = SchedulerStatus.NOT_INSTALLED,
+	val schedulerSwitchOn: Boolean = false,
 	val schedulerInstallPending: Boolean = false,
 	val schedulerNeedsLingering: Boolean = false,
 	val renewalRunRecord: RenewalRunRecord? = null,
@@ -197,6 +202,15 @@ data class GlobalConfigEditState(
 	 */
 	val effectiveSchedulerExecutablePath: String?
 		get() = schedulerAutoDetectedPath ?: schedulerCliPath.trim().ifBlank { null }
+
+	/**
+	 * Whether the user can have the next save switch the OS scheduler job on again ([schedulerSwitchOn]): they
+	 * switched it off, and the save updates it rather than removes it, as it does without renewal jobs or an
+	 * executable path.
+	 */
+	val canSwitchSchedulerOn: Boolean
+		get() = schedulerStatus == SchedulerStatus.SWITCHED_OFF && renewalJobs.isNotEmpty() &&
+				effectiveSchedulerExecutablePath != null
 
 	/**
 	 * Whether the [pkcs11ProbeTimeout] string represents a valid timeout (1–120 seconds).
@@ -392,6 +406,7 @@ data class GlobalConfigEditState(
 				schedulerHour == other.schedulerHour &&
 				schedulerMinute == other.schedulerMinute &&
 				schedulerLogFile == other.schedulerLogFile &&
+				schedulerSwitchOn == other.schedulerSwitchOn &&
 				stalenessNotificationEnabled == other.stalenessNotificationEnabled &&
 				stalenessThresholdDays == other.stalenessThresholdDays &&
 				useNativeTitleBar == other.useNativeTitleBar
@@ -493,7 +508,7 @@ data class GlobalConfigEditState(
 		 * @param availableProfiles Profile names available for the renewal job profile dropdown.
 		 * @param activeProfile The currently active profile name, or `null` if none is active.
 		 * @param schedulerConfig Persisted scheduler settings.
-		 * @param schedulerInstalled Whether the OS scheduler job is currently registered.
+		 * @param schedulerStatus Whether the OS scheduler job is currently registered, and whether it is switched off.
 		 * @param schedulerAutoDetectedPath Auto-detected executable path, or `null` when unavailable.
 		 * @param trustedCertificates Global-scope certificates currently in the app-managed trust store.
 		 * @return A new edit state pre-populated with the config's values.
@@ -506,7 +521,7 @@ data class GlobalConfigEditState(
 			availableProfiles: List<String> = emptyList(),
 			activeProfile: String? = null,
 			schedulerConfig: SchedulerConfig = SchedulerConfig(),
-			schedulerInstalled: Boolean = false,
+			schedulerStatus: SchedulerStatus = SchedulerStatus.NOT_INSTALLED,
 			schedulerAutoDetectedPath: String? = null,
 			trustedCertificates: List<TrustedCertificate> = emptyList(),
 		): GlobalConfigEditState {
@@ -555,7 +570,7 @@ data class GlobalConfigEditState(
 				schedulerLogFile = schedulerConfig.logFilePath.orEmpty(),
 				stalenessNotificationEnabled = schedulerConfig.stalenessNotificationEnabled,
 				stalenessThresholdDays = schedulerConfig.stalenessThresholdDays.toString(),
-				schedulerInstalled = schedulerInstalled,
+				schedulerStatus = schedulerStatus,
 			)
 		}
 	}

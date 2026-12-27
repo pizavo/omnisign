@@ -38,7 +38,8 @@ private val logger = KotlinLogging.logger {}
  * [MAX_BYTES] for several times what a hundred addresses would send.
  *
  * The verifier of each operation gets a loader and a budget of its own from [DssServiceFactory], so
- * neither an earlier document nor another request the server handles at the same time takes any of it.
+ * neither an earlier document nor another request the server handles at the same time takes any of it. Nor
+ * does the search for the timestamp servers of the document, which gets a smaller one ([TrustSearch]).
  *
  * @property maxTime Limit on the time spent on downloads in all.
  * @property maxAddresses Limit on the number of addresses asked.

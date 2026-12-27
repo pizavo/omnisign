@@ -1,17 +1,23 @@
 package cz.pizavo.omnisign.data.repository
 
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType.ANY
+import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel.PADES_BASELINE_LT
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel.PADES_BASELINE_LTA
 import cz.pizavo.omnisign.domain.model.result.RenewFileStatus.Status
 import cz.pizavo.omnisign.domain.model.result.RenewalNeed
 import cz.pizavo.omnisign.domain.model.result.RenewalReason
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.validation.ValidationIndication.TOTAL_PASSED
 import cz.pizavo.omnisign.e2e.TestPki
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.booleans.shouldBeFalse
+import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -54,6 +60,7 @@ class UnkeptRenewalTest : FunSpec({
 	val stranger = lab.certificate("S Stranger", strangers)
 	val expired = lab.certificate("E Expired", signers, until = lab.day(-2))
 	val renewal = LabRenewal(lab, { tempdir() }, *trusted)
+	val underRoot = LabRenewal(lab, { tempdir() }, *trusted, root to ANY)
 	val withRoot = LabRenewal(lab, { tempdir() }, *trusted, root to ANY, issuing to ANY)
 	val published = lab.published.toMap()
 
@@ -470,6 +477,122 @@ class UnkeptRenewalTest : FunSpec({
 				publish(others, isThere = false)
 				isRenewed(asks = 1)
 			}
+		}
+	}
+
+	/** A signed document to which a PDF viewer added the data about its signature and then a timestamp by [tsa]. */
+	fun sealedByViewer(tsa: TestPki.Leaf = other): ByteArray =
+		lab.stamped(
+			lab.withViewerData(lab.signed(first, age = 5), lab.revocationList(signers, age = 4)), tsa, age = 3,
+		)
+
+	test("a document that a PDF viewer sealed is archived with a later signature, as the data for its seal is had") {
+		renewal.of(lab.signed(second, document = sealedByViewer()), server) {
+			extend().first.shouldBeRight().revocationDataMissing.shouldBeFalse()
+
+			isRenewed(asks = 2)
+			archived(file.readBytes()) shouldContainExactlyInAnyOrder listOf("A First", "B Second")
+		}
+	}
+
+	/** What the authority of the server that sealed a document says of it. */
+	val revoked by lazy { lab.revocationList(others, age = 2, other to lab.day(-4)) }
+	val weak by lazy { lab.revocationList(others, age = 2, algorithm = "SHA1withRSA") }
+	val early by lazy { lab.revocationList(others, age = 5) }
+	val young by lazy {
+		lab.certificate("Young Timestamp Server", others, timeStamping = true, from = lab.day(-4))
+	}
+	listOf<Triple<String, () -> ByteArray, () -> ByteArray?>>(
+		Triple("nobody has any", { sealedByViewer() }, { null }),
+		Triple("the published one says that it was revoked", { sealedByViewer() }, { revoked }),
+		Triple(
+			"that in the document says that it was revoked", { lab.withViewerData(sealedByViewer(), revoked) },
+			{ published.getValue(lab.listPath(others)) },
+		),
+		Triple("that in the document was signed with SHA-1", { lab.withViewerData(sealedByViewer(), weak) }, { null }),
+		Triple(
+			"that in the document is older than the server's certificate",
+			{ lab.withViewerData(sealedByViewer(young), early) }, { early },
+		),
+	).forEach { (why, sealed, online) ->
+		test("a document waits for data about the server that sealed it: $why") {
+			val document = lab.signed(second, document = sealed())
+			val path = lab.listPath(others)
+			online()?.let { lab.published[path] = it } ?: lab.published.remove(path)
+
+			renewal.of(document, server) {
+				val result = extend().first.shouldBeRight()
+
+				result.revocationDataMissing.shouldBeTrue()
+				result.annotatedWarnings.map { it.summary } shouldContain
+					LocalizableText.of(MessageKey.WARNING_REVOCATION_STATUS_UNKNOWN, "1 certificate")
+				waits("The revocation data that the signature of A First needs", "for that of a timestamp on it")
+			}
+		}
+	}
+
+	/**
+	 * Have [document], which holds the data that [about] tells about an authority below [root], extended by hand and
+	 * renewed. Either says that data is missing for the signature of [signer] when it [isMissing], and otherwise the
+	 * renewal asks for as many timestamps as [asks] says.
+	 */
+	suspend fun checkUnderRoot(about: String, document: ByteArray, isMissing: Boolean, signer: String, asks: Int) =
+		underRoot.of(document, server) {
+			listOf(PADES_BASELINE_LT, PADES_BASELINE_LTA).forEach { level ->
+				withClue("$about, $level") {
+					extend(level).first.shouldBeRight().revocationDataMissing shouldBe isMissing
+				}
+			}
+			if (isMissing) waits("The revocation data that the signature of $signer needs") else isRenewed(asks)
+		}
+
+	test("a document waits for data about the authority above the server that sealed it") {
+		val chained = lab.certificate("Chained Timestamp Server", issuing, timeStamping = true)
+		val ofServer = lab.revocationList(issuing, age = 2)
+		val good = lab.revocationList(root, age = 2)
+		val sha1 = lab.revocationList(root, age = 2, algorithm = "SHA1withRSA")
+		val revoking = lab.revocationList(root, age = 1, issuing to lab.day(-4))
+		publish(root, isThere = false)
+
+		listOf(
+			Triple("good", listOf(good), false),
+			Triple("good, with that about the server", listOf(good, ofServer), false),
+			Triple("signed with SHA-1", listOf(sha1), true),
+			Triple("signed with SHA-1, with that about the server", listOf(sha1, ofServer), true),
+			Triple("good, and newer that says revoked", listOf(good, revoking), true),
+		).forEach { (about, lists, isMissing) ->
+			val sealed = lists.fold(sealedByViewer(chained)) { document, list -> lab.withViewerData(document, list) }
+			checkUnderRoot(about, lab.signed(second, document = sealed), isMissing, "A First", asks = 2)
+		}
+	}
+
+	test("a document waits for the list about a server while that names a revoked responder and cannot be had") {
+		val answered =
+			lab.certificate("Answered Timestamp Server", issuing, timeStamping = true, ocspPath = "/ocsp/answered")
+		val near = lab.certificate("Near Responder", issuing, ocspSigning = true, noCheck = false)
+		val revoking = lab.revocationList(issuing, age = 1, near to lab.day(-3))
+		val answer = lab.ocspResponse(answered, issuing, near, made = lab.day(-2), asOf = lab.day(-2))
+		val document = lab.withRevocationData(sealedByViewer(answered), listOf(revoking), listOf(answer))
+		lab.published["/ocsp/answered"] = lab.ocspResponse(answered, issuing, near)
+		publish(issuing, isThere = false)
+
+		underRoot.of(lab.signed(second, document = document), server) {
+			waits("The revocation data that the signature of A First needs")
+
+			lab.published[lab.listPath(issuing)] = revoking
+			isRenewed(asks = 2)
+		}
+	}
+
+	test("a document waits for data about the authority above a signer") {
+		val signed = lab.withViewerData(
+			lab.signed(lab.certificate("C Chained", issuing), server, age = 5), lab.revocationList(issuing, age = 4),
+		)
+		publish(root, isThere = false)
+
+		listOf("SHA256withRSA" to false, "SHA1withRSA" to true).forEach { (algorithm, isMissing) ->
+			val document = lab.withViewerData(signed, lab.revocationList(root, age = 1, algorithm = algorithm))
+			checkUnderRoot("signed with $algorithm", document, isMissing, "C Chained", asks = 1)
 		}
 	}
 

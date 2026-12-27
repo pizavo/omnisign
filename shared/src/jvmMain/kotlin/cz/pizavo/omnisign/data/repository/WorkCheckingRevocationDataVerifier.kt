@@ -28,15 +28,29 @@ import java.util.Date
  * instance serves several here, so it takes the judge of trust from the validation that asks, each time.
  *
  * It also remembers which data it found to be genuine ([isGenuine]), which DSS keeps to itself when the data cannot
- * count.
+ * count, and tells which certificates DSS found not to be revoked ([findingNotRevoked]), as DSS logs only the others.
  */
 open class WorkCheckingRevocationDataVerifier : RevocationDataVerifier() {
 
-	private var trust: TrustAnchorVerifier? = null
+	/** The judge of trust of the validation that asked last. */
+	private var asking: TrustAnchorVerifier? = null
+
+	/** The judge of trust that [judgedBy] was given, for as long as its question takes. */
+	private var given: TrustAnchorVerifier? = null
+
+	/**
+	 * The judge of trust of the validation that asks, or the one that [judgedBy] was given. An offline copy of a
+	 * verifier has one of its own.
+	 */
+	protected val trust: TrustAnchorVerifier? get() = given ?: asking
+
 	private var context: ValidationContext? = null
 	private var preparedContext: ValidationContext? = null
 	private var preparedSources = 0
 	private val genuine = mutableSetOf<Pair<String, String>>()
+
+	/** Whether each certificate DSS asked about was not revoked, whenever it asked, by its DSS identifier. */
+	private val statuses = mutableMapOf<String, Boolean>()
 
 	private val ocspCheck = object : OfflineOCSPSource() {
 		override fun getRevocationTokens(
@@ -58,7 +72,20 @@ open class WorkCheckingRevocationDataVerifier : RevocationDataVerifier() {
 	override fun getTrustAnchorVerifier(): TrustAnchorVerifier? = null
 
 	override fun setTrustAnchorVerifier(trustAnchorVerifier: TrustAnchorVerifier?) {
-		trust = trustAnchorVerifier
+		asking = trustAnchorVerifier
+	}
+
+	/**
+	 * What [question] returns while [judge] decides whom to trust, or the judge of the last validation if it is `null`.
+	 * A question that comes from no validation has the last one look things up, which sets its own judge each time.
+	 */
+	fun <T> judgedBy(judge: TrustAnchorVerifier?, question: () -> T): T {
+		given = judge
+		try {
+			return question()
+		} finally {
+			given = null
+		}
 	}
 
 	public override fun setValidationContext(validationContext: ValidationContext?) {
@@ -80,6 +107,22 @@ open class WorkCheckingRevocationDataVerifier : RevocationDataVerifier() {
 		genuine += revocation.identity()
 		return super.isConsistent(revocation)
 	}
+
+	/**
+	 * What [read] returns, and the DSS identifiers of the certificates that DSS asked about while it ran and found not
+	 * to be revoked each time, by data that it accepts. It does not ask about every certificate.
+	 */
+	fun <T> findingNotRevoked(read: () -> T): Pair<T, Set<String>> {
+		statuses.clear()
+		return read() to statuses.filterValues { it }.keys
+	}
+
+	override fun isCertificateNotRevoked(
+		certificateToken: CertificateToken,
+		certificateChain: Collection<CertificateToken>?,
+		controlTime: Date?,
+	): Boolean = super.isCertificateNotRevoked(certificateToken, certificateChain, controlTime)
+		.also { statuses.merge(certificateToken.dssIdAsString, it, Boolean::and) }
 
 	/** The certificate this data is for and the data itself, as one list can be for many certificates. */
 	private fun RevocationToken<*>.identity(): Pair<String, String> =

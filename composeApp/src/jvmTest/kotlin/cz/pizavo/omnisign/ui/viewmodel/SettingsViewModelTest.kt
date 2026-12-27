@@ -13,6 +13,7 @@ import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
+import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
@@ -564,7 +565,7 @@ class SettingsViewModelTest : FunSpec({
                     coVerify(exactly = writes) { configRepository.saveConfig(any()) }
                     vm.state.value.saving shouldBe false
                     vm.state.value.error shouldBe SettingsError.Domain(unreadable.text)
-                    verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any()) }
+                    verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any(), any()) }
                     verify(exactly = 0) { schedulerPort.uninstall() }
                 }
             }
@@ -898,7 +899,7 @@ class SettingsViewModelTest : FunSpec({
 
             successCalled shouldBe false
             coVerify(exactly = 2) { configRepository.saveConfig(any()) }
-            verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any()) }
+            verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any(), any()) }
             verify(exactly = 0) { schedulerPort.uninstall() }
             vm.state.value.error shouldBe SettingsError.Domain(failure.text)
             vm.state.value.saving shouldBe false
@@ -1711,7 +1712,7 @@ class SettingsViewModelTest : FunSpec({
                 ),
             )
             coEvery { configRepository.loadConfig() } returns config.right()
-            every { schedulerPort.isInstalled() } returns true
+            every { schedulerPort.status() } returns SchedulerStatus.INSTALLED
 
             val vm = SettingsViewModel(getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort, ioDispatcher = testDispatcher)
             vm.load()
@@ -1723,7 +1724,7 @@ class SettingsViewModelTest : FunSpec({
             vm.state.value.schedulerLogFile shouldBe "/var/log/omnisign.log"
             vm.state.value.stalenessNotificationEnabled shouldBe false
             vm.state.value.stalenessThresholdDays shouldBe "21"
-            vm.state.value.schedulerInstalled shouldBe true
+            vm.state.value.schedulerStatus shouldBe SchedulerStatus.INSTALLED
         }
     }
 
@@ -1732,7 +1733,7 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.loadConfig() } returns baseConfig.right()
             coEvery { configRepository.getCurrentConfig() } returns baseConfig
             coEvery { configRepository.saveConfig(any()) } returns Unit.right()
-            every { schedulerPort.isInstalled() } returns false andThen true
+            every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED andThen SchedulerStatus.INSTALLED
 
             val vm = SettingsViewModel(
                 getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
@@ -1742,7 +1743,7 @@ class SettingsViewModelTest : FunSpec({
             vm.load()
             advanceUntilIdle()
 
-            vm.state.value.schedulerInstalled shouldBe false
+            vm.state.value.schedulerStatus shouldBe SchedulerStatus.NOT_INSTALLED
 
             val job = RenewalJob(name = "nightly", globs = listOf("/docs/**/*.pdf"))
             vm.updateState {
@@ -1756,9 +1757,9 @@ class SettingsViewModelTest : FunSpec({
             vm.save(onSuccess = {})
             advanceUntilIdle()
 
-            verify { schedulerPort.install("/opt/omnisign/bin/OmniSign", 4, 15, null) }
+            verify { schedulerPort.install("/opt/omnisign/bin/OmniSign", 4, 15, null, false) }
             verify(exactly = 0) { schedulerPort.isAvailable() }
-            vm.state.value.schedulerInstalled shouldBe true
+            vm.state.value.schedulerStatus shouldBe SchedulerStatus.INSTALLED
         }
     }
 
@@ -1767,7 +1768,7 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.loadConfig() } returns baseConfig.right()
             coEvery { configRepository.getCurrentConfig() } returns baseConfig
             coEvery { configRepository.saveConfig(any()) } returns Unit.right()
-            every { schedulerPort.isInstalled() } returns false andThen true
+            every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED andThen SchedulerStatus.INSTALLED
 
             val vm = SettingsViewModel(getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort, ioDispatcher = testDispatcher)
             vm.load()
@@ -1786,8 +1787,8 @@ class SettingsViewModelTest : FunSpec({
             vm.save(onSuccess = {})
             advanceUntilIdle()
 
-            verify { schedulerPort.install("/usr/bin/omnisign", 4, 15, null) }
-            vm.state.value.schedulerInstalled shouldBe true
+            verify { schedulerPort.install("/usr/bin/omnisign", 4, 15, null, false) }
+            vm.state.value.schedulerStatus shouldBe SchedulerStatus.INSTALLED
         }
     }
 
@@ -1801,13 +1802,13 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.loadConfig() } returns config.right()
             coEvery { configRepository.getCurrentConfig() } returns config
             coEvery { configRepository.saveConfig(any()) } returns Unit.right()
-            every { schedulerPort.isInstalled() } returns true andThen false
+            every { schedulerPort.status() } returns SchedulerStatus.INSTALLED andThen SchedulerStatus.NOT_INSTALLED
 
             val vm = SettingsViewModel(getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort, ioDispatcher = testDispatcher)
             vm.load()
             advanceUntilIdle()
 
-            vm.state.value.schedulerInstalled shouldBe true
+            vm.state.value.schedulerStatus shouldBe SchedulerStatus.INSTALLED
 
             vm.updateState { it.copy(renewalJobs = emptyList()) }
 
@@ -1815,8 +1816,8 @@ class SettingsViewModelTest : FunSpec({
             advanceUntilIdle()
 
             verify { schedulerPort.uninstall() }
-            verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any()) }
-            vm.state.value.schedulerInstalled shouldBe false
+            verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any(), any()) }
+            vm.state.value.schedulerStatus shouldBe SchedulerStatus.NOT_INSTALLED
         }
     }
 
@@ -1830,11 +1831,11 @@ class SettingsViewModelTest : FunSpec({
                     stored = firstArg()
                     Unit.right()
                 }
-                var installed = true
+                var status = SchedulerStatus.INSTALLED
                 var refuses = true
-                every { schedulerPort.isInstalled() } answers { installed }
+                every { schedulerPort.status() } answers { status }
                 every { schedulerPort.uninstall() } answers {
-                    if (!refuses) installed = false else failure?.let { throw it }
+                    if (!refuses) status = SchedulerStatus.NOT_INSTALLED else failure?.let { throw it }
                 }
                 val vm = SettingsViewModel(
                     getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
@@ -1852,7 +1853,7 @@ class SettingsViewModelTest : FunSpec({
                 closed shouldBe false
                 stored.renewalJobs shouldBe emptyMap()
                 vm.state.value.error shouldBe SettingsError.SchedulerRemovalFailed(failure?.message)
-                vm.state.value.schedulerInstalled shouldBe true
+                vm.state.value.schedulerStatus shouldBe SchedulerStatus.INSTALLED
                 vm.hasChanges.value shouldBe true
 
                 refuses = false
@@ -1861,7 +1862,7 @@ class SettingsViewModelTest : FunSpec({
 
                 closed shouldBe true
                 vm.state.value.error.shouldBeNull()
-                vm.state.value.schedulerInstalled shouldBe false
+                vm.state.value.schedulerStatus shouldBe SchedulerStatus.NOT_INSTALLED
                 vm.hasChanges.value shouldBe false
             }
         }
@@ -1872,8 +1873,9 @@ class SettingsViewModelTest : FunSpec({
             runTest(testDispatcher) {
                 coEvery { configRepository.loadConfig() } returns baseConfig.right()
                 coEvery { configRepository.saveConfig(any()) } returns Unit.right()
-                every { schedulerPort.isInstalled() } answers {
-                    if (cannotTell) throw IllegalStateException("schtasks not found") else false
+                every { schedulerPort.status() } answers {
+                    if (cannotTell) throw IllegalStateException("schtasks not found")
+                    SchedulerStatus.NOT_INSTALLED
                 }
                 every { schedulerPort.uninstall() } throws IllegalStateException("The service manager cannot be asked")
                 val vm = SettingsViewModel(
@@ -1981,7 +1983,7 @@ class SettingsViewModelTest : FunSpec({
             advanceUntilIdle()
 
             verify { schedulerPort.uninstall() }
-            verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any()) }
+            verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any(), any()) }
         }
     }
 
@@ -2103,9 +2105,9 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.loadConfig() } returns baseConfig.right()
             coEvery { configRepository.getCurrentConfig() } returns baseConfig
             coEvery { configRepository.saveConfig(any()) } returns Unit.right()
-            every { schedulerPort.install(any(), any(), any(), any()) } throws
+            every { schedulerPort.install(any(), any(), any(), any(), any()) } throws
                     IllegalStateException("schtasks failed (exit 1): Access is denied.")
-            every { schedulerPort.isInstalled() } returns false
+            every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
 
             val vm = SettingsViewModel(
                 getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
@@ -2125,7 +2127,7 @@ class SettingsViewModelTest : FunSpec({
             successCalled shouldBe false
             vm.state.value.error.shouldNotBeNull()
             vm.state.value.error shouldBe SettingsError.SchedulerInstallFailed("schtasks failed (exit 1): Access is denied.")
-            vm.state.value.schedulerInstalled shouldBe false
+            vm.state.value.schedulerStatus shouldBe SchedulerStatus.NOT_INSTALLED
             vm.state.value.saving shouldBe false
         }
     }
@@ -2136,11 +2138,13 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.getCurrentConfig() } returns baseConfig
             coEvery { configRepository.saveConfig(any()) } returns Unit.right()
             var installAttempts = 0
-            every { schedulerPort.install(any(), any(), any(), any()) } answers {
+            every { schedulerPort.install(any(), any(), any(), any(), any()) } answers {
                 installAttempts++
                 if (installAttempts == 1) throw IllegalStateException("schtasks failed (exit 1): Access is denied.")
             }
-            every { schedulerPort.isInstalled() } answers { installAttempts > 1 }
+            every { schedulerPort.status() } answers {
+                if (installAttempts > 1) SchedulerStatus.INSTALLED else SchedulerStatus.NOT_INSTALLED
+            }
 
             val vm = SettingsViewModel(
                 getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
@@ -2168,7 +2172,7 @@ class SettingsViewModelTest : FunSpec({
             installAttempts shouldBe 2
             vm.state.value.error.shouldBeNull()
             vm.state.value.schedulerInstallPending shouldBe false
-            vm.state.value.schedulerInstalled shouldBe true
+            vm.state.value.schedulerStatus shouldBe SchedulerStatus.INSTALLED
             vm.hasChanges.value shouldBe false
         }
     }
@@ -2182,8 +2186,9 @@ class SettingsViewModelTest : FunSpec({
             coEvery { trustStore.list(TrustScope.Global) } returns emptyList<TrustedCertificate>().right()
             val failure = TrustStoreError.storageFailed("Access is denied")
             coEvery { trustStore.add(TrustScope.Global, any(), any(), any()) } returns failure.left()
-            every { schedulerPort.install(any(), any(), any(), any()) } throws IllegalStateException("schtasks failed")
-            every { schedulerPort.isInstalled() } returns false
+            every { schedulerPort.install(any(), any(), any(), any(), any()) } throws
+                IllegalStateException("schtasks failed")
+            every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
 
             val vm = SettingsViewModel(
                 getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
@@ -2208,7 +2213,7 @@ class SettingsViewModelTest : FunSpec({
 
             vm.state.value.error shouldBe SettingsError.Domain(failure.text)
             vm.state.value.schedulerInstallPending shouldBe true
-            vm.state.value.schedulerInstalled shouldBe false
+            vm.state.value.schedulerStatus shouldBe SchedulerStatus.NOT_INSTALLED
         }
     }
 
@@ -2217,8 +2222,8 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.loadConfig() } returns baseConfig.right()
             coEvery { configRepository.getCurrentConfig() } returns baseConfig
             coEvery { configRepository.saveConfig(any()) } returns Unit.right()
-            every { schedulerPort.install(any(), any(), any(), any()) } throws IllegalStateException()
-            every { schedulerPort.isInstalled() } returns false
+            every { schedulerPort.install(any(), any(), any(), any(), any()) } throws IllegalStateException()
+            every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
 
             val vm = SettingsViewModel(
                 getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
@@ -2245,9 +2250,11 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.loadConfig() } returns configWithJobs.right()
             coEvery { configRepository.getCurrentConfig() } returns configWithJobs
             coEvery { configRepository.saveConfig(any()) } returns Unit.right()
-            var installed = false
-            every { schedulerPort.isInstalled() } answers { installed }
-            every { schedulerPort.install(any(), any(), any(), any()) } answers { installed = true }
+            var status = SchedulerStatus.NOT_INSTALLED
+            every { schedulerPort.status() } answers { status }
+            every { schedulerPort.install(any(), any(), any(), any(), any()) } answers {
+                status = SchedulerStatus.INSTALLED
+            }
 
             val vm = SettingsViewModel(
                 getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
@@ -2265,7 +2272,7 @@ class SettingsViewModelTest : FunSpec({
             advanceUntilIdle()
 
             successCalled shouldBe true
-            verify(exactly = 1) { schedulerPort.install("/opt/omnisign/bin/OmniSign", any(), any(), any()) }
+            verify(exactly = 1) { schedulerPort.install("/opt/omnisign/bin/OmniSign", any(), any(), any(), any()) }
             vm.state.value.schedulerInstallPending shouldBe false
             vm.hasChanges.value shouldBe false
         }
@@ -2275,7 +2282,7 @@ class SettingsViewModelTest : FunSpec({
         runTest(testDispatcher) {
             val job = RenewalJob(name = "nightly", globs = listOf("/docs/**/*.pdf"))
             coEvery { configRepository.loadConfig() } returns baseConfig.copy(renewalJobs = mapOf("nightly" to job)).right()
-            every { schedulerPort.isInstalled() } returns true
+            every { schedulerPort.status() } returns SchedulerStatus.INSTALLED
 
             val vm = SettingsViewModel(
                 getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
@@ -2294,7 +2301,7 @@ class SettingsViewModelTest : FunSpec({
     test("load leaves Save disabled when there is no renewal job to schedule") {
         runTest(testDispatcher) {
             coEvery { configRepository.loadConfig() } returns baseConfig.right()
-            every { schedulerPort.isInstalled() } returns false
+            every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
 
             val vm = SettingsViewModel(
                 getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
@@ -2314,7 +2321,7 @@ class SettingsViewModelTest : FunSpec({
         runTest(testDispatcher) {
             val job = RenewalJob(name = "nightly", globs = listOf("/docs/**/*.pdf"))
             coEvery { configRepository.loadConfig() } returns baseConfig.copy(renewalJobs = mapOf("nightly" to job)).right()
-            every { schedulerPort.isInstalled() } returns false
+            every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
 
             val vm = SettingsViewModel(
                 getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
@@ -2350,7 +2357,7 @@ class SettingsViewModelTest : FunSpec({
         runTest(testDispatcher) {
             val job = RenewalJob(name = "nightly", globs = listOf("/docs/**/*.pdf"))
             coEvery { configRepository.loadConfig() } returns baseConfig.copy(renewalJobs = mapOf("nightly" to job)).right()
-            every { schedulerPort.isInstalled() } returns false
+            every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
             every { schedulerPort.isAvailable() } returns false
 
             val vm = SettingsViewModel(
@@ -2371,7 +2378,7 @@ class SettingsViewModelTest : FunSpec({
         runTest(testDispatcher) {
             val job = RenewalJob(name = "nightly", globs = listOf("/docs/**/*.pdf"))
             coEvery { configRepository.loadConfig() } returns baseConfig.copy(renewalJobs = mapOf("nightly" to job)).right()
-            every { schedulerPort.isInstalled() } returns false
+            every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
             every { schedulerPort.isAvailable() } throws IllegalStateException("probe interrupted")
 
             val vm = SettingsViewModel(
@@ -2395,8 +2402,8 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.getCurrentConfig() } returns baseConfig
             coEvery { configRepository.saveConfig(any()) } returns Unit.right()
             val noSystemd = "OmniSign's automatic scheduler requires systemd, but no usable user instance was found."
-            every { schedulerPort.install(any(), any(), any(), any()) } throws IllegalStateException(noSystemd)
-            every { schedulerPort.isInstalled() } returns false
+            every { schedulerPort.install(any(), any(), any(), any(), any()) } throws IllegalStateException(noSystemd)
+            every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
             every { schedulerPort.isAvailable() } returns false
 
             val vm = SettingsViewModel(
@@ -2427,7 +2434,7 @@ class SettingsViewModelTest : FunSpec({
         runTest(testDispatcher) {
             val job = RenewalJob(name = "nightly", globs = listOf("/docs/**/*.pdf"))
             coEvery { configRepository.loadConfig() } returns baseConfig.copy(renewalJobs = mapOf("nightly" to job)).right()
-            every { schedulerPort.isInstalled() } returns false
+            every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
             val io = InPlaceDispatcher()
             var askedOnIo: Boolean? = null
             every { schedulerPort.isAvailable() } answers { askedOnIo = io.running; true }
@@ -2450,8 +2457,9 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.loadConfig() } returns baseConfig.right()
             coEvery { configRepository.getCurrentConfig() } returns baseConfig
             coEvery { configRepository.saveConfig(any()) } returns Unit.right()
-            every { schedulerPort.install(any(), any(), any(), any()) } throws IllegalStateException("Access is denied")
-            every { schedulerPort.isInstalled() } returns false
+            every { schedulerPort.install(any(), any(), any(), any(), any()) } throws
+                IllegalStateException("Access is denied")
+            every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
             val io = InPlaceDispatcher()
             var askedOnIo: Boolean? = null
             every { schedulerPort.isAvailable() } answers { askedOnIo = io.running; true }
@@ -2476,7 +2484,7 @@ class SettingsViewModelTest : FunSpec({
     test("load tells whether the registered job stops while the user is logged out, asking on the IO dispatcher") {
         runTest(testDispatcher) {
             coEvery { configRepository.loadConfig() } returns baseConfig.right()
-            every { schedulerPort.isInstalled() } returns true
+            every { schedulerPort.status() } returns SchedulerStatus.INSTALLED
             val io = InPlaceDispatcher()
             var askedOnIo: Boolean? = null
             every { schedulerPort.needsLingering() } answers { askedOnIo = io.running; true }
@@ -2496,7 +2504,7 @@ class SettingsViewModelTest : FunSpec({
     test("load asks nothing about lingering while the job is not registered") {
         runTest(testDispatcher) {
             coEvery { configRepository.loadConfig() } returns baseConfig.right()
-            every { schedulerPort.isInstalled() } returns false
+            every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
             every { schedulerPort.needsLingering() } returns true
 
             val vm = SettingsViewModel(
@@ -2514,7 +2522,7 @@ class SettingsViewModelTest : FunSpec({
     test("load shows no lingering warning, nor an error, when it cannot find out") {
         runTest(testDispatcher) {
             coEvery { configRepository.loadConfig() } returns baseConfig.right()
-            every { schedulerPort.isInstalled() } returns true
+            every { schedulerPort.status() } returns SchedulerStatus.INSTALLED
             every { schedulerPort.needsLingering() } throws IllegalStateException("loginctl hung up")
 
             val vm = SettingsViewModel(
@@ -2534,7 +2542,7 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.loadConfig() } returns baseConfig.right()
             coEvery { configRepository.getCurrentConfig() } returns baseConfig
             coEvery { configRepository.saveConfig(any()) } returns Unit.right()
-            every { schedulerPort.isInstalled() } returns false andThen true
+            every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED andThen SchedulerStatus.INSTALLED
             every { schedulerPort.needsLingering() } returns true
 
             val vm = SettingsViewModel(
@@ -2565,7 +2573,7 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.loadConfig() } returns config.right()
             coEvery { configRepository.getCurrentConfig() } returns config
             coEvery { configRepository.saveConfig(any()) } returns Unit.right()
-            every { schedulerPort.isInstalled() } returns true andThen false
+            every { schedulerPort.status() } returns SchedulerStatus.INSTALLED andThen SchedulerStatus.NOT_INSTALLED
             every { schedulerPort.needsLingering() } returns true
 
             val vm = SettingsViewModel(
@@ -2582,6 +2590,150 @@ class SettingsViewModelTest : FunSpec({
 
             verify { schedulerPort.uninstall() }
             vm.state.value.schedulerNeedsLingering shouldBe false
+        }
+    }
+
+    /**
+     * The form of a configuration that [storesCertificates], with one renewal job, whose scheduler job the user
+     * switched off. An install that asks for the job to be on switches it on, unless [installs] throws, and one that
+     * does not leaves it off.
+     */
+    suspend fun TestScope.loadWithSwitchedOffScheduler(
+        storesCertificates: TrustStore? = null,
+        installs: () -> Unit = {},
+    ): SettingsViewModel {
+        val job = RenewalJob(name = "nightly", globs = listOf("/docs/**/*.pdf"))
+        var stored = baseConfig.copy(renewalJobs = mapOf("nightly" to job))
+        coEvery { configRepository.loadConfig() } answers { stored.right() }
+        coEvery { configRepository.saveConfig(any()) } answers {
+            stored = firstArg()
+            Unit.right()
+        }
+        var status = SchedulerStatus.SWITCHED_OFF
+        every { schedulerPort.status() } answers { status }
+        every { schedulerPort.install(any(), any(), any(), any(), any()) } answers {
+            installs()
+            if (arg(4)) status = SchedulerStatus.INSTALLED
+        }
+        every { schedulerPort.uninstall() } answers { status = SchedulerStatus.NOT_INSTALLED }
+        every { schedulerPort.needsLingering() } returns true
+        val vm = SettingsViewModel(
+            getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+            autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
+            ioDispatcher = testDispatcher, trustStore = storesCertificates,
+        )
+        vm.load()
+        advanceUntilIdle()
+        return vm
+    }
+
+    test("a scheduler job the user switched off is shown so on load, which leaves nothing to save") {
+        runTest(testDispatcher) {
+            val vm = loadWithSwitchedOffScheduler()
+
+            vm.state.value.schedulerStatus shouldBe SchedulerStatus.SWITCHED_OFF
+            vm.state.value.schedulerSwitchOn shouldBe false
+            vm.state.value.schedulerInstallPending shouldBe false
+            vm.state.value.schedulerNeedsLingering shouldBe false
+            vm.hasChanges.value shouldBe false
+        }
+    }
+
+    test("a save updates a scheduler job the user switched off and leaves it off") {
+        runTest(testDispatcher) {
+            val vm = loadWithSwitchedOffScheduler()
+            var closed = false
+
+            vm.updateState { it.copy(schedulerHour = "4") }
+            vm.save(onSuccess = { closed = true })
+            advanceUntilIdle()
+
+            verify(exactly = 1) { schedulerPort.install("/opt/omnisign/bin/OmniSign", 4, 0, null, false) }
+            vm.state.value.schedulerStatus shouldBe SchedulerStatus.SWITCHED_OFF
+            vm.state.value.error.shouldBeNull()
+            vm.hasChanges.value shouldBe false
+            closed shouldBe true
+        }
+    }
+
+    test("a save switches the scheduler job on when the user asks for it, though they change nothing else") {
+        runTest(testDispatcher) {
+            val vm = loadWithSwitchedOffScheduler()
+            var closed = false
+
+            vm.updateState { it.copy(schedulerSwitchOn = true) }
+            advanceUntilIdle()
+            vm.hasChanges.value shouldBe true
+            vm.save(onSuccess = { closed = true })
+            advanceUntilIdle()
+
+            verify(exactly = 1) { schedulerPort.install("/opt/omnisign/bin/OmniSign", 2, 0, null, true) }
+            vm.state.value.schedulerStatus shouldBe SchedulerStatus.INSTALLED
+            vm.state.value.schedulerSwitchOn shouldBe false
+            vm.state.value.schedulerNeedsLingering shouldBe true
+            vm.hasChanges.value shouldBe false
+            closed shouldBe true
+        }
+    }
+
+    test("a request to switch the scheduler job on stays in the form until a save gets it switched on") {
+        runTest(testDispatcher) {
+            var refuses = true
+            val vm = loadWithSwitchedOffScheduler { check(!refuses) { "Access is denied." } }
+            var closed = false
+
+            vm.updateState { it.copy(schedulerSwitchOn = true) }
+            vm.save(onSuccess = { closed = true })
+            advanceUntilIdle()
+
+            closed shouldBe false
+            vm.state.value.error shouldBe SettingsError.SchedulerInstallFailed("Access is denied.")
+            vm.state.value.schedulerStatus shouldBe SchedulerStatus.SWITCHED_OFF
+            vm.state.value.schedulerSwitchOn shouldBe true
+            vm.hasChanges.value shouldBe true
+
+            refuses = false
+            vm.save(onSuccess = { closed = true })
+            advanceUntilIdle()
+
+            closed shouldBe true
+            verify(exactly = 2) { schedulerPort.install(any(), any(), any(), any(), true) }
+            vm.state.value.schedulerStatus shouldBe SchedulerStatus.INSTALLED
+            vm.state.value.schedulerSwitchOn shouldBe false
+        }
+    }
+
+    test("a scheduler job stays switched on when only the staged certificate changes of the save fail") {
+        runTest(testDispatcher) {
+            val trustStore: TrustStore = mockk()
+            coEvery { trustStore.list(TrustScope.Global) } returns emptyList<TrustedCertificate>().right()
+            val failure = TrustStoreError.storageFailed("Access is denied")
+            coEvery { trustStore.remove(TrustScope.Global, any()) } returns failure.left()
+            val vm = loadWithSwitchedOffScheduler(storesCertificates = trustStore)
+
+            vm.updateState { it.copy(schedulerSwitchOn = true, pendingTrustedCertRemovals = setOf("sha256-old")) }
+            vm.save()
+            advanceUntilIdle()
+
+            vm.state.value.error shouldBe SettingsError.Domain(failure.text)
+            vm.state.value.schedulerStatus shouldBe SchedulerStatus.INSTALLED
+            vm.state.value.schedulerSwitchOn shouldBe false
+        }
+    }
+
+    test("a save without renewal jobs removes a scheduler job the user switched off like any other") {
+        runTest(testDispatcher) {
+            val vm = loadWithSwitchedOffScheduler()
+            var closed = false
+            every { schedulerPort.uninstall() } throws IllegalStateException("The task cannot be deleted")
+
+            vm.updateState { it.copy(renewalJobs = emptyList()) }
+            vm.save(onSuccess = { closed = true })
+            advanceUntilIdle()
+
+            closed shouldBe false
+            vm.state.value.error shouldBe SettingsError.SchedulerRemovalFailed("The task cannot be deleted")
+            verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any(), any()) }
         }
     }
 
@@ -2840,7 +2992,7 @@ class SettingsViewModelTest : FunSpec({
             advanceUntilIdle()
 
             vm.state.value.error.shouldNotBeNull()
-            verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any()) }
+            verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any(), any()) }
             verify(exactly = 0) { schedulerPort.uninstall() }
         }
     }
@@ -2854,11 +3006,13 @@ class SettingsViewModelTest : FunSpec({
                 renewalJobs = mapOf("nightly" to job),
                 schedulerConfig = SchedulerConfig(runAtHour = 4, runAtMinute = 15, logFilePath = logFile),
             )
-            var installed = false
+            var status = SchedulerStatus.NOT_INSTALLED
             coEvery { archive.importFullConfig(any()) } returns Unit.right()
             coEvery { configRepository.loadConfig() } returns imported.right()
-            every { schedulerPort.isInstalled() } answers { installed }
-            every { schedulerPort.install(any(), any(), any(), any()) } answers { installed = true }
+            every { schedulerPort.status() } answers { status }
+            every { schedulerPort.install(any(), any(), any(), any(), any()) } answers {
+                status = SchedulerStatus.INSTALLED
+            }
             val vm = SettingsViewModel(
                 getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
@@ -2868,10 +3022,10 @@ class SettingsViewModelTest : FunSpec({
             vm.importConfiguration(byteArrayOf(9))
             advanceUntilIdle()
 
-            verify(exactly = 1) { schedulerPort.install("/opt/omnisign/bin/OmniSign", 4, 15, logFile) }
+            verify(exactly = 1) { schedulerPort.install("/opt/omnisign/bin/OmniSign", 4, 15, logFile, false) }
             verify(exactly = 0) { schedulerPort.uninstall() }
             vm.state.value.renewalJobs shouldBe listOf(job)
-            vm.state.value.schedulerInstalled shouldBe true
+            vm.state.value.schedulerStatus shouldBe SchedulerStatus.INSTALLED
             vm.state.value.error.shouldBeNull()
             vm.hasChanges.value shouldBe false
         }
@@ -2881,14 +3035,14 @@ class SettingsViewModelTest : FunSpec({
         runTest(testDispatcher) {
             val archive = mockk<ConfigArchivePort>()
             val io = InPlaceDispatcher()
-            var installed = true
+            var status = SchedulerStatus.INSTALLED
             var removedOnIo: Boolean? = null
             coEvery { archive.importFullConfig(any()) } returns Unit.right()
             coEvery { configRepository.loadConfig() } returns baseConfig.right()
-            every { schedulerPort.isInstalled() } answers { installed }
+            every { schedulerPort.status() } answers { status }
             every { schedulerPort.uninstall() } answers {
                 removedOnIo = io.running
-                installed = false
+                status = SchedulerStatus.NOT_INSTALLED
             }
             val vm = SettingsViewModel(
                 getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
@@ -2900,9 +3054,9 @@ class SettingsViewModelTest : FunSpec({
             advanceUntilIdle()
 
             verify(exactly = 1) { schedulerPort.uninstall() }
-            verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any()) }
+            verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any(), any()) }
             removedOnIo shouldBe true
-            vm.state.value.schedulerInstalled shouldBe false
+            vm.state.value.schedulerStatus shouldBe SchedulerStatus.NOT_INSTALLED
             vm.hasChanges.value shouldBe false
         }
     }
@@ -2914,8 +3068,9 @@ class SettingsViewModelTest : FunSpec({
             val imported = baseConfig.copy(renewalJobs = mapOf("nightly" to job))
             coEvery { archive.importFullConfig(any()) } returns Unit.right()
             coEvery { configRepository.loadConfig() } returns imported.right()
-            every { schedulerPort.isInstalled() } returns false
-            every { schedulerPort.install(any(), any(), any(), any()) } throws IllegalStateException("schtasks failed")
+            every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
+            every { schedulerPort.install(any(), any(), any(), any(), any()) } throws
+                IllegalStateException("schtasks failed")
             val vm = SettingsViewModel(
                 getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
@@ -2937,7 +3092,7 @@ class SettingsViewModelTest : FunSpec({
             val archive = mockk<ConfigArchivePort>()
             coEvery { archive.importFullConfig(any()) } returns Unit.right()
             coEvery { configRepository.loadConfig() } returns baseConfig.right()
-            every { schedulerPort.isInstalled() } returns true
+            every { schedulerPort.status() } returns SchedulerStatus.INSTALLED
             val vm = SettingsViewModel(
                 getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
@@ -2948,7 +3103,7 @@ class SettingsViewModelTest : FunSpec({
             advanceUntilIdle()
 
             vm.state.value.error shouldBe SettingsError.SchedulerRemovalFailed(null)
-            vm.state.value.schedulerInstalled shouldBe true
+            vm.state.value.schedulerStatus shouldBe SchedulerStatus.INSTALLED
             vm.hasChanges.value shouldBe true
         }
     }
@@ -2968,7 +3123,7 @@ class SettingsViewModelTest : FunSpec({
             vm.importConfiguration(byteArrayOf(9))
             advanceUntilIdle()
 
-            verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any()) }
+            verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any(), any()) }
             verify(exactly = 0) { schedulerPort.uninstall() }
             vm.state.value.error shouldBe SettingsError.Domain(failure.text)
             vm.loaded.value shouldBe false
@@ -2983,8 +3138,9 @@ class SettingsViewModelTest : FunSpec({
             coEvery { archive.importFullConfig(any()) } returns Unit.right()
             coEvery { configRepository.loadConfig() } returns
                 baseConfig.copy(renewalJobs = mapOf("nightly" to job)).right() andThen failure.left()
-            every { schedulerPort.isInstalled() } returns false
-            every { schedulerPort.install(any(), any(), any(), any()) } throws IllegalStateException("schtasks failed")
+            every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
+            every { schedulerPort.install(any(), any(), any(), any(), any()) } throws
+                IllegalStateException("schtasks failed")
             val vm = SettingsViewModel(
                 getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
@@ -2994,7 +3150,7 @@ class SettingsViewModelTest : FunSpec({
             vm.importConfiguration(byteArrayOf(9))
             advanceUntilIdle()
 
-            verify(exactly = 1) { schedulerPort.install(any(), any(), any(), any()) }
+            verify(exactly = 1) { schedulerPort.install(any(), any(), any(), any(), any()) }
             vm.state.value.error shouldBe SettingsError.Domain(failure.text)
             vm.loaded.value shouldBe false
         }
@@ -3008,10 +3164,10 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.loadConfig() } returns
                 baseConfig.right() andThen baseConfig.copy(renewalJobs = mapOf("nightly" to job)).right()
             coEvery { configRepository.saveConfig(any()) } returns Unit.right()
-            every { schedulerPort.isInstalled() } returns false
+            every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
             lateinit var vm: SettingsViewModel
             var loadedWhileSyncing: Boolean? = null
-            every { schedulerPort.install(any(), any(), any(), any()) } answers {
+            every { schedulerPort.install(any(), any(), any(), any(), any()) } answers {
                 loadedWhileSyncing = vm.loaded.value
                 vm.save()
             }
@@ -3061,7 +3217,7 @@ class SettingsViewModelTest : FunSpec({
                 if (writes == 1) saveHeld.await()
                 Unit.right()
             }
-            every { schedulerPort.isInstalled() } returns false
+            every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
             val vm = SettingsViewModel(
                 getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
@@ -3099,7 +3255,7 @@ class SettingsViewModelTest : FunSpec({
                 SchedulerConfig(logFilePath = "omnisign.log") to SettingsError.SchedulerLogFileNotAbsolute,
                 SchedulerConfig(runAtHour = 24) to SettingsError.SchedulerTimeInvalid,
             )
-            every { schedulerPort.isInstalled() } returns true
+            every { schedulerPort.status() } returns SchedulerStatus.INSTALLED
             for ((schedulerConfig, refusal) in refused) {
                 val archive = mockk<ConfigArchivePort>()
                 coEvery { archive.importFullConfig(any()) } returns Unit.right()
@@ -3116,9 +3272,9 @@ class SettingsViewModelTest : FunSpec({
 
                 vm.state.value.error shouldBe refusal
                 vm.state.value.renewalJobs shouldBe listOf(job)
-                vm.state.value.schedulerInstalled shouldBe true
+                vm.state.value.schedulerStatus shouldBe SchedulerStatus.INSTALLED
             }
-            verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any()) }
+            verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any(), any()) }
             verify(exactly = 0) { schedulerPort.uninstall() }
         }
     }
@@ -3129,7 +3285,7 @@ class SettingsViewModelTest : FunSpec({
             coEvery { archive.importFullConfig(any()) } returns Unit.right()
             coEvery { configRepository.loadConfig() } returns
                 baseConfig.copy(schedulerConfig = SchedulerConfig(logFilePath = "omnisign.log")).right()
-            every { schedulerPort.isInstalled() } returns false
+            every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
             val vm = SettingsViewModel(
                 getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",

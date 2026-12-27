@@ -14,8 +14,9 @@ import org.koin.core.component.inject
  * [OsSchedulerService.uninstall] fails where systemd or launchd goes on running the job, or systemd may do so but
  * cannot be asked. It does not report any other refusal, as the OS scheduler refuses to remove a job that is not
  * there too. So the command asks whether the job is installed before and after: it says that it removed the job only
- * when the job was there and is gone, and that it was not installed when there was none. Leftovers of a job that is
- * turned off, which counts as not installed on Linux, are removed all the same.
+ * when the job was there and is gone, and that it was not installed when there was none. A job the user switched off is
+ * there, and is removed like any other. Leftovers of a job whose timer systemd cannot read, which counts as not
+ * installed, are removed all the same.
  *
  * A job that is still there, still loaded or perhaps still loaded afterwards, as when the account may not remove it,
  * and an OS scheduler that cannot be reached or a file of the job that cannot be deleted, end the command with
@@ -29,9 +30,9 @@ class ScheduleUninstall : CliktCommand(name = "uninstall"), KoinComponent {
 	
 	override fun run() {
 		val (wasInstalled, isStillInstalled) = try {
-			val installedBefore = scheduler.isInstalled()
+			val installedBefore = scheduler.status().isSetUp
 			scheduler.uninstall()
-			installedBefore to scheduler.isInstalled()
+			installedBefore to scheduler.status().isSetUp
 		} catch (e: Exception) {
 			failToRemove(schedulerFailureReason(e))
 		}

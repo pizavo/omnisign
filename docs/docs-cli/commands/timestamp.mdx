@@ -89,6 +89,23 @@ or the signatures were changed after they were made, or their signing certificat
 timestamp would prove nothing for them. Have an unchanged copy of the document signed again
 ```
 
+A document timestamp whose server's certificate leads to no trusted certificate proves nothing, and
+anyone can add one. `timestamp` passes over those the document holds already: it extends the signatures
+they cover as if they were not there, leaves them in the file, and names each server in a warning.
+Validation still counts them, so it may name a lower level for these signatures than `timestamp` does.
+Once you trust the authority behind such a server, its timestamps count. None is passed over while a
+trusted list could not be loaded, or while a certificate above its server's is missing and cannot be
+downloaded. Nor is any while a signature needs one of them, as its certificate has expired and no other
+timestamp is from before that: such a signature reaches B-LT only once you trust that authority. Nor is
+any while a signature has no other one and nobody trusts your own timestamp server either, which could not
+replace it. One that does no harm is left alone as well: a timestamp by a trusted server covers it
+already, and the document holds the revocation data about its server for each signature below it.
+
+The timestamps that `timestamp` itself adds stay in the document and count in the level it names,
+whoever trusts their server. When nobody does, a warning says that they protect the signatures only once
+the authority behind the server is trusted. Until then the next extension passes them over, too, while
+[`renew`](renew) asks for no other timestamp before the last of them is due.
+
 ## When the level is not reached
 
 `timestamp` reads the level the document reached back from it and compares it with the level asked for.

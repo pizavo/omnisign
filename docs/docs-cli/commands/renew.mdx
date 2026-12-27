@@ -70,6 +70,41 @@ once a certificate missing in between can be downloaded, the next run archives t
 others. No signature is passed over for this while a trusted list could not be loaded, and a document
 with no other signature to renew is reported as an error that names the signer.
 
+A **document timestamp by a server that nobody trusts** neither helps nor harms, though anyone can add
+one to a PDF. It proves nothing and sets no date, and the signatures it covers are archived as if it
+were not there. It stays in the file as it is, and the run that renews the document names its server
+once, in a warning. Validation, by OmniSign and by other programs, still counts such a timestamp and
+looks for revocation data about its server, so it may name a lower level for these signatures, such as
+B-T. The archival timestamp protects them all the same. Once you trust the authority behind the server,
+the timestamp counts, and the next run archives the document with it.
+
+One that does no harm is left alone, without a warning: a timestamp by a trusted server covers it
+already, and the document holds the revocation data about its server for each signature below it. That is
+how a document looks which was archived while the server was still trusted.
+
+A signature may need such a timestamp, though: its certificate has expired, and no other timestamp is
+from before that. It is not given up, as the timestamp saves it once you trust the server. Its document
+waits until then, and each run that has something to add reports it as an error. Only when another
+signature in the document can be archived without the timestamp is the document renewed for that one. The
+run then says that the first cannot be preserved until you trust the authority.
+
+No timestamp is passed over while a trusted list could not be loaded, and none whose server's certificate
+leads to a trusted one, also when its revocation data cannot be had at the moment. Nor is one passed over
+while a certificate above its server's is missing from the document and cannot be downloaded, as nobody
+can tell then who trusts it. Until that changes, such a timestamp can keep the document from being
+archived.
+
+**Your own timestamp server** may be one that nobody trusts, too. Its timestamps count only once its
+authority is trusted, but that can happen at any later time, and the timestamp in the file then saves
+the signatures. So a renewal keeps it, and the run that adds it names the server in a warning. The next
+runs leave the document alone until that timestamp is due itself, as the newest timestamp of a document
+counts for them when it is by the configured server, or by another one of the same authority. Only a
+timestamp shows the certificate of its server, so `renew` remembers the certificates of a server that
+nobody trusts once an extension has used it. From then on it passes no timestamp over while a signature
+has none but such ones, as your server could not replace them, unless its certificate is self-signed.
+That does not change when the server moves to another authority, until you trust the one it had before.
+To have the timestamps count now, add the certificate of the authority to the trusted ones.
+
 A document in which no other signature is left to save is terminal: one that holds nothing but lost
 signatures and ones that do not verify, or whose signatures all expired without ever having had a
 timestamp. The report names the signers whose certificates have expired and the day the first one did.

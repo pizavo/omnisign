@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.service
 
+import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
 import cz.pizavo.omnisign.domain.port.SchedulerPort
 
 /**
@@ -16,16 +17,17 @@ class SchedulerPortAdapter(
 		runAtHour: Int,
 		runAtMinute: Int,
 		logFilePath: String?,
+		switchOn: Boolean,
 	) {
-		delegate.install(cliExecutablePath, runAtHour, runAtMinute, logFilePath)
+		delegate.install(cliExecutablePath, runAtHour, runAtMinute, logFilePath, switchOn)
 	}
 
 	override fun uninstall() {
 		delegate.uninstall()
 	}
 
-	override fun isInstalled(): Boolean =
-		delegate.isInstalled()
+	override fun status(): SchedulerStatus =
+		delegate.status()
 
 	override fun isAvailable(): Boolean =
 		delegate.isAvailable()

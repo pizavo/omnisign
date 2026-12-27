@@ -613,6 +613,17 @@ internal object EnglishMessages {
 		MessageKey.WARNING_TIMESTAMP_UNTRUSTED ->
 			"Proof-of-existence could not be established for %1\$s because the issuing TSA " +
 				"is not in the trusted list."
+		MessageKey.WARNING_TIMESTAMP_PASSED_OVER ->
+			"The document holds a timestamp by %1\$s, whose certificate leads to no trusted certificate. Such a " +
+				"timestamp proves nothing, so it was passed over, and nothing was added for it. Validation, here " +
+				"and in other programs, still counts it, and may therefore name a lower level for the signatures " +
+				"it covers. If you trust the certificate authority behind that server, add its certificate to the " +
+				"trusted ones."
+		MessageKey.WARNING_TIMESTAMP_SERVER_UNTRUSTED ->
+			"The timestamp added to the document is by %1\$s, whose certificate leads to no trusted certificate. " +
+				"It protects the signatures only once the certificate authority behind that server is trusted, " +
+				"which may be at any later time. If you trust that authority, add its certificate to the trusted " +
+				"ones, or use another timestamp server."
 		MessageKey.WARNING_CERTIFICATE_PARSE_ERROR ->
 			"Some certificates in the chain contain malformed extensions that could not be " +
 				"fully parsed. This is typically caused by non-standard third-party certificates " +

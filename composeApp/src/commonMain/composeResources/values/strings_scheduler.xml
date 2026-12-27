@@ -1,6 +1,10 @@
 <resources>
 	<string name="scheduler_installed">Scheduler is installed</string>
 	<string name="scheduler_not_installed">Scheduler is not installed</string>
+	<string name="scheduler_switched_off">Scheduler is switched off</string>
+	<string name="scheduler_switched_off_notice">Renewal does not run, because the scheduler's job on this computer is switched off.</string>
+	<string name="scheduler_switch_on_label">Switch the scheduler on when I save</string>
+	<string name="scheduler_switch_on_tooltip">The scheduler's job was switched off outside OmniSign: with 'Disable' in Task Scheduler on Windows, 'launchctl disable' on macOS or 'systemctl --user disable' on Linux. Saving updates the job but leaves it off, unless you tick this box.</string>
 	<string name="scheduler_needs_lingering">Renewal runs only while you are logged in, so a run missed while you are logged out waits for your next login. To let it run while you are logged out, run 'loginctl enable-linger' in a terminal.</string>
 	<string name="scheduler_runs_while_logged_in">Renewal runs only while you are logged in to this computer.</string>
 	<string name="scheduler_runs_with_lingering">While you are logged out, renewal runs only if 'loginctl enable-linger' was run for your account.</string>

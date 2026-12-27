@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.service
 
+import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
 import kotlin.io.encoding.Base64
 
 /**
@@ -23,18 +24,25 @@ import kotlin.io.encoding.Base64
  * that started on mains power go on once it is unplugged, so on a laptop used unplugged both the
  * run and its catch-up would be skipped, and pulling the charger would stop a run part way.
  *
- * **isInstalled** and **uninstall** use the lightweight `schtasks` CLI instead
+ * **status** and **uninstall** use the lightweight `schtasks` CLI instead
  * because their arguments are simple strings with no quoting ambiguity, and
  * `schtasks` starts significantly faster than PowerShell (no .NET runtime init).
+ *
+ * Registering a task replaces its settings too, among them the one that says whether it is switched
+ * on. So unless the user asked for the task to be on, **install** first asks for its **status**, and
+ * registers a task they switched off as one that is switched off.
  *
  * The task is identified by [taskName], which is [OsSchedulerService.JOB_TAG] unless the caller
  * names another; tests do, so that they never replace or remove a renewal task the user installed.
  * Each `install` call replaces any existing task with that name via `-Force`, making the operation
  * idempotent.
  *
+ * @param startProcess Starts each command this service runs. The DI graph passes [ProcessBuilder.start].
+ *   It has no default, so that no spec can start a real command by leaving it out.
  * @param taskName Name of the scheduled task this service registers, queries and removes.
  */
 class WindowsTaskSchedulerService(
+	private val startProcess: (ProcessBuilder) -> Process,
 	private val taskName: String = OsSchedulerService.JOB_TAG,
 ) : OsSchedulerService {
 
@@ -43,8 +51,10 @@ class WindowsTaskSchedulerService(
 		runAtHour: Int,
 		runAtMinute: Int,
 		logFilePath: String?,
+		switchOn: Boolean,
 	) {
-		run(*buildInstallCommand(cliExecutablePath, runAtHour, runAtMinute, logFilePath).toTypedArray())
+		val staysOff = !switchOn && status() == SchedulerStatus.SWITCHED_OFF
+		run(*buildInstallCommand(cliExecutablePath, runAtHour, runAtMinute, logFilePath, staysOff).toTypedArray())
 	}
 
 	/**
@@ -52,6 +62,7 @@ class WindowsTaskSchedulerService(
 	 * the action of [buildAction], handed over through `-EncodedCommand` so that no quote in it is
 	 * lost on the way (see the class description).
 	 *
+	 * @param switchedOff Whether the task is registered switched off.
 	 * @return The program and its arguments, for [ProcessBuilder].
 	 */
 	internal fun buildInstallCommand(
@@ -59,9 +70,10 @@ class WindowsTaskSchedulerService(
 		runAtHour: Int,
 		runAtMinute: Int,
 		logFilePath: String?,
+		switchedOff: Boolean,
 	): List<String> {
 		val (exe, args) = buildAction(cliExecutablePath, logFilePath)
-		val script = buildRegisterScript(exe, args, clockTime(runAtHour, runAtMinute))
+		val script = buildRegisterScript(exe, args, clockTime(runAtHour, runAtMinute), switchedOff)
 		val encoded = Base64.Default.encode(script.toByteArray(Charsets.UTF_16LE))
 		return listOf("powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded)
 	}
@@ -74,7 +86,7 @@ class WindowsTaskSchedulerService(
 	 * than skipped until the following day. Task Scheduler coalesces multiple missed
 	 * occurrences into a single catch-up run. They also let the task start while the computer
 	 * runs on battery, and keep running when it is unplugged, which Task Scheduler's defaults
-	 * forbid.
+	 * forbid. With [switchedOff] they switch the task off, as *Disable* in Task Scheduler does.
 	 *
 	 * The script turns PowerShell's progress records off, stops at its first error, and writes that
 	 * error's message to standard output, encoded as UTF-8, before it exits with 1, so that
@@ -85,9 +97,10 @@ class WindowsTaskSchedulerService(
 	 * @param exe Executable to launch (the OmniSign binary, or `cmd` when redirecting output).
 	 * @param args Arguments passed to [exe].
 	 * @param startTime Daily trigger time in `HH:mm` form.
+	 * @param switchedOff Whether the task is registered switched off.
 	 * @return The PowerShell script that [buildInstallCommand] encodes.
 	 */
-	internal fun buildRegisterScript(exe: String, args: String, startTime: String): String =
+	internal fun buildRegisterScript(exe: String, args: String, startTime: String, switchedOff: Boolean): String =
 		buildString {
 			append("\$ProgressPreference = 'SilentlyContinue'; \$ErrorActionPreference = 'Stop'; try { ")
 			append("\$action = New-ScheduledTaskAction")
@@ -96,6 +109,7 @@ class WindowsTaskSchedulerService(
 			append("; \$trigger = New-ScheduledTaskTrigger -Daily -At '${startTime}'")
 			append("; \$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable")
 			append(" -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries")
+			if (switchedOff) append(" -Disable")
 			append("; Register-ScheduledTask")
 			append(" -TaskName '${taskName.escapeSingleQuote()}'")
 			append(" -Action \$action -Trigger \$trigger -Settings \$settings -Force | Out-Null")
@@ -105,15 +119,40 @@ class WindowsTaskSchedulerService(
 		}
 
 	override fun uninstall() {
-		runQuietly("schtasks", "/delete", "/tn", taskName, "/f")
+		execute("schtasks", "/delete", "/tn", taskName, "/f")
 	}
 
-	override fun isInstalled(): Boolean {
-		val process = ProcessBuilder("schtasks", "/query", "/tn", taskName)
-			.redirectErrorStream(true)
-			.start()
-		process.inputStream.readAllBytes()
-		return process.waitFor() == 0
+	/**
+	 * Whether Task Scheduler has the task, for which `schtasks /query` succeeds, and whether the task's
+	 * definition says that it is switched off (see [isSwitchedOff]). The definition is asked for as XML, which
+	 * reads the same in every language of Windows.
+	 */
+	override fun status(): SchedulerStatus {
+		val (exitCode, definition) = execute("schtasks", "/query", "/tn", taskName, "/xml")
+		return when {
+			exitCode != 0 -> SchedulerStatus.NOT_INSTALLED
+			isSwitchedOff(definition) -> SchedulerStatus.SWITCHED_OFF
+			else -> SchedulerStatus.INSTALLED
+		}
+	}
+
+	/**
+	 * Whether [definition], a task as `schtasks /query /xml` writes it, describes one that never starts because
+	 * it is switched off: the task itself is, as *Disable* in Task Scheduler does it, or no trigger of it is on.
+	 * Each says so with an `Enabled` element of its own.
+	 *
+	 * The definition names UTF-16 as its encoding but arrives in the code page of the console, where an XML
+	 * parser would trip. So only its tags are looked for, which are ASCII, and which the text between them,
+	 * where each `<` is escaped, cannot hold.
+	 *
+	 * @param definition What `schtasks` wrote.
+	 * @return `true` when the task is switched off, and `false` also when the definition does not say.
+	 */
+	internal fun isSwitchedOff(definition: String): Boolean {
+		val settings = definition.substringAfter("<Settings>", "").substringBefore("</Settings>")
+		if (SWITCHED_OFF in settings) return true
+		val triggers = TRIGGERS.find(definition)?.value ?: return false
+		return TRIGGER.findAll(triggers).all { SWITCHED_OFF in it.value }
 	}
 
 	/**
@@ -142,17 +181,22 @@ class WindowsTaskSchedulerService(
 	 * it fails.
 	 */
 	private fun run(vararg args: String) {
-		val process = ProcessBuilder(*args).redirectErrorStream(true).start()
-		val output = process.inputStream.bufferedReader().readText()
-		val exitCode = process.waitFor()
+		val (exitCode, output) = execute(*args)
 		if (exitCode != 0) {
 			error("Scheduler command failed (exit $exitCode): $output")
 		}
 	}
 
-	/** Run the command [args] to its end, whatever its exit code. */
-	private fun runQuietly(vararg args: String) {
-		ProcessBuilder(*args).redirectErrorStream(true).start().waitFor()
+	/**
+	 * Run the command [args] to its end, whatever its exit code.
+	 *
+	 * @return Its exit code, and what it wrote to standard output and standard error, read as UTF-8, which
+	 *   leaves the ASCII in the output of a program that writes in another code page as it is.
+	 */
+	private fun execute(vararg args: String): Pair<Int, String> {
+		val process = startProcess(ProcessBuilder(*args).redirectErrorStream(true))
+		val output = process.inputStream.bufferedReader().readText()
+		return process.waitFor() to output
 	}
 
 	/**
@@ -170,6 +214,15 @@ class WindowsTaskSchedulerService(
 	}
 
 	companion object {
+		/** How a task's definition says that the task, or a trigger of it, is switched off. */
+		private const val SWITCHED_OFF = "<Enabled>false</Enabled>"
+
+		/** All triggers in a task's definition, in an element that is empty when the task has none. */
+		private val TRIGGERS = Regex("<Triggers\\s*/>|<Triggers>.*?</Triggers>", RegexOption.DOT_MATCHES_ALL)
+
+		/** One of these triggers, such as a `CalendarTrigger`. */
+		private val TRIGGER = Regex("<(\\w+Trigger)\\b[^>]*(?:/>|>.*?</\\1>)", RegexOption.DOT_MATCHES_ALL)
+
 		/** The characters PowerShell ends a single-quoted string at: the apostrophe and U+2018 to U+201B. */
 		private const val POWERSHELL_SINGLE_QUOTES = "'\u2018\u2019\u201A\u201B"
 	}

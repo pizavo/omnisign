@@ -718,6 +718,44 @@ class DssWarningSanitizerTest : FunSpec({
 				setOf(WarningCategory.FRESH_REVOCATION_MISSING, WarningCategory.REVOCATION_STATUS_UNKNOWN)
 	}
 
+	context("a certificate of which DSS says that it is not known not to be revoked") {
+		val unknown = listOf(
+			"The certificate 'C-AAAA1111' is not known to be not revoked!",
+			"The certificate 'C-AAAA1111' does not contain a valid revocation data information!",
+		)
+
+		test("does not count when all the data in the finished document says that it is not revoked") {
+			val result = sanitizer.sanitize(unknown, notRevoked = setOf("C-AAAA1111"))
+
+			result.summaries.shouldBeEmpty()
+			result.categories.shouldBeEmpty()
+			result.longTermMaterialMissing shouldBe false
+			result.raw shouldBe unknown
+		}
+
+		test("counts beside one that the data in the document clears") {
+			val raw = unknown + unknown.map { it.replace("C-AAAA1111", "C-BBBB2222") }
+
+			val result = sanitizer.sanitize(raw, notRevoked = setOf("C-AAAA1111"))
+
+			result.annotatedSummaries.single().affectedIds shouldBe listOf("C-BBBB2222")
+			result.longTermMaterialMissing shouldBe true
+		}
+
+		test("is all that such data clears") {
+			val raw = listOf(
+				"Fresh revocation data is missing for one or more certificate(s). [C-AAAA1111: No revocation data " +
+						"found after the best signature time [2026-12-24T19:53:23Z]!]",
+				"No revocation found for the certificate C-AAAA1111",
+			)
+
+			val result = sanitizer.sanitize(raw, notRevoked = setOf("C-AAAA1111"))
+
+			result.categories shouldBe
+					setOf(WarningCategory.FRESH_REVOCATION_MISSING, WarningCategory.REVOCATION_NOT_FOUND)
+		}
+	}
+
 	test("OCSP and standard revocation messages group into one summary") {
 		val raw = listOf(
 			"OCSP DSS Exception: Unable to retrieve OCSP response for certificate " +

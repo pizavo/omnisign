@@ -6,15 +6,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isOff
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.v2.runComposeUiTest
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.result.RenewalRunError
 import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
+import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
 import cz.pizavo.omnisign.ui.model.GlobalConfigEditState
 import cz.pizavo.omnisign.ui.platform.LocalAppLocale
 import cz.pizavo.omnisign.ui.platform.formattedDateTime
@@ -30,6 +36,7 @@ import omnisign.composeapp.generated.resources.scheduler_no_run_finished
 import omnisign.composeapp.generated.resources.scheduler_outcome_failed
 import omnisign.composeapp.generated.resources.scheduler_outcome_interrupted
 import omnisign.composeapp.generated.resources.scheduler_run_interrupted
+import omnisign.composeapp.generated.resources.scheduler_switch_on_label
 import omnisign.composeapp.generated.resources.settings_error_scheduler_log_file_not_absolute
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
@@ -42,9 +49,11 @@ import kotlin.time.Instant
  * UI tests for [SchedulerSection]: the log file field marks a path that is not absolute with the reason the
  * settings cannot be saved until it is one, and its example is a path it accepts; a job that stops running while
  * the user is logged out is called out, and on each operating system the section says what holds there for a job
- * that is installed or that the next save installs; the marker the first run saves before any run has finished
- * never shows as an interrupted last run; the last run's outcome and a missing last success read in the language
- * of the UI; and the errors of a failed run name their job, a long list of them cut short.
+ * that is installed or that the next save installs; a job the user switched off is called out instead, in the
+ * language of the UI, with a checkbox that asks for it to be switched on wherever a save can do that; the marker
+ * the first run saves before any run has finished never shows as an interrupted last run; the last run's outcome
+ * and a missing last success read in the language of the UI; and the errors of a failed run name their job, a long
+ * list of them cut short.
  */
 @OptIn(ExperimentalTestApi::class)
 class SchedulerSectionTest : FunSpec({
@@ -73,7 +82,10 @@ class SchedulerSectionTest : FunSpec({
 			setContent {
 				Column {
 					SchedulerSection(
-						state = GlobalConfigEditState(schedulerInstalled = true, schedulerNeedsLingering = true),
+						state = GlobalConfigEditState(
+							schedulerStatus = SchedulerStatus.INSTALLED,
+							schedulerNeedsLingering = true,
+						),
 						onFieldChange = {},
 					)
 				}
@@ -82,7 +94,12 @@ class SchedulerSectionTest : FunSpec({
 		}
 		runComposeUiTest {
 			setContent {
-				Column { SchedulerSection(state = GlobalConfigEditState(schedulerInstalled = true), onFieldChange = {}) }
+				Column {
+					SchedulerSection(
+						state = GlobalConfigEditState(schedulerStatus = SchedulerStatus.INSTALLED),
+						onFieldChange = {},
+					)
+				}
 			}
 			onNodeWithText(lingering).assertDoesNotExist()
 		}
@@ -134,11 +151,17 @@ class SchedulerSectionTest : FunSpec({
 				checkNoticeOn(
 					osName,
 					tag,
-					GlobalConfigEditState(renewalJobs = jobs, schedulerInstalled = true),
+					GlobalConfigEditState(renewalJobs = jobs, schedulerStatus = SchedulerStatus.INSTALLED),
 					needsLogin,
 					hidden,
 				)
-				checkNoticeOn(osName, tag, GlobalConfigEditState(schedulerInstalled = true), needsLogin, hidden)
+				checkNoticeOn(
+					osName,
+					tag,
+					GlobalConfigEditState(schedulerStatus = SchedulerStatus.INSTALLED),
+					needsLogin,
+					hidden,
+				)
 			}
 		}
 	}
@@ -150,7 +173,7 @@ class SchedulerSectionTest : FunSpec({
 			checkNoticeOn(
 				"Linux",
 				tag,
-				GlobalConfigEditState(renewalJobs = jobs, schedulerInstalled = true),
+				GlobalConfigEditState(renewalJobs = jobs, schedulerStatus = SchedulerStatus.INSTALLED),
 				shown = null,
 				hidden = listOf(needsLogin, needsLingering),
 			)
@@ -162,6 +185,82 @@ class SchedulerSectionTest : FunSpec({
 		listOf("Windows 11", "Mac OS X", "Linux").forEach { osName ->
 			checkNoticeOn(osName, "en", GlobalConfigEditState(), null, listOf(needsLogin, needsLingering))
 		}
+	}
+
+	test("a job the user switched off is called out in the language of the UI, and nothing is said about logging in") {
+		val switchedOff = mapOf(
+			"en" to "Renewal does not run, because the scheduler's job on this computer is switched off.",
+			"cs" to "Obnova neběží, protože úloha plánovače na tomto počítači je vypnutá.",
+			"sk" to "Obnova nebeží, pretože úloha plánovača na tomto počítači je vypnutá.",
+		)
+		val state = GlobalConfigEditState(renewalJobs = jobs, schedulerStatus = SchedulerStatus.SWITCHED_OFF)
+		listOf("Windows 11", "Mac OS X", "Linux").forEach { osName ->
+			switchedOff.forEach { (tag, notice) ->
+				checkNoticeOn(osName, tag, state, notice, notices.getValue(tag).toList())
+			}
+		}
+		listOf(SchedulerStatus.INSTALLED, SchedulerStatus.NOT_INSTALLED).forEach { status ->
+			checkNoticeOn("Linux", "en", state.copy(schedulerStatus = status), null, listOf(switchedOff.getValue("en")))
+		}
+	}
+
+	test("the status line names each of the three states and only that one") {
+		val lines = mapOf(
+			SchedulerStatus.NOT_INSTALLED to "Scheduler is not installed",
+			SchedulerStatus.INSTALLED to "Scheduler is installed",
+			SchedulerStatus.SWITCHED_OFF to "Scheduler is switched off",
+		)
+		lines.forEach { (status, line) ->
+			checkNoticeOn("Linux", "en", GlobalConfigEditState(schedulerStatus = status), line, lines.values - line)
+		}
+	}
+
+	test("a job the user switched off can be switched on with the next save, which the checkbox asks for") {
+		val switchOn = getString(Res.string.scheduler_switch_on_label)
+		var state by mutableStateOf(
+			GlobalConfigEditState(
+				renewalJobs = jobs,
+				schedulerAutoDetectedPath = "/opt/omnisign/bin/OmniSign",
+				schedulerStatus = SchedulerStatus.SWITCHED_OFF,
+			)
+		)
+		runComposeUiTest {
+			setContent {
+				Column { SchedulerSection(state = state, onFieldChange = { state = it(state) }) }
+			}
+			onNodeWithText(switchOn).assertExists()
+			onAllNodes(isToggleable()).onFirst().assert(isOff()).performClick()
+		}
+
+		state.schedulerSwitchOn.shouldBeTrue()
+	}
+
+	test("nothing offers to switch the job on where a save cannot or need not do it") {
+		val switchOn = "Switch the scheduler on when I save"
+		val state = GlobalConfigEditState(
+			renewalJobs = jobs,
+			schedulerAutoDetectedPath = "/opt/omnisign/bin/OmniSign",
+			schedulerStatus = SchedulerStatus.SWITCHED_OFF,
+		)
+		listOf(
+			state.copy(renewalJobs = emptyList()),
+			state.copy(schedulerAutoDetectedPath = null),
+			state.copy(schedulerStatus = SchedulerStatus.INSTALLED),
+			state.copy(schedulerStatus = SchedulerStatus.NOT_INSTALLED),
+		).forEach { checkNoticeOn("Linux", "en", it, shown = null, hidden = listOf(switchOn)) }
+		checkNoticeOn("Linux", "en", state, shown = switchOn, hidden = emptyList())
+	}
+
+	test("the last run still shows for a job the user switched off, though no renewal job is left") {
+		val line = "Last successful run: never"
+		val state = GlobalConfigEditState(
+			renewalRunRecord = RenewalRunRecord(
+				lastRunAt = Instant.parse("2026-07-01T02:00:00Z"),
+				outcome = RenewalRunOutcome.FAILED,
+			),
+		)
+		checkNoticeOn("Linux", "en", state.copy(schedulerStatus = SchedulerStatus.SWITCHED_OFF), line, emptyList())
+		checkNoticeOn("Linux", "en", state.copy(schedulerStatus = SchedulerStatus.NOT_INSTALLED), null, listOf(line))
 	}
 
 	test("the marker the first run saves before any run has finished reads as no run yet, not as an interrupted one") {
@@ -179,7 +278,7 @@ class SchedulerSectionTest : FunSpec({
 				Column {
 					SchedulerSection(
 						state = GlobalConfigEditState(
-							schedulerInstalled = true,
+							schedulerStatus = SchedulerStatus.INSTALLED,
 							renewalRunRecord = marker,
 							renewalRunInFlight = true,
 						),
@@ -209,7 +308,7 @@ class SchedulerSectionTest : FunSpec({
 				Column {
 					SchedulerSection(
 						state = GlobalConfigEditState(
-							schedulerInstalled = true,
+							schedulerStatus = SchedulerStatus.INSTALLED,
 							renewalRunRecord = dead,
 							renewalRunInFlight = true,
 						),
@@ -239,7 +338,7 @@ class SchedulerSectionTest : FunSpec({
 				Column {
 					SchedulerSection(
 						state = GlobalConfigEditState(
-							schedulerInstalled = true,
+							schedulerStatus = SchedulerStatus.INSTALLED,
 							renewalRunRecord = lockedOut,
 							renewalRunInFlight = false,
 						),
@@ -271,7 +370,7 @@ class SchedulerSectionTest : FunSpec({
 							Column {
 								SchedulerSection(
 									state = GlobalConfigEditState(
-										schedulerInstalled = true,
+										schedulerStatus = SchedulerStatus.INSTALLED,
 										renewalRunRecord = RenewalRunRecord(
 											lastRunAt = finished,
 											outcome = outcome,
@@ -356,7 +455,7 @@ class SchedulerSectionTest : FunSpec({
 						Column {
 							SchedulerSection(
 								state = GlobalConfigEditState(
-									schedulerInstalled = true,
+									schedulerStatus = SchedulerStatus.INSTALLED,
 									renewalRunRecord = RenewalRunRecord(
 										lastRunAt = Instant.parse("2026-12-17T02:00:00Z"),
 										outcome = RenewalRunOutcome.COMPLETED_WITH_ERRORS,

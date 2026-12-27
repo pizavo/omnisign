@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.service
 
+import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
@@ -24,13 +25,14 @@ import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 /**
- * Verifies the timer that [SystemdSchedulerService] registers, how it tells whether the timer is on, that an
+ * Verifies the timer that [SystemdSchedulerService] registers, how it tells whether the job is installed, that an
  * install that fails leaves the job as it was before, and that an uninstall fails, deleting nothing, only where
  * systemd says that the timer still runs, or cannot be asked while logind says that the account's service manager
  * does.
  *
  * Every service here gets [FakeCommands] for the commands it runs and a temporary home folder, so no test starts a
- * process or touches the user's units, and all of them run on every platform. The tests that run a stand-in for
+ * process or touches the user's units, and all of them run on every platform. The tests of a job the user switched
+ * off are in [SystemdSwitchedOffTest], and those that run a stand-in for
  * `systemctl` as a process are in [SystemdSchedulerServiceTest].
  */
 class SystemdTimerTest : FunSpec({
@@ -80,69 +82,67 @@ class SystemdTimerTest : FunSpec({
 			"runs daily at 13:30:\n"
 	}
 
-	test("the timer is on in each state systemctl is-enabled counts as enabled, once systemd has loaded its unit") {
+	test("the job is installed in each state systemctl is-enabled counts as enabled, once its timer is loaded") {
 		listOf("enabled", "enabled-runtime", "static", "alias", "indirect", "generated").forEach { state ->
-			withClue(state) { service.timerEnabled(0, answer("loaded", state).second) shouldBe true }
+			withClue(state) {
+				service.timerStatus(0, answer("loaded", state).second) shouldBe SchedulerStatus.INSTALLED
+			}
 		}
-		service.timerEnabled(0, "UnitFileState=enabled\r\nLoadState=loaded\r\n") shouldBe true
+		service.timerStatus(0, "UnitFileState=enabled\r\nLoadState=loaded\r\n") shouldBe SchedulerStatus.INSTALLED
 	}
 
-	test("the timer is off when the user disabled or masked it, or nothing has enabled it") {
-		listOf("disabled", "masked", "masked-runtime", "linked", "bad").forEach { state ->
-			withClue(state) { service.timerEnabled(0, answer("loaded", state).second) shouldBe false }
-		}
-	}
-
-	test("the timer is off when systemd refuses its unit or finds none, though its file still counts as enabled") {
+	test("the job is not installed when systemd refuses its timer or finds none, though the file counts as enabled") {
 		listOf("bad-setting", "not-found", "error", "masked").forEach { state ->
-			withClue(state) { service.timerEnabled(0, answer(state, "enabled").second) shouldBe false }
+			withClue(state) {
+				service.timerStatus(0, answer(state, "enabled").second) shouldBe SchedulerStatus.NOT_INSTALLED
+			}
 		}
-		service.timerEnabled(0, "LoadState=not-found\n") shouldBe false
+		service.timerStatus(0, "LoadState=not-found\n") shouldBe SchedulerStatus.NOT_INSTALLED
 	}
 
 	test("nothing is known of the timer when systemctl fails or leaves a state out") {
-		service.timerEnabled(1, answer("loaded", "disabled").second).shouldBeNull()
-		service.timerEnabled(0, "").shouldBeNull()
-		service.timerEnabled(0, "UnitFileState=disabled\n").shouldBeNull()
-		service.timerEnabled(0, "LoadState=loaded\nUnitFileState=\n").shouldBeNull()
-		service.timerEnabled(0, "LoadState=loaded\n").shouldBeNull()
+		service.timerStatus(1, answer("loaded", "disabled").second).shouldBeNull()
+		service.timerStatus(0, "").shouldBeNull()
+		service.timerStatus(0, "UnitFileState=disabled\n").shouldBeNull()
+		service.timerStatus(0, "LoadState=loaded\nUnitFileState=\n").shouldBeNull()
+		service.timerStatus(0, "LoadState=loaded\n").shouldBeNull()
 	}
 
-	test("isInstalled is false without the timer's unit file, and asks systemd nothing then") {
+	test("a job without the timer's unit file is not installed, and systemd is asked nothing then") {
 		val commands = FakeCommands()
 
-		serviceIn(tempdir().toPath(), commands).isInstalled().shouldBeFalse()
+		serviceIn(tempdir().toPath(), commands).status() shouldBe SchedulerStatus.NOT_INSTALLED
 
 		commands.calls.shouldBeEmpty()
 	}
 
-	test("isInstalled asks systemd about a timer whose unit file exists, and is false when the timer is off") {
+	test("status asks systemd about a timer whose unit file exists") {
 		val commands = FakeCommands()
 		val systemd = serviceIn(homeWithJob(), commands)
 
 		commands.answers[showTimer] = answer("loaded", "enabled")
-		systemd.isInstalled().shouldBeTrue()
-		commands.answers[showTimer] = answer("loaded", "disabled")
-		systemd.isInstalled().shouldBeFalse()
+		systemd.status() shouldBe SchedulerStatus.INSTALLED
+		commands.answers[showTimer] = answer("bad-setting", "enabled")
+		systemd.status() shouldBe SchedulerStatus.NOT_INSTALLED
 
 		commands.calls shouldContainExactly listOf(showTimer, showTimer)
 	}
 
-	test("isInstalled goes by the unit file where systemd cannot tell, as without a user session") {
+	test("status goes by the unit file where systemd cannot tell, as without a user session") {
 		val commands = FakeCommands()
 		val systemd = serviceIn(homeWithJob(), commands)
 
 		commands.answers[showTimer] = 1 to "Failed to connect to bus: No medium found\n"
-		systemd.isInstalled().shouldBeTrue()
+		systemd.status() shouldBe SchedulerStatus.INSTALLED
 		commands.missing += "systemctl"
-		systemd.isInstalled().shouldBeTrue()
+		systemd.status() shouldBe SchedulerStatus.INSTALLED
 	}
 
 	test("install writes both units, has systemd read them, and enables and starts the timer in separate steps") {
 		val home = tempdir().toPath()
 		val commands = FakeCommands()
 
-		serviceIn(home, commands).install(exe, 3, 30, null)
+		serviceIn(home, commands).install(exe, 3, 30, null, switchOn = false)
 
 		serviceUnit(home).readText() shouldContain "ExecStart=\"$exe\" renew"
 		timerUnit(home).readText() shouldContain "OnCalendar=*-*-* 03:30:00"
@@ -158,7 +158,7 @@ class SystemdTimerTest : FunSpec({
 		listOf(failing, absent).forEach { commands ->
 			val systemd = serviceIn(home, commands)
 			systemd.isAvailable().shouldBeFalse()
-			shouldThrow<IllegalStateException> { systemd.install(exe, 2, 0, null) }
+			shouldThrow<IllegalStateException> { systemd.install(exe, 2, 0, null, switchOn = false) }
 				.message shouldContain "requires systemd"
 			commands.calls shouldContainExactly listOf(probe, probe)
 		}
@@ -265,11 +265,11 @@ class SystemdTimerTest : FunSpec({
 				commands.answers[failing] = 1 to "Unit omnisign-renewal.timer has a bad unit file setting.\n"
 				val systemd = serviceIn(home, commands)
 
-				val error = shouldThrow<IllegalStateException> { systemd.install(exe, 2, 0, null) }
+				val error = shouldThrow<IllegalStateException> { systemd.install(exe, 2, 0, null, switchOn = false) }
 
 				error.message shouldContain "has a bad unit file setting"
 				timerUnit(home).parent.listDirectoryEntries().shouldBeEmpty()
-				systemd.isInstalled().shouldBeFalse()
+				systemd.status() shouldBe SchedulerStatus.NOT_INSTALLED
 				commands.calls.takeLast(2) shouldContainExactly listOf(disableTimerNow, daemonReload)
 			}
 		}
@@ -283,7 +283,9 @@ class SystemdTimerTest : FunSpec({
 		commands.answers[startTimer] = 1 to "Job failed.\n"
 		val systemd = serviceIn(home, commands)
 
-		shouldThrow<IllegalStateException> { systemd.install(exe, 2, 0, null) }.message shouldContain "Job failed."
+		shouldThrow<IllegalStateException> {
+			systemd.install(exe, 2, 0, null, switchOn = false)
+		}.message shouldContain "Job failed."
 
 		serviceUnit(home).readText() shouldBe "former service"
 		timerUnit(home).readText() shouldBe "former timer"
@@ -293,7 +295,7 @@ class SystemdTimerTest : FunSpec({
 			daemonReload, enableTimer, startTimer,
 			daemonReload, enableTimer, startTimer,
 		)
-		systemd.isInstalled().shouldBeTrue()
+		systemd.status() shouldBe SchedulerStatus.INSTALLED
 	}
 
 	test("an installed job gets the unit already replaced back when the other one cannot be written") {
@@ -306,20 +308,20 @@ class SystemdTimerTest : FunSpec({
 		}
 		commands.answers[showTimer] = answer("loaded", "enabled")
 
-		val error = shouldThrow<IOException> { serviceIn(home, commands).install(exe, 2, 0, null) }
+		val error = shouldThrow<IOException> { serviceIn(home, commands).install(exe, 2, 0, null, switchOn = false) }
 
 		serviceUnit(home).readText() shouldBe "former service"
 		error.suppressed.toList() shouldHaveSize 1
 		commands.calls shouldContainExactly listOf(probe, showTimer)
 	}
 
-	test("a job the user had disabled gets its units back and stays disabled when an install fails") {
+	test("a job the user had disabled gets its units back and stays disabled when switching it on fails") {
 		val home = homeWithJob()
 		val commands = FakeCommands()
 		commands.answers[showTimer] = answer("loaded", "disabled")
 		commands.answers[enableTimer] = 1 to "Access denied\n"
 
-		shouldThrow<IllegalStateException> { serviceIn(home, commands).install(exe, 2, 0, null) }
+		shouldThrow<IllegalStateException> { serviceIn(home, commands).install(exe, 2, 0, null, switchOn = true) }
 
 		serviceUnit(home).readText() shouldBe "former service"
 		timerUnit(home).readText() shouldBe "former timer"
@@ -336,7 +338,9 @@ class SystemdTimerTest : FunSpec({
 		}
 		commands.answers[startTimer] = 1 to "Job failed.\n"
 
-		val error = shouldThrow<IllegalStateException> { serviceIn(home, commands).install(exe, 2, 0, null) }
+		val error = shouldThrow<IllegalStateException> {
+			serviceIn(home, commands).install(exe, 2, 0, null, switchOn = false)
+		}
 
 		error.message shouldContain "Job failed."
 		error.suppressed.toList() shouldHaveSize 1

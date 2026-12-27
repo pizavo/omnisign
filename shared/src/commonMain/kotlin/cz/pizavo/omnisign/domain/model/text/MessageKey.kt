@@ -789,6 +789,12 @@ enum class MessageKey {
 	/** Sanitized warning: a timestamp's proof-of-existence could not be established, the TSA being untrusted (arg: affected-count phrase). */
 	WARNING_TIMESTAMP_UNTRUSTED,
 
+	/** An extension passed over a timestamp the document holds, as nobody trusts its server (arg: its name). */
+	WARNING_TIMESTAMP_PASSED_OVER,
+
+	/** An extension added a timestamp by the configured server, which nobody trusts (arg: its name). */
+	WARNING_TIMESTAMP_SERVER_UNTRUSTED,
+
 	/** Sanitized warning: one or more certificates carry malformed extensions that could not be parsed. */
 	WARNING_CERTIFICATE_PARSE_ERROR,
 

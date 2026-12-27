@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.commands.schedule
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
 import cz.pizavo.omnisign.data.service.OsSchedulerService
+import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.koin.KoinExtension
 import io.kotest.koin.KoinLifecycleMode
@@ -37,8 +38,18 @@ class ScheduleUninstallTest : FunSpec({
 		every { scheduler.uninstall() } just runs
 	}
 
+	test("uninstall removes a job that is switched off like any other") {
+		every { scheduler.status() } returnsMany listOf(SchedulerStatus.SWITCHED_OFF, SchedulerStatus.NOT_INSTALLED)
+
+		val result = Omnisign().test(listOf("schedule", "uninstall"))
+
+		result.statusCode shouldBe 0
+		result.stdout.trim() shouldBe "✅ Daily renewal job removed."
+		verify(exactly = 1) { scheduler.uninstall() }
+	}
+
 	test("uninstall says that it removed a job that was installed and is gone") {
-		every { scheduler.isInstalled() } returnsMany listOf(true, false)
+		every { scheduler.status() } returnsMany listOf(SchedulerStatus.INSTALLED, SchedulerStatus.NOT_INSTALLED)
 
 		val result = Omnisign().test(listOf("schedule", "uninstall"))
 
@@ -46,14 +57,14 @@ class ScheduleUninstallTest : FunSpec({
 		result.stdout.trim() shouldBe "✅ Daily renewal job removed."
 		result.stderr shouldBe ""
 		verifyOrder {
-			scheduler.isInstalled()
+			scheduler.status()
 			scheduler.uninstall()
-			scheduler.isInstalled()
+			scheduler.status()
 		}
 	}
 
-	test("uninstall says that no job was installed, and still clears what a job turned off leaves") {
-		every { scheduler.isInstalled() } returns false
+	test("uninstall says that no job was installed, and still clears what a job systemd cannot read leaves") {
+		every { scheduler.status() } returns SchedulerStatus.NOT_INSTALLED
 
 		val result = Omnisign().test(listOf("schedule", "uninstall"))
 
@@ -64,7 +75,7 @@ class ScheduleUninstallTest : FunSpec({
 	}
 
 	test("uninstall fails when the job is still installed afterwards, as the OS scheduler refused to remove it") {
-		every { scheduler.isInstalled() } returns true
+		every { scheduler.status() } returns SchedulerStatus.INSTALLED
 
 		val result = Omnisign().test(listOf("schedule", "uninstall"))
 
@@ -82,7 +93,7 @@ class ScheduleUninstallTest : FunSpec({
 			AccessDeniedException(timer) to "$timer: Permission denied",
 			IllegalStateException("systemd still runs its timer") to "systemd still runs its timer",
 		)
-		every { scheduler.isInstalled() } returns true
+		every { scheduler.status() } returns SchedulerStatus.INSTALLED
 		for ((error, reason) in reasons) {
 			every { scheduler.uninstall() } throws error
 
@@ -95,7 +106,7 @@ class ScheduleUninstallTest : FunSpec({
 	}
 
 	test("uninstall fails with the reason when it cannot find out whether the job is installed") {
-		every { scheduler.isInstalled() } throws IOException("Cannot run program \"schtasks\"")
+		every { scheduler.status() } throws IOException("Cannot run program \"schtasks\"")
 
 		val result = Omnisign().test(listOf("schedule", "uninstall"))
 

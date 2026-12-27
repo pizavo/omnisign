@@ -64,6 +64,11 @@ class DssWarningSanitizer {
 	 *   covers this one too. What it says so of these certificates is left out, as it does not hold for
 	 *   the document. So is that a download failed for one of them, unless the document lacks newer data
 	 *   because of it (see [staleFor] and [obtainedFor]). Both stay in [SanitizedWarnings.raw].
+	 * @param notRevoked The identifiers of the certificates for which the finished document holds revocation
+	 *   data that DSS accepts, and none that says that they, or an authority above them, are revoked. DSS checks
+	 *   the timestamps that a document has before it has looked for any data, too. It says then that the
+	 *   certificate of a server is not known not to be revoked, just as it does of one that is revoked. What it
+	 *   says so of these certificates is left out, as it does not hold for the document.
 	 * @param staleFor The identifiers of the certificates for which the finished document holds no
 	 *   revocation data as new as it should be: none was issued after every signature and timestamp the
 	 *   certificate was used for. Only for one of these can a failed download be a loss when [embeddedFor]
@@ -94,6 +99,7 @@ class DssWarningSanitizer {
 		findings: Map<WarningCategory, Set<String>> = emptyMap(),
 		ownWarnings: List<LocalizableText> = emptyList(),
 		embeddedFor: Set<String> = emptySet(),
+		notRevoked: Set<String> = emptySet(),
 		staleFor: Set<String> = emptySet(),
 		obtainedFor: (Set<String>) -> Set<String> = { emptySet() },
 		withoutIssuer: (Set<String>) -> Map<String, IssuerlessCertificate> =
@@ -132,6 +138,7 @@ class DssWarningSanitizer {
 				}
 				val (category, ids) = match
 				val affected = when {
+					category == WarningCategory.REVOCATION_STATUS_UNKNOWN -> ids - notRevoked
 					category !in NOTHING_FOUND_CATEGORIES -> ids
 					isFailedDownload(text) -> ids - (embeddedFor - notRefreshed)
 					else -> ids - embeddedFor

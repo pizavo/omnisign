@@ -17,7 +17,7 @@ import kotlin.io.encoding.Base64
  */
 class WindowsTaskScriptTest : FunSpec({
 
-	val service = WindowsTaskSchedulerService(taskName = "omnisign-test")
+	val service = WindowsTaskSchedulerService(FakeCommands(), taskName = "omnisign-test")
 	val spacedExe = "C:\\Users\\Jan Novak\\AppData\\Local\\omnisign-cli\\omnisign.exe"
 	val spacedLog = "C:\\Users\\Jan Novak\\renewal logs\\renew.log"
 
@@ -25,45 +25,48 @@ class WindowsTaskScriptTest : FunSpec({
 	fun scriptOf(command: List<String>): String = Base64.Default.decode(command.last()).toString(Charsets.UTF_16LE)
 
 	test("buildRegisterScript enables StartWhenAvailable for missed-run catch-up") {
-		val script = service.buildRegisterScript("C:\\omnisign\\omnisign.exe", "renew", "02:00")
+		val script = service.buildRegisterScript("C:\\omnisign\\omnisign.exe", "renew", "02:00", switchedOff = false)
 		script shouldContain "New-ScheduledTaskSettingsSet -StartWhenAvailable"
 		script shouldContain "-Settings \$settings"
 		script shouldContain "New-ScheduledTaskTrigger -Daily -At '02:00'"
 	}
 
 	test("buildRegisterScript lets the task start on battery power and keep running when the power is unplugged") {
-		val script = service.buildRegisterScript("C:\\omnisign\\omnisign.exe", "renew", "02:00")
+		val script = service.buildRegisterScript("C:\\omnisign\\omnisign.exe", "renew", "02:00", switchedOff = false)
 		script shouldContain "; \$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable " +
 			"-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; "
 	}
 
 	test("buildRegisterScript registers the renewal job's task name by default") {
-		val script = WindowsTaskSchedulerService().buildRegisterScript("C:\\omnisign\\omnisign.exe", "renew", "02:00")
+		val script = WindowsTaskSchedulerService(FakeCommands())
+			.buildRegisterScript("C:\\omnisign\\omnisign.exe", "renew", "02:00", switchedOff = false)
 		script shouldContain "-TaskName '${OsSchedulerService.JOB_TAG}'"
 	}
 
 	test("buildRegisterScript quotes the task name it was given") {
-		val script = WindowsTaskSchedulerService(taskName = "it's a test")
-			.buildRegisterScript("C:\\omnisign\\omnisign.exe", "renew", "02:00")
+		val script = WindowsTaskSchedulerService(FakeCommands(), taskName = "it's a test")
+			.buildRegisterScript("C:\\omnisign\\omnisign.exe", "renew", "02:00", switchedOff = false)
 		script shouldContain "-TaskName 'it''s a test'"
 	}
 
 	test("buildRegisterScript doubles a single quote in the executable and its arguments") {
-		val script = service.buildRegisterScript("C:\\Users\\O'Brien\\omnisign.exe", "renew >> 'log'", "02:00")
+		val script = service.buildRegisterScript(
+			"C:\\Users\\O'Brien\\omnisign.exe", "renew >> 'log'", "02:00", switchedOff = false,
+		)
 		script shouldContain "-Execute 'C:\\Users\\O''Brien\\omnisign.exe'"
 		script shouldContain "-Argument 'renew >> ''log'''"
 	}
 
 	test("buildRegisterScript doubles every character PowerShell takes for a single quote") {
 		val script = service.buildRegisterScript(
-			"C:\\Users\\O\u2019Brien\\omnisign.exe", "a\u2018b\u201Ac\u201Bd'e", "02:00",
+			"C:\\Users\\O\u2019Brien\\omnisign.exe", "a\u2018b\u201Ac\u201Bd'e", "02:00", switchedOff = false,
 		)
 		script shouldContain "-Execute 'C:\\Users\\O\u2019\u2019Brien\\omnisign.exe'"
 		script shouldContain "-Argument 'a\u2018\u2018b\u201A\u201Ac\u201B\u201Bd''e'"
 	}
 
 	test("buildRegisterScript writes an error's message as UTF-8, so that letters outside ASCII arrive intact") {
-		val script = service.buildRegisterScript("C:\\omnisign\\omnisign.exe", "renew", "02:00")
+		val script = service.buildRegisterScript("C:\\omnisign\\omnisign.exe", "renew", "02:00", switchedOff = false)
 		script shouldContain "[Text.Encoding]::UTF8.GetBytes(\$_.Exception.Message)"
 	}
 
@@ -77,18 +80,18 @@ class WindowsTaskScriptTest : FunSpec({
 	}
 
 	test("buildInstallCommand hands the registration script to PowerShell encoded, quotes included") {
-		val command = service.buildInstallCommand(spacedExe, 2, 5, spacedLog)
+		val command = service.buildInstallCommand(spacedExe, 2, 5, spacedLog, switchedOff = false)
 
 		command.take(4) shouldContainExactly listOf("powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand")
 		command.size shouldBe 5
 		val script = scriptOf(command)
 		val (exe, args) = service.buildAction(spacedExe, spacedLog)
-		script shouldBe service.buildRegisterScript(exe, args, "02:05")
+		script shouldBe service.buildRegisterScript(exe, args, "02:05", switchedOff = false)
 		script shouldContain "-Argument '/s /c \"\"$spacedExe\" renew >> \"$spacedLog\" 2>&1\"'"
 	}
 
 	test("buildInstallCommand gives the time in ASCII digits whatever the regional format") {
-		val command = withArabicDigits { service.buildInstallCommand(spacedExe, 2, 5, null) }
+		val command = withArabicDigits { service.buildInstallCommand(spacedExe, 2, 5, null, switchedOff = false) }
 
 		scriptOf(command) shouldContain "New-ScheduledTaskTrigger -Daily -At '02:05';"
 	}

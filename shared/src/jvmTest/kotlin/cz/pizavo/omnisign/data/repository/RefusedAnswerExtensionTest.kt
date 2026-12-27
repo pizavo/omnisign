@@ -93,7 +93,7 @@ class RefusedAnswerExtensionTest : FunSpec({
 			timestampServer = TimestampServerConfig(url = tsa.url),
 		)
 		return mockk {
-			every { inputBytes } returnsMany List(7) { document } + judgedAs
+			every { inputBytes } returnsMany List(8) { document } + judgedAs
 			every { inputName } returns "document.pdf"
 			every { targetLevel } returns level
 			every { lostSignatures } returns emptySet()
