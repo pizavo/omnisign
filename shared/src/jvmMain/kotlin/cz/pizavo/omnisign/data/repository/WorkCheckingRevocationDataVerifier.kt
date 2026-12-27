@@ -28,7 +28,7 @@ import java.util.Date
  * instance serves several here, so it takes the judge of trust from the validation that asks, each time.
  *
  * It also remembers which data it found to be genuine ([isGenuine]), which DSS keeps to itself when the data cannot
- * count.
+ * count, and tells which certificates DSS found not to be revoked ([findingNotRevoked]), as DSS logs only the others.
  */
 open class WorkCheckingRevocationDataVerifier : RevocationDataVerifier() {
 
@@ -48,6 +48,9 @@ open class WorkCheckingRevocationDataVerifier : RevocationDataVerifier() {
 	private var preparedContext: ValidationContext? = null
 	private var preparedSources = 0
 	private val genuine = mutableSetOf<Pair<String, String>>()
+
+	/** Whether each certificate DSS asked about was not revoked, whenever it asked, by its DSS identifier. */
+	private val statuses = mutableMapOf<String, Boolean>()
 
 	private val ocspCheck = object : OfflineOCSPSource() {
 		override fun getRevocationTokens(
@@ -104,6 +107,22 @@ open class WorkCheckingRevocationDataVerifier : RevocationDataVerifier() {
 		genuine += revocation.identity()
 		return super.isConsistent(revocation)
 	}
+
+	/**
+	 * What [read] returns, and the DSS identifiers of the certificates that DSS asked about while it ran and found not
+	 * to be revoked each time, by data that it accepts. It does not ask about every certificate.
+	 */
+	fun <T> findingNotRevoked(read: () -> T): Pair<T, Set<String>> {
+		statuses.clear()
+		return read() to statuses.filterValues { it }.keys
+	}
+
+	override fun isCertificateNotRevoked(
+		certificateToken: CertificateToken,
+		certificateChain: Collection<CertificateToken>?,
+		controlTime: Date?,
+	): Boolean = super.isCertificateNotRevoked(certificateToken, certificateChain, controlTime)
+		.also { statuses.merge(certificateToken.dssIdAsString, it, Boolean::and) }
 
 	/** The certificate this data is for and the data itself, as one list can be for many certificates. */
 	private fun RevocationToken<*>.identity(): Pair<String, String> =

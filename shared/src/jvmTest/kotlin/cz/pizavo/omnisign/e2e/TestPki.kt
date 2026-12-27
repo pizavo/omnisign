@@ -192,6 +192,7 @@ class TestPki(
 	 * @param reason The RFC 5280 reason code every entry carries, such as [CRLReason.certificateHold]
 	 *   for a suspension, or 0 for entries that carry none, as BouncyCastle then leaves the reason
 	 *   code out.
+	 * @param signatureAlgorithm The name of the algorithm the CA signs the CRL with.
 	 */
 	fun buildCrl(
 		thisUpdate: Date,
@@ -199,6 +200,7 @@ class TestPki(
 		expiredCertsOnCRL: Date? = null,
 		revoked: Map<BigInteger, Date> = emptyMap(),
 		reason: Int = CRLReason.keyCompromise,
+		signatureAlgorithm: String = SIGNATURE_ALGORITHM,
 	): X509CRL {
 		val builder = X509v2CRLBuilder(JcaX509CertificateHolder(caCert).subject, thisUpdate).apply {
 			setNextUpdate(nextUpdate)
@@ -207,7 +209,7 @@ class TestPki(
 			}
 			revoked.forEach { (serialNumber, date) -> addCRLEntry(serialNumber, date, reason) }
 		}
-		val signer = JcaContentSignerBuilder(SIGNATURE_ALGORITHM).setProvider(BC).build(caKey)
+		val signer = JcaContentSignerBuilder(signatureAlgorithm).setProvider(BC).build(caKey)
 		return JcaX509CRLConverter().setProvider(BC).getCRL(builder.build(signer))
 	}
 

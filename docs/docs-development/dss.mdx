@@ -260,6 +260,18 @@ finished document holds revocation data that passes the acceptance rule, and wha
 data for those is left out; it stays in the raw warnings. At B-T, which needs no revocation data, that
 category is left out altogether.
 
+DSS checks the document timestamps that a file already has just as early. Of a server about which the
+file holds no revocation data yet, as below a timestamp that a PDF viewer added, it logs `The certificate
+… is not known to be not revoked!`, which is also what it logs of a server whose certificate was
+revoked. This is left out only for a certificate that DSS finds not to be revoked when it reads the
+finished document, and only when none of the data there says that it or an authority above it was
+revoked. DSS accepts no data for that which is signed with SHA-1, was issued before the certificate, or
+is signed by an authority that DSS doubts itself. It logs nothing of a certificate that it finds in
+order, nor of one that it does not ask about, so `WorkCheckingRevocationDataVerifier` notes its answers.
+About an authority or a responder that only a signer needs, DSS asks only while it can download data, so
+what it logged of that one stays. So does what it logged of a responder whose answers it can do without
+in the finished document, as it does not ask about that one again.
+
 A download that failed is the exception, as it can matter to such a certificate too. DSS downloads
 again when the data a document holds is older than something the certificate was used for, and when that
 refresh fails, the document is left with the old data. So `Unable to retrieve CRL …` and `Unable to

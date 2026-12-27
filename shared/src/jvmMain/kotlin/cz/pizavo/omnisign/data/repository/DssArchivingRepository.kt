@@ -32,6 +32,7 @@ import eu.europa.esig.dss.diagnostic.DiagnosticData
 import eu.europa.esig.dss.diagnostic.RevocationWrapper
 import eu.europa.esig.dss.diagnostic.SignatureWrapper
 import eu.europa.esig.dss.diagnostic.TimestampWrapper
+import eu.europa.esig.dss.enumerations.CertificateStatus
 import eu.europa.esig.dss.enumerations.DigestAlgorithm
 import eu.europa.esig.dss.enumerations.RevocationReason
 import eu.europa.esig.dss.enumerations.TimestampType
@@ -368,7 +369,18 @@ class DssArchivingRepository(
 		val needsRevocationData = targetLevel >= SignatureLevel.PADES_BASELINE_LT
 
 		/** The document as DSS reads it now, or `null` when it needs no revocation data or cannot be read. */
-		val finished: DiagnosticData? = if (needsRevocationData) diagnosticDataOrNull(output, verifier) else null
+		val finished: DiagnosticData?
+
+		/** The certificates that DSS finds not to be revoked when it reads the [finished] document. */
+		private val foundGood: Set<String>
+
+		init {
+			val (document, notRevoked) = findingNotRevoked(verifier) {
+				if (needsRevocationData) diagnosticDataOrNull(output, verifier) else null
+			}
+			finished = document
+			foundGood = notRevoked
+		}
 
 		/** The OCSP answers in the document that do not count ([refusedAnswers]). */
 		val refused: Map<String, Set<String>> = finished?.let { refusedAnswers(it, verifier, anchors) }.orEmpty()
@@ -548,6 +560,7 @@ class DssArchivingRepository(
 				},
 				ownWarnings = ownWarnings,
 				embeddedFor = finished?.let { certificatesWithUsableRevocation(it, refused) }.orEmpty(),
+				notRevoked = finished?.let { certificatesNotRevoked(it, refused, foundGood) }.orEmpty(),
 				staleFor = outdated,
 				obtainedFor = { certificatesWithNewRevocation(it, finished, input, verifier, refused) },
 				withoutIssuer = { certificates -> holdersWithoutIssuer(certificates, verifier) { held } },
@@ -1896,6 +1909,33 @@ class DssArchivingRepository(
 		finished.usedCertificates.filter { hasUsableRevocation(it, refused) }.mapTo(mutableSetOf()) { it.id }
 
 	/**
+	 * Those of the certificates that DSS [foundGood] when it read the [finished] document that are good by all
+	 * revocation data in it, without what is [refused], as is every authority above them.
+	 *
+	 * DSS checks the timestamps that a document has before it has looked for any data, too. Of a server about which
+	 * the document has none, it says then what it says of one whose certificate is revoked: that it is not known not
+	 * to be. Only the finished document tells the two apart, where DSS checks the timestamps again. It accepts no data
+	 * there that is signed with SHA-1, or older than the certificate, or signed by an authority that it doubts itself.
+	 * But one that says good is enough for it, also beside a newer one that says revoked.
+	 *
+	 * What DSS said of an authority or an OCSP responder that only signers need stays. It says that only once it has
+	 * looked for all data there is, and does not ask again when it reads the finished document. Nor does it ask there
+	 * about a responder whose answers it can do without by then, so what it said of that one stays too.
+	 */
+	private fun certificatesNotRevoked(
+		finished: DiagnosticData,
+		refused: Map<String, Set<String>>,
+		foundGood: Set<String>,
+	): Set<String> =
+		finished.usedCertificates
+			.filter { it.id in foundGood }
+			.filter { held ->
+				(held.certificateChain + held).flatMap { countingRevocations(it, refused) }
+					.all { it.status == CertificateStatus.GOOD }
+			}
+			.mapTo(mutableSetOf()) { it.id }
+
+	/**
 	 * The DSS identifiers of the certificates in the [finished] document for which no later extension obtains
 	 * revocation data either, or for which that makes no difference any more: the signing certificates that have
 	 * expired by [now], since their issuers stop reporting on them, and those that only lost signatures use
@@ -2032,6 +2072,14 @@ class DssArchivingRepository(
 			.filter { certificate -> countingRevocations(certificate, refused).any { it.id !in heldBefore } }
 			.mapTo(mutableSetOf()) { it.id }
 	}
+
+	/**
+	 * What [read] returns, and the certificates that DSS finds not to be revoked while it runs, which only a check of
+	 * this app's own in [verifier] tells ([WorkCheckingRevocationDataVerifier.findingNotRevoked]).
+	 */
+	private fun <T> findingNotRevoked(verifier: CertificateVerifier, read: () -> T): Pair<T, Set<String>> =
+		(verifier.revocationDataVerifier as? WorkCheckingRevocationDataVerifier)?.findingNotRevoked(read)
+			?: (read() to emptySet())
 
 	/**
 	 * [diagnosticDataOf] a document an extension produced or was given, or `null` when it cannot be

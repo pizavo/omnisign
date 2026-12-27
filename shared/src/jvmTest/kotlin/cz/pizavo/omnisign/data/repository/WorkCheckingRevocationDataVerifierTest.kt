@@ -1,6 +1,9 @@
 package cz.pizavo.omnisign.data.repository
 
+import cz.pizavo.omnisign.e2e.TestPki
 import eu.europa.esig.dss.enumerations.Context
+import eu.europa.esig.dss.model.InMemoryDocument
+import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.model.x509.revocation.Revocation
 import eu.europa.esig.dss.model.x509.revocation.crl.CRL
 import eu.europa.esig.dss.model.x509.revocation.ocsp.OCSP
@@ -9,9 +12,11 @@ import eu.europa.esig.dss.spi.validation.TrustAnchorVerifier
 import eu.europa.esig.dss.spi.validation.ValidationContext
 import eu.europa.esig.dss.spi.x509.revocation.ListRevocationSource
 import eu.europa.esig.dss.spi.x509.revocation.OfflineRevocationSource
+import eu.europa.esig.dss.spi.x509.revocation.crl.ExternalResourcesCRLSource
 import io.kotest.assertions.throwables.shouldNotThrowAny
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.nulls.shouldBeNull
@@ -25,7 +30,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Verifies that a [WorkCheckingRevocationDataVerifier] judges as DSS's default verifier does, checks the current
- * [DocumentWork] for each certificate, and puts a check between the OCSP answers of two signatures.
+ * [DocumentWork] for each certificate, puts a check between the OCSP answers of two signatures, and tells which
+ * certificates DSS found not to be revoked.
  */
 class WorkCheckingRevocationDataVerifierTest : FunSpec({
 
@@ -168,5 +174,40 @@ class WorkCheckingRevocationDataVerifierTest : FunSpec({
 		verifier.isRevocationDataSkip(leaf.token, Date())
 
 		context.documentOCSPSource.sources.size shouldBe 1
+	}
+
+	test("it tells which certificates DSS found not to be revoked each time that it asked") {
+		val lab = autoClose(RevocationLab { tempdir() })
+		val authority = lab.authority("Authority")
+		val issuer = CertificateToken(authority.certificate)
+		val (good, weak, revoked, doubted) = List(4) { lab.certificate("Holder $it", authority) }
+		val list = lab.revocationList(authority, age = 1, revoked to lab.day(-2))
+		val sha1 = lab.revocationList(authority, age = 1, algorithm = "SHA1withRSA")
+		val verifier = WorkCheckingRevocationDataVerifier()
+
+		/** The answer that DSS gets when it asks about [holder] while it knows [data]. */
+		fun ask(holder: TestPki.Leaf, data: ByteArray?): Boolean {
+			val token = CertificateToken(holder.certificate).also { it.isSignedBy(issuer) }
+			val known = data?.let { ExternalResourcesCRLSource(InMemoryDocument(it)).getRevocationToken(token, issuer) }
+			verifier.setValidationContext(
+				mockk(relaxed = true) { every { getRevocationData(token) } returns listOfNotNull(known) },
+			)
+			return verifier.isCertificateChainValid(listOf(token, issuer), Date(), Context.TIMESTAMP)
+		}
+
+		/** The DSS identifier of the certificate of [holder]. */
+		fun idOf(holder: TestPki.Leaf): String = CertificateToken(holder.certificate).dssIdAsString
+
+		val (answers, found) = verifier.findingNotRevoked {
+			listOf(
+				good to list, weak to sha1, revoked to list,
+				doubted to list, doubted to null, doubted to list, good to list,
+			).map { (holder, data) -> ask(holder, data) }
+		}
+
+		answers shouldBe listOf(true, false, false, true, false, true, true)
+		found shouldBe setOf(idOf(good))
+		verifier.findingNotRevoked { ask(doubted, list) } shouldBe (true to setOf(idOf(doubted)))
+		verifier.findingNotRevoked { }.second.shouldBeEmpty()
 	}
 })

@@ -11,6 +11,7 @@ import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
+import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel.PADES_BASELINE_LTA
 import cz.pizavo.omnisign.domain.model.config.literalRenewalGlob
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
@@ -123,10 +124,12 @@ class LabRenewal(
 		suspend fun assess(): RenewalAssessment = lab.archiving(*trusted)
 			.needsArchivalRenewal(file.absolutePath, resolvedConfig = resolved).shouldBeRight()
 
-		/** What a user's own extension of the file to B-LTA makes of it, and how many timestamps it asks for. */
-		suspend fun extend(): Pair<OperationResult<ArchivingResult>, Int> {
+		/** What a user's own extension of the file to [level] makes of it, and how many timestamps it asks for. */
+		suspend fun extend(
+			level: SignatureLevel = PADES_BASELINE_LTA,
+		): Pair<OperationResult<ArchivingResult>, Int> {
 			val before = tsa.requestedDigests.size
-			val parameters = ArchivingParameters(file.readBytes(), file.name, PADES_BASELINE_LTA, resolved)
+			val parameters = ArchivingParameters(file.readBytes(), file.name, level, resolved)
 			val result = lab.archiving(*trusted).extendDocument(parameters)
 			result.onRight { isTried(it.outputBytes) shouldBe false }
 			return result to tsa.requestedDigests.size - before

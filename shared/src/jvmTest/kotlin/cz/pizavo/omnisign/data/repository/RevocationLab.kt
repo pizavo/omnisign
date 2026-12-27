@@ -25,11 +25,13 @@ import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
 import eu.europa.esig.dss.pades.PAdESTimestampParameters
 import eu.europa.esig.dss.pades.signature.PAdESService
+import eu.europa.esig.dss.pades.validation.PDFDocumentAnalyzer
 import eu.europa.esig.dss.pdf.pdfbox.PdfBoxNativeObjectFactory
 import eu.europa.esig.dss.service.http.commons.TimestampDataLoader
 import eu.europa.esig.dss.service.tsp.OnlineTSPSource
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
 import eu.europa.esig.dss.spi.validation.RevocationDataVerifier
+import eu.europa.esig.dss.spi.validation.executor.CompleteValidationContextExecutor
 import eu.europa.esig.dss.spi.x509.revocation.RevocationToken
 import eu.europa.esig.dss.spi.x509.revocation.crl.ExternalResourcesCRLSource
 import eu.europa.esig.dss.spi.x509.revocation.ocsp.ExternalResourcesOCSPSource
@@ -166,19 +168,21 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 
 	/**
 	 * The revocation list of [issuer], [age] days old, that names the [revoked] certificates, each with the
-	 * time it was revoked. The issuer promises the next one for [until].
+	 * time it was revoked. The issuer promises the next one for [until], and signs with [algorithm].
 	 */
 	fun revocationList(
 		issuer: TestPki.Leaf,
 		age: Int = 0,
 		vararg revoked: Pair<TestPki.Leaf, Date>,
 		until: Date = day(30),
+		algorithm: String = "SHA256withRSA",
 	): ByteArray =
 		TestPki(issuer.certificate, issuer.privateKey).buildCrl(
 			day(-age),
 			until,
 			expiredCertsOnCRL = day(-365),
 			revoked = revoked.associate { (certificate, date) -> certificate.certificate.serialNumber to date },
+			signatureAlgorithm = algorithm,
 		).encoded
 
 	/** The address the revocation list of [issuer] is published at, once it is. */
@@ -432,6 +436,27 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 			}
 			service.extendDocument(InMemoryDocument(extended), parameters).openStream().use { it.readBytes() }
 		}
+	}
+
+	/**
+	 * [document] with those of the revocation [lists] in it that are about its certificates. PDF viewers add them so
+	 * also to a signature without a timestamp, for which DSS adds none ([withRevocationData]).
+	 */
+	fun withViewerData(document: ByteArray, vararg lists: ByteArray): ByteArray {
+		val analyzer = PDFDocumentAnalyzer(InMemoryDocument(document)).apply {
+			setCertificateVerifier(
+				lenientVerifier().apply {
+					crlSource = ExternalResourcesCRLSource(*lists.map { InMemoryDocument(it) }.toTypedArray())
+					isCheckRevocationForUntrustedChains = true
+					revocationDataVerifier = Credulous()
+				},
+			)
+			setValidationContextExecutor(CompleteValidationContextExecutor.INSTANCE)
+			setPdfObjFactory(PdfBoxNativeObjectFactory())
+		}
+		val data = analyzer.getValidationData(analyzer.signatures, analyzer.detachedTimestamps)
+		return PdfBoxNativeObjectFactory().newPAdESSignatureService()
+			.addDssDictionary(InMemoryDocument(document), data, null, false).openStream().use { it.readBytes() }
 	}
 
 	/** [document] with a document timestamp by [tsa] that says it was made [age] days ago. */
