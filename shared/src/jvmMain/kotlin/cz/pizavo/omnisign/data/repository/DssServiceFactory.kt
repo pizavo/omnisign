@@ -41,6 +41,7 @@ import eu.europa.esig.dss.spi.client.http.Protocol
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
 import eu.europa.esig.dss.spi.x509.CommonTrustedCertificateSource
 import eu.europa.esig.dss.spi.x509.KeyStoreCertificateSource
+import eu.europa.esig.dss.spi.x509.aia.AIASource
 import eu.europa.esig.dss.spi.x509.aia.DefaultAIASource
 import eu.europa.esig.dss.validation.job.sync.SynchronizationStrategy
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -55,6 +56,7 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 import kotlin.io.path.Path
+import kotlin.time.Duration.Companion.seconds
 
 private val logger = KotlinLogging.logger {}
 
@@ -607,7 +609,7 @@ class DssServiceFactory(
 	 * Build the AIA source every verifier here carries: a [BoundedAiaSource], accepting only
 	 * `http` and `https` URLs, over an [AiaDataLoader] that downloads within [timeoutMillis] and a
 	 * size cap, and reaches internal addresses only when [aiaFetchPolicy] allows it, through [proxy].
-	 * Both serve this one verifier, so the [AiaDownloadBudget] of the loader is that of one operation.
+	 * Both serve this one verifier, so the [budget] of the loader is that of one operation.
 	 *
 	 * It replaces the source the no-argument [CommonCertificateVerifier] constructor installs, which
 	 * also follows `file`, `ftp` and `ldap` URLs and waits on a server without any time limit. The
@@ -615,17 +617,37 @@ class DssServiceFactory(
 	 * follows them before it knows whether a chain is trusted. Restricting [DefaultAIASource] to
 	 * `http` and `https` skips the other URLs quietly; [AiaDataLoader] refuses them as well.
 	 */
-	private fun buildAiaSource(timeoutMillis: Int, proxy: ProxyConfig?): DefaultAIASource =
+	private fun buildAiaSource(
+		timeoutMillis: Int,
+		proxy: ProxyConfig?,
+		budget: AiaDownloadBudget = AiaDownloadBudget(),
+	): DefaultAIASource =
 		BoundedAiaSource(
 			AiaDataLoader(
 				timeoutMillis,
 				aiaFetchPolicy.allowPrivateAddresses,
 				proxy = proxy,
 				loginGuard = trustedSources.proxyLoginGuard,
+				budget = budget,
 			)
 		).apply {
 			setAcceptedProtocols(listOf(Protocol.HTTP, Protocol.HTTPS))
 		}
+
+	/**
+	 * Build the AIA source of one [TrustSearch], which looks for the issuers of the timestamp servers of a document
+	 * before the document is extended or judged.
+	 *
+	 * It is like the one of a verifier, but has a budget of its own. Whoever made the document chose the addresses, and
+	 * if the search took them out of what the verifier may download, it could leave none for the issuers that the
+	 * signatures need. The budget is a small one, as the servers of a document lack a few issuers at most, and while
+	 * one is missing, its timestamp only goes on counting.
+	 *
+	 * @param config Resolved configuration that sets the timeouts and the proxy.
+	 */
+	fun buildSearchAiaSource(config: ResolvedConfig): AIASource = buildAiaSource(
+		aiaTimeout(config), proxyFor(config), AiaDownloadBudget(SEARCH_MAX_TIME, SEARCH_MAX_ADDRESSES),
+	)
 
 	/**
 	 * Time limit for the AIA downloads of a verifier built for [config]: the shorter of its OCSP and
@@ -1239,6 +1261,12 @@ class DssServiceFactory(
 		private const val MEMORY_LIMIT_BYTES = 32L * 1024 * 1024
 		private const val TEMP_FILE_LIMIT_BYTES = 2L * 1024 * 1024 * 1024
 		private const val DEFAULT_TIMEOUT = 30_000
+
+		/** How long the downloads of one [TrustSearch] may take in all. */
+		private val SEARCH_MAX_TIME = 30.seconds
+
+		/** How many addresses one [TrustSearch] may ask. */
+		private const val SEARCH_MAX_ADDRESSES = 20
 		
 		/**
 		 * Process-global timeout (ms) for fetching trusted-list XML, which [applyTimeout] gives to

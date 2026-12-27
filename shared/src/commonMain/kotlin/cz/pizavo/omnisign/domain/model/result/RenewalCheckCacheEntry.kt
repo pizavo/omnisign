@@ -28,6 +28,9 @@ import kotlin.time.Instant
  *   configuration. [earliestRenewalAt] follows from them, so the entry is replayed only for an
  *   assessment under the same dates. `null` in an entry written before they were recorded, which is
  *   never replayed.
+ * @property untrustedTimestampsPassedOver Whether the timestamps that do harm, as nobody trusts their
+ *   servers, counted for nothing. An entry written by a version for which they did count reads as `false`
+ *   and is never replayed, since its [earliestRenewalAt] may be the deadline of such a timestamp.
  * @property lostSignatures The signatures of the file that can no longer be preserved, which a replayed
  *   verdict names too. For a [terminal] file, those are all that verify; an entry written by a version that
  *   did not name them has none.
@@ -41,5 +44,6 @@ data class RenewalCheckCacheEntry(
     val profile: String? = null,
     val profileRecorded: Boolean = false,
     val algorithmDates: String? = null,
+    val untrustedTimestampsPassedOver: Boolean = false,
     val lostSignatures: List<LostSignature> = emptyList(),
 )

@@ -233,8 +233,10 @@ from `HOME`, so the unit names it in `JAVA_OPTS`, which the launcher passes to J
 list the directory. The server itself creates `sessions.db`, and the directories it creates for it,
 for its account alone (`600` and `700`), and refuses to open the database on a file system that
 cannot keep those permissions. It opens or creates the database only while sign-in is enabled, at
-start-up, and takes the other accounts' permissions off one that an earlier version created. Give any
-other JVM option in the same assignment, quoted whole, since systemd splits an unquoted one at spaces:
+start-up, and takes the other accounts' permissions off one that an earlier version created. An
+extension with a timestamp server whose authority nobody trusts adds `renewal-timestamp-servers.json`
+to `.config/omnisign`, with the certificates of that timestamp server. Give any other JVM option in the
+same assignment, quoted whole, since systemd splits an unquoted one at spaces:
 `Environment="JAVA_OPTS=-Duser.home=/var/lib/omnisign -Xmx2g"`. A `JAVA_OPTS` that a drop-in or
 the `EnvironmentFile` sets replaces this one. Without `-Duser.home` the state goes to the home the
 account's entry names, which a system account often lacks, and a server with sign-in enabled then

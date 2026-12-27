@@ -140,6 +140,10 @@ downloads for one document together are limited, too:
 - a server that could not be reached or did not answer in time is not asked for another URL;
 - a URL is asked once, and what came of it serves every certificate that names it.
 
+An extension also looks for missing issuers of the timestamp servers in the document, to tell which of
+them somebody trusts. That takes up to 30 seconds and 20 URLs more. They count on their own, so that they
+use up nothing that the signatures need.
+
 No setting changes these limits, and documents from real certificate authorities stay far below them: a
 certificate names one or two URLs, a URL answers with one certificate or up to a few dozen, and a chain
 lacks at most a few issuers. When a limit is reached, the server logs one warning that says which, and

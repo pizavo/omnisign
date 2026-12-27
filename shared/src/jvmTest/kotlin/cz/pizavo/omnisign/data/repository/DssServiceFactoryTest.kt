@@ -581,6 +581,32 @@ class DssServiceFactoryTest : FunSpec({
 			}
 	}
 
+	test("the search for the issuers of timestamp servers asks at most twenty addresses of its own") {
+		val server = "http://127.0.0.1:${issuerServer.address.port}"
+		val allowing = DssServiceFactory(credentialStore, aiaFetchPolicy = AiaFetchPolicy(allowPrivateAddresses = true))
+		val verifier = allowing.buildLevelInspectionVerifier(minimalConfig()).verifier
+		val search = allowing.buildSearchAiaSource(minimalConfig())
+		missingIssuerRequests.clear()
+
+		repeat(25) { search.getCertificatesByAIA(certificateWithCaIssuers("$server/missing/$it.cer")).shouldBeEmpty() }
+
+		missingIssuerRequests shouldContainExactly List(20) { "/missing/$it.cer" }
+		val leaf = certificateWithCaIssuers(loopbackIssuerUrl)
+		search.getCertificatesByAIA(leaf).shouldBeEmpty()
+		listOf(verifier.aiaSource, allowing.buildSearchAiaSource(minimalConfig())).forEach {
+			it.getCertificatesByAIA(leaf) shouldHaveSize 1
+		}
+	}
+
+	test("the search for the issuers of timestamp servers asks no internal address by default") {
+		val before = issuerRequests.get()
+
+		DssServiceFactory(credentialStore).buildSearchAiaSource(minimalConfig())
+			.getCertificatesByAIA(certificateWithCaIssuers(loopbackIssuerUrl)).shouldBeEmpty()
+
+		issuerRequests.get() shouldBe before
+	}
+
 	/** A download record of a list that was [downloaded], or that could not be. */
 	fun downloadRecord(downloaded: Boolean): DownloadInfoRecord = mockk {
 		every { isError } returns !downloaded

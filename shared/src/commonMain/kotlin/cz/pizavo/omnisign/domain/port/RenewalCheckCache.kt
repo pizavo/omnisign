@@ -13,8 +13,9 @@ import kotlin.time.Duration.Companion.days
  * falls due, so one that a later verdict should have replaced or removed skips no document that has
  * to be validated.
  *
- * It also keeps which timestamp server came to nothing for a renewal ([doubtedServer]), so that the next documents and
- * runs need not pay for a timestamp to learn that again.
+ * It also keeps which timestamp server came to nothing for a renewal ([doubtedServer]), and by which certificates the
+ * timestamps of one that nobody trusts are known ([untrustedServer]), so that the next documents and runs need not pay
+ * for a timestamp to learn that again.
  *
  * The JVM implementation persists entries as a small JSON file in the OmniSign config directory.
  * Platforms without filesystem access (e.g. web) may leave this port unregistered.
@@ -63,6 +64,25 @@ interface RenewalCheckCache {
 	 * server when there are none, as a renewal has kept a document with its timestamps.
 	 */
 	fun keepDoubtedServer(url: String, certificates: List<ByteArray>)
+
+	/**
+	 * The certificates, DER-encoded, with which the timestamp server at [url] has made timestamps for extensions while
+	 * nobody trusted it, and those of its authorities that came with them ([keepUntrustedServer]).
+	 *
+	 * Only a timestamp by a server shows its certificate. A document whose newest timestamp is by the configured server
+	 * would be renewed in every run if that timestamp were taken for a stranger's, so these are kept for good. They
+	 * also tell that the server would be asked in vain for the first timestamp of a signature.
+	 */
+	fun untrustedServer(url: String): List<ByteArray>
+
+	/**
+	 * Keep [certificates] for the timestamp server at [url], beside those kept before, as an extension has just got a
+	 * timestamp by it and nobody trusts it.
+	 *
+	 * [untrustedServer] returns them at once, also when they cannot be stored, so that one run asks for one timestamp
+	 * at most to learn them.
+	 */
+	fun keepUntrustedServer(url: String, certificates: List<ByteArray>)
 
 	companion object {
 		/** How long a timestamp server is remembered as one whose certificate could not be checked. */

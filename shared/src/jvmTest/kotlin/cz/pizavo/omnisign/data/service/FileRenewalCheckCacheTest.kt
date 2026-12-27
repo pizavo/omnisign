@@ -17,7 +17,9 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import java.io.IOException
 import java.nio.file.Path
 import kotlin.io.path.createFile
@@ -73,6 +75,7 @@ class FileRenewalCheckCacheTest : FunSpec({
 			profile = "corp",
 			profileRecorded = true,
 			algorithmDates = "ab12",
+			untrustedTimestampsPassedOver = true,
 			lostSignatures = listOf(
 				LostSignature("S-1", "Jane", Instant.parse("2026-05-01T00:00:00Z")),
 				LostSignature("S-2", "John", expiredAt = null),
@@ -343,6 +346,7 @@ class FileRenewalCheckCacheTest : FunSpec({
 		entry.terminal shouldBe true
 		entry.profileRecorded shouldBe false
 		entry.algorithmDates.shouldBeNull()
+		entry.untrustedTimestampsPassedOver shouldBe false
 		entry.lostSignatures shouldBe emptyList()
 	}
 
@@ -416,6 +420,99 @@ class FileRenewalCheckCacheTest : FunSpec({
 		logged shouldContain "Could not read the timestamp servers"
 		logged shouldContain "Could not write the timestamp servers"
 		logged shouldNotContain "secret"
+	}
+
+	test("the certificates of a timestamp server that nobody trusts are kept for good, whatever its doubt comes to") {
+		val dir = tempdir().toPath()
+		val (used, other) = listOf("https://user:secret@tsa.example.org/tsr", "https://tsa.example.org/tsr")
+		val (first, second, doubted) = List(3) { byteArrayOf(48, it.toByte()) }
+		var now = Instant.parse("2030-01-01T00:00:00Z")
+		val clock = object : Clock {
+			override fun now(): Instant = now
+		}
+
+		/** The cache of the next run. */
+		fun nextRun() = FileRenewalCheckCache(dir / "cache.json", clock = clock)
+
+		/** What the next run knows of [url]: the certificates of a server nobody trusts, and those in doubt. */
+		fun known(url: String) =
+			nextRun().let { listOf(it.untrustedServer(url), it.doubtedServer(url)) }.map { it.map(ByteArray::toList) }
+
+		nextRun().keepUntrustedServer(used, listOf(first))
+		nextRun().keepDoubtedServer(used, listOf(doubted))
+		nextRun().keepUntrustedServer(used, listOf(first, second))
+		known(used) shouldBe listOf(listOf(first.toList(), second.toList()), listOf(doubted.toList()))
+		known(other) shouldBe listOf(emptyList(), emptyList())
+
+		now += 4000.days
+		known(used) shouldBe listOf(listOf(first.toList(), second.toList()), emptyList())
+		nextRun().keepDoubtedServer(used, listOf(doubted))
+		nextRun().keepDoubtedServer(used, emptyList())
+		known(used) shouldBe listOf(listOf(first.toList(), second.toList()), emptyList())
+		(dir / "renewal-timestamp-servers.json").readText().let { stored ->
+			listOf("tsa.example.org", "secret").forEach { stored shouldNotContain it }
+		}
+	}
+
+	test("two that are open at once, as in the window and in a run, know the timestamp servers of each other") {
+		val cacheFile = tempdir().toPath() / "cache.json"
+		val (window, run) = List(2) { FileRenewalCheckCache(cacheFile) }
+		val (tsa, other) = listOf("https://tsa.example.org", "https://other.example.org")
+		listOf(window, run).forEach { it.untrustedServer(tsa).shouldBeEmpty() }
+
+		window.keepUntrustedServer(tsa, listOf(byteArrayOf(48)))
+		run.keepDoubtedServer(other, listOf(byteArrayOf(48)))
+
+		listOf(window, run, FileRenewalCheckCache(cacheFile))
+			.map { it.untrustedServer(tsa).size to it.doubtedServer(other).size } shouldBe List(3) { 1 to 1 }
+	}
+
+	test("timestamp servers that cannot be written are known for as long as the app runs, and written later") {
+		val cacheFile = tempdir().toPath() / "cache.json"
+		var isFull = true
+		val cache = FileRenewalCheckCache(cacheFile) { target, text ->
+			if (isFull) throw IOException("disk full")
+			target.writeText(text)
+		}
+		val urls = List(3) { "https://tsa$it.example.org" }
+
+		/** How many certificates [of] knows for each of the servers. */
+		fun known(of: FileRenewalCheckCache) = urls.map { of.untrustedServer(it).size }
+
+		urls.take(2).forEach { cache.keepUntrustedServer(it, listOf(byteArrayOf(48))) }
+		known(cache) shouldBe listOf(1, 1, 0)
+		known(FileRenewalCheckCache(cacheFile)) shouldBe listOf(0, 0, 0)
+
+		isFull = false
+		cache.keepUntrustedServer(urls.last(), listOf(byteArrayOf(48)))
+		known(cache) shouldBe listOf(1, 1, 1)
+		known(FileRenewalCheckCache(cacheFile)) shouldBe listOf(1, 1, 1)
+	}
+
+	test("a file of timestamp servers from an earlier version is read, and one from this version by it") {
+		val dir = tempdir().toPath()
+		val serverFile = dir / "renewal-timestamp-servers.json"
+		val url = "https://tsa.example.org"
+		FileRenewalCheckCache(dir / "cache.json").keepDoubtedServer(url, listOf(byteArrayOf(48)))
+		serverFile.readText().replace(Regex(""","untrusted":\[]"""), "").also { it shouldNotContain "untrusted" }
+			.let(serverFile::writeText)
+
+		val cache = FileRenewalCheckCache(dir / "cache.json")
+		listOf(cache.doubtedServer(url), cache.untrustedServer(url)).map { it.size } shouldBe listOf(1, 0)
+
+		serverFile.writeText("{}")
+		cache.keepUntrustedServer(url, listOf(byteArrayOf(48)))
+		Json.parseToJsonElement(serverFile.readText()).jsonObject.values.single().jsonObject.keys shouldBe
+			setOf("certificates", "since", "untrusted")
+	}
+
+	test("keeping what is known already of a timestamp server writes nothing") {
+		val writes = mutableListOf<String>()
+		val cache = notingCache(tempdir().toPath() / "cache.json", TestTimeSource(), writes)
+
+		repeat(2) { cache.keepUntrustedServer("https://tsa.example.org", listOf(byteArrayOf(48))) }
+
+		writes shouldHaveSize 1
 	}
 
 	test("forgetting a timestamp server that nothing is known of writes nothing") {

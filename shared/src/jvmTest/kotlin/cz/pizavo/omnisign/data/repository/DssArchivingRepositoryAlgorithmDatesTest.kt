@@ -438,7 +438,7 @@ class DssArchivingRepositoryAlgorithmDatesTest : FunSpec({
 					"{${JsonPrimitive(file.absolutePath)}:{\"sizeBytes\":${file.length()}," +
 						"\"lastModifiedMillis\":${file.lastModified()}," +
 						"\"earliestRenewalAt\":\"2099-01-01T00:00:00Z\",\"terminal\":$terminal," +
-						"\"profile\":null,\"profileRecorded\":true}}",
+						"\"profile\":null,\"profileRecorded\":true,\"untrustedTimestampsPassedOver\":true}}",
 				)
 				val cache = FileRenewalCheckCache(cacheFile.toPath())
 				cache.get(file.absolutePath).shouldNotBeNull().terminal shouldBe terminal

@@ -218,6 +218,7 @@ class UnreadableTrustStoreTest : FunSpec({
 				earliestRenewalAt = Clock.System.now() + 3650.days,
 				profile = null,
 				profileRecorded = true,
+				untrustedTimestampsPassedOver = true,
 			),
 		)
 		val job = RenewalJob(name = "archive", globs = listOf(archive.absolutePath.replace('\\', '/') + "/*.pdf"))

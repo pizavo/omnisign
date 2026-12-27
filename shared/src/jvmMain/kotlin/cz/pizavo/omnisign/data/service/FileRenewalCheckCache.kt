@@ -49,14 +49,20 @@ private val logger = KotlinLogging.logger {}
  * due, or another profile or other algorithm dates had reached it, and the next run judges it by the
  * same conditions, so it skips no document that has to be validated.
  *
- * Only a renewal run uses the cache, from its first check to [flush], and it holds the
+ * Only a renewal run uses the entries, from its first check to [flush], and it holds the
  * [RenewalLock][cz.pizavo.omnisign.domain.port.RenewalLock] all that time, so no process reads the
  * file while another writes it. The desktop app's window, which keeps an instance for as long as it
  * is open, runs no renewal and never opens the file.
  *
- * The timestamp servers whose certificates could not be checked ([doubtedServer]) are kept in [serverFile], as versions
- * without them share [file] and read nothing but documents in it. That is rare and concerns every document that is due
- * next, so it is written at once. A server is known there by a digest of its URL, which can hold credentials.
+ * The timestamp servers whose certificates could not be checked ([doubtedServer]) and those that nobody trusts
+ * ([untrustedServer]) are kept in [serverFile], as versions without them share [file] and read nothing but documents in
+ * it. That is rare and concerns every document that is due next, so it is written at once. A server is known there by a
+ * digest of its URL, which can hold credentials.
+ *
+ * An extension by hand uses that file too, in the window or on a server, where several can run at once, and takes no
+ * lock. So the file is read whenever it is asked about, and the methods for it wait for each other. When two processes
+ * change it in the same instant, one change may be lost, which costs a timestamp at most. While the file cannot be read
+ * or written, this instance goes by what it knows itself.
  *
  * @param file Path to the JSON cache file.
  * @param timeSource Measures the age of the changes that [file] lacks; specs pass one they move themselves.
@@ -81,7 +87,11 @@ class FileRenewalCheckCache(
 	 */
 	private var unwrittenSince: TimeMark? = null
 
-	private val servers: MutableMap<String, DoubtedServer> by lazy { loadServers() }
+	/**
+	 * The timestamp servers as this instance knows them since [serverFile] could not be read or written, or `null`
+	 * while the file tells them.
+	 */
+	private var serversInMemory: Map<String, KnownServer>? = null
 
 	override fun get(path: String): RenewalCheckCacheEntry? = entries[path]
 
@@ -97,23 +107,51 @@ class FileRenewalCheckCache(
 		if (unwrittenSince != null) persist()
 	}
 
+	@Synchronized
 	override fun doubtedServer(url: String): List<ByteArray> =
-		servers[keyOf(url)]
+		servers()[keyOf(url)]
 			?.takeIf { clock.now() - it.since in Duration.ZERO..<RenewalCheckCache.SERVER_DOUBT_LASTS }
-			?.certificates.orEmpty()
-			.mapNotNull { text -> runCatching { Base64.decode(text) }.getOrNull() }
+			?.certificates.orEmpty().decoded()
 
-	override fun keepDoubtedServer(url: String, certificates: List<ByteArray>) {
-		val key = keyOf(url)
+	@Synchronized
+	override fun keepDoubtedServer(url: String, certificates: List<ByteArray>) = changeServer(url) { known ->
 		if (certificates.isEmpty()) {
-			servers.remove(key) ?: return
+			known?.copy(certificates = emptyList())?.takeIf { it.untrusted.isNotEmpty() }
 		} else {
-			servers[key] = DoubtedServer(certificates.map { Base64.encode(it) }, clock.now())
+			KnownServer(certificates.map { Base64.encode(it) }, clock.now(), known?.untrusted.orEmpty())
 		}
-		try {
+	}
+
+	@Synchronized
+	override fun untrustedServer(url: String): List<ByteArray> =
+		servers()[keyOf(url)]?.untrusted.orEmpty().decoded()
+
+	@Synchronized
+	override fun keepUntrustedServer(url: String, certificates: List<ByteArray>) = changeServer(url) { known ->
+		val server = known ?: KnownServer(certificates = emptyList(), since = clock.now())
+		server.copy(untrusted = (server.untrusted + certificates.map { Base64.encode(it) }).distinct())
+	}
+
+	/** The certificates that these texts hold in Base64, without those that cannot be read. */
+	private fun List<String>.decoded(): List<ByteArray> =
+		mapNotNull { text -> runCatching { Base64.decode(text) }.getOrNull() }
+
+	/**
+	 * Replace what is kept of the timestamp server at [url] by what [change] makes of it, or by nothing where that is
+	 * `null`, and write [serverFile] when that is anything new.
+	 */
+	private fun changeServer(url: String, change: (KnownServer?) -> KnownServer?) {
+		val before = servers()
+		val key = keyOf(url)
+		val server = change(before[key])
+		if (server == before[key]) return
+		val servers = if (server == null) before - key else before + (key to server)
+		serversInMemory = try {
 			write(serverFile, JSON.encodeToString(SERVER_SERIALIZER, servers))
+			null
 		} catch (e: Throwable) {
-			logger.warn(e) { "Could not write the timestamp servers a renewal could not use to $serverFile" }
+			logger.warn(e) { "Could not write the timestamp servers known so far to $serverFile" }
+			servers
 		}
 	}
 
@@ -121,14 +159,18 @@ class FileRenewalCheckCache(
 	private fun keyOf(url: String): String =
 		MessageDigest.getInstance("SHA-256").digest(url.encodeToByteArray()).toHexString()
 
-	/** Load the timestamp servers [serverFile] keeps. Any failure yields none, so the next renewal asks its server. */
-	private fun loadServers(): MutableMap<String, DoubtedServer> {
-		if (!serverFile.exists()) return mutableMapOf()
+	/**
+	 * What is known of the timestamp servers. A [serverFile] that cannot be read yields nothing, so the next renewal
+	 * asks its server.
+	 */
+	private fun servers(): Map<String, KnownServer> {
+		serversInMemory?.let { return it }
+		if (!serverFile.exists()) return emptyMap()
 		return try {
-			JSON.decodeDocument(SERVER_SERIALIZER, serverFile.readText()).toMutableMap()
+			JSON.decodeDocument(SERVER_SERIALIZER, serverFile.readText())
 		} catch (e: Exception) {
-			logger.warn(e) { "Could not read the timestamp servers a renewal could not use from $serverFile" }
-			mutableMapOf()
+			logger.warn(e) { "Could not read the timestamp servers known so far from $serverFile" }
+			emptyMap<String, KnownServer>().also { serversInMemory = it }
 		}
 	}
 
@@ -182,13 +224,19 @@ class FileRenewalCheckCache(
 	}
 
 	/**
-	 * A timestamp server whose certificate a renewal could not check.
+	 * What is known of a timestamp server. Its certificates are DER-encoded and in Base64.
 	 *
-	 * @property certificates What it signed with, its own certificate first, each DER-encoded and in Base64.
-	 * @property since When it did.
+	 * @property certificates What it signed with when a renewal could not check its certificate, which comes first.
+	 *   Earlier versions know this and [since] alone, and read no file that lacks one of them.
+	 * @property since When it did, or when the server was first kept.
+	 * @property untrusted What it signed with while nobody trusted it.
 	 */
 	@Serializable
-	private data class DoubtedServer(val certificates: List<String>, val since: Instant)
+	private data class KnownServer(
+		val certificates: List<String>,
+		val since: Instant,
+		val untrusted: List<String> = emptyList(),
+	)
 
 	companion object {
 		/** Name of the file, beside that of the entries, that keeps the timestamp servers. */
@@ -198,8 +246,8 @@ class FileRenewalCheckCache(
 		internal val WRITE_INTERVAL: Duration = 10.seconds
 
 		/** Serializer for the map from the key of a URL to its server. */
-		private val SERVER_SERIALIZER: KSerializer<Map<String, DoubtedServer>> =
-			MapSerializer(String.serializer(), DoubtedServer.serializer())
+		private val SERVER_SERIALIZER: KSerializer<Map<String, KnownServer>> =
+			MapSerializer(String.serializer(), KnownServer.serializer())
 
 		/** Serializer for the `path` → entry map. */
 		private val SERIALIZER: KSerializer<Map<String, RenewalCheckCacheEntry>> =

@@ -552,6 +552,28 @@ way, but only until you trust the authority behind that certificate
 is left to preserve, the whole document is reported once as one that can no longer be preserved, and
 the job's log file names the signer whose certificate has expired.
 
+A document timestamp by a server that nobody trusts, which anyone can add to a PDF, does not keep a
+document from being renewed. OmniSign passes it over when its server's certificate leads to no trusted
+certificate: it proves nothing, the signatures it covers are archived as if it were not there, and it
+stays in the file. The job's log file names the server in the run that renews the document. The
+signature panel still counts the timestamp and may show a lower level for these signatures. Once you
+trust the authority behind the server, the timestamp counts, and the next run archives the document
+with it. While a certificate above the server's is missing from the document and cannot be downloaded,
+nobody can tell who trusts it, so the timestamp counts like any other. It also counts while a signature
+needs it, as its certificate has expired and no other timestamp is from before that. The document then
+waits until you trust the authority, unless another signature in it can be archived without the
+timestamp. One that does no harm is left alone: a timestamp by a trusted server covers it already, and
+the document holds the revocation data about its server for each signature below it.
+
+Your own timestamp server may be one that nobody trusts, too. A renewal keeps its timestamps all the
+same: they save the signatures as soon as the authority behind the server is trusted, which can be at
+any later time. The job's log file names the server in the run that adds one, and the document is then
+left alone until that timestamp is due itself. No timestamp is passed over while a signature has none but
+such ones, as your server could not replace them, unless its certificate is self-signed. That does not
+change when the server moves to another authority, until you trust the one it had before. To have the
+timestamps count now, add the certificate of that authority to the
+[trusted certificates](#trusted-certificates).
+
 A document that waits for something is reported as an error in every run, and costs no timestamps: a
 revocation list that cannot be reached, for example, or an authority you do not trust yet. The error
 names the signer. A document that waits for the revocation data of one signature is renewed all the

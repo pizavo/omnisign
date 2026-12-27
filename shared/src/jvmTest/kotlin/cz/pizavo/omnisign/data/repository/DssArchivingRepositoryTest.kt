@@ -364,6 +364,7 @@ class DssArchivingRepositoryTest : FunSpec({
 		earliestRenewalAt = Instant.parse("2099-01-01T00:00:00Z"),
 		profile = profile,
 		profileRecorded = true,
+		untrustedTimestampsPassedOver = true,
 		algorithmDates = RenewalAlgorithmDates(listOf(cryptographicSuite)).fingerprint,
 	)
 
