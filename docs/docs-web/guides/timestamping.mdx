@@ -67,6 +67,12 @@ extended for them, and a warning with the result says so and names the signer if
 signature verifies, the dialog says so and nothing is changed: have an unchanged copy of the document
 signed again.
 
+A document timestamp that does not verify, because it was copied from another document or changed for
+example, counts for nothing, even when its server is trusted. The document is extended as if it were not
+there, and the dialog goes by the level without it. It stays in the file, and a warning with the result
+says how many there are. When the timestamp server that the OmniSign server uses returns one that does
+not verify, the extension fails, and the app says that the server could not obtain a timestamp.
+
 A document timestamp whose server's certificate leads to no certificate that the OmniSign server trusts
 proves nothing, and anyone can add one. The extension passes over those the document holds already, and
 the dialog goes by the level without them. The signatures they cover are extended as if they were not

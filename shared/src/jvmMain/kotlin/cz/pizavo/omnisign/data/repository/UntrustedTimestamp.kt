@@ -52,8 +52,7 @@ private val logger = KotlinLogging.logger {}
  * @property certificates That certificate and those known to stand above it, its own first.
  * @property brought Those of the [certificates] that came with the timestamp, its own first. Another part of the
  *   document can hold more, and whoever made it may have written them so that somebody else seems to stand above.
- * @property isNewest Whether no other document timestamp was added after it, by the lengths that they cover. One whose
- *   length does not hold in the document is not, as whoever made the document can write any.
+ * @property isNewest Whether no other document timestamp was added after it, by the lengths that they cover.
  */
 internal data class UntrustedTimestamp(
 	val id: String,
@@ -82,7 +81,8 @@ internal data class UntrustedTimestamp(
  *   list could not be loaded, nobody can tell whom it names, so this is not to be asked then. It is reduced to an
  *   offline copy here, so an online one is safe to pass.
  * @param downloads Gives the issuers that the document lacks ([TrustSearch]).
- * @param pdfObjectFactory The PDF object factory to parse with.
+ * @param pdfObjectFactory The PDF object factory to parse with. It is to leave out the timestamps that do not verify
+ *   ([TimestampHidingPdfObjectFactory]), as nothing is true of them that they say of themselves.
  */
 @Suppress("TooGenericExceptionCaught")
 internal fun readTimestampTrust(
@@ -101,14 +101,15 @@ internal fun readTimestampTrust(
 
 /**
  * What is known of the servers of the document timestamps that this validator finds in its document, with the
- * [verifier] and the [downloads] that [readTimestampTrust] describes. A timestamp without the certificate of its server
- * counts whatever is trusted, as nobody can tell who made it.
+ * [verifier] and the [downloads] that [readTimestampTrust] describes. As there, the PDF object factory is to leave out
+ * the timestamps that do not verify. One without the certificate of its server counts whatever is trusted, as nobody
+ * can tell who made it.
  */
 internal fun PDFDocumentValidator.timestampTrust(verifier: CertificateVerifier, downloads: AIASource): TimestampTrust {
 	val timestamps = documentTimestamps()
 	if (timestamps.isEmpty()) return TimestampTrust(emptyList(), isSettled = true)
 	val search = TrustSearch(verifier.trustedCertSources, downloads, certificateSources())
-	val newest = timestamps.map { it.byteRange }.filter { it.isValid }.maxOfOrNull { it.length }
+	val newest = timestamps.maxOf { it.byteRange.length }
 	val untrusted = mutableListOf<UntrustedTimestamp>()
 	var isSettled = true
 	var isCovered = false
@@ -118,13 +119,13 @@ internal fun PDFDocumentValidator.timestampTrust(verifier: CertificateVerifier, 
 		val finding = search.above(server)
 		isSettled = isSettled && finding != TrustSearch.Finding.Open
 		if (finding !is TrustSearch.Finding.Untrusted) {
-			isCovered = isCovered || timestamp.verifiesFor(server)
+			isCovered = true
 		} else if (!isCovered || !harmsNone(timestamp, verifier)) {
 			val brought = timestamp.certificates.toSet() + server
 			untrusted += UntrustedTimestamp(
 				timestamp.dssIdAsString, DSSASN1Utils.getHumanReadableName(server), finding.chain,
 				finding.chain.filter { it in brought },
-				isNewest = revision.byteRange.let { it.isValid && it.length == newest },
+				isNewest = revision.byteRange.length == newest,
 			)
 		}
 	}
@@ -138,10 +139,6 @@ internal fun PDFDocumentValidator.timestampTrust(verifier: CertificateVerifier, 
 	val needed = timestamps.map { it.timestampToken }.filter { it.dssIdAsString in ids }
 	return trust.copy(lackOnlySeal = haveDataAbout(needed, signatures.filterNot { it.isBroken() }, verifier))
 }
-
-/** Whether [server] made this timestamp, and it covers what the document still holds. */
-private fun TimestampToken.verifiesFor(server: CertificateToken): Boolean =
-	isSignedBy(server) && isMessageImprintDataIntact
 
 /**
  * Whether [timestamp] harms none of the signatures below it once another one covers it: each that verifies has the

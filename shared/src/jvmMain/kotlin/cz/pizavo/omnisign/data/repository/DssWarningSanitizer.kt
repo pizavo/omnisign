@@ -613,10 +613,11 @@ class DssWarningSanitizer {
 		 *
 		 * DSS raises it through `alertOnInvalidTimestamp` while it gathers the validation data, for
 		 * every timestamp it processes, with the detail `Signature is not intact!` whichever of those
-		 * checks failed. Reported in every operation, but neither revocation-related nor blocking: it
-		 * mostly concerns a timestamp already in the document, which neither signing nor augmenting
-		 * can mend. Declared after the revocation categories and before the other timestamp ones, so
-		 * that its summary leads the timestamp summaries.
+		 * checks failed. An extension finds the document timestamps among them itself, as it hides them
+		 * from DSS ([TimestampHidingPdfObjectFactory]). Reported in every operation, but neither
+		 * revocation-related nor blocking: it mostly concerns a timestamp already in the document, which
+		 * neither signing nor augmenting can mend. Declared after the revocation categories and before
+		 * the other timestamp ones, so that its summary leads the timestamp summaries.
 		 */
 		TIMESTAMP_BROKEN {
 			override fun toSummary(ids: Set<String>, nextUpdate: Instant?) =

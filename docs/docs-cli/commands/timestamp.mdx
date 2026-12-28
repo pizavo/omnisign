@@ -89,6 +89,11 @@ or the signatures were changed after they were made, or their signing certificat
 timestamp would prove nothing for them. Have an unchanged copy of the document signed again
 ```
 
+A document timestamp that does not verify, because it was copied from another document or changed for
+example, counts for nothing, even when its server is trusted. `timestamp` extends the document as if it
+were not there and leaves it in the file, and a warning says how many there are. When the timestamp server
+returns one that does not verify, no file is written, and the error names the server.
+
 A document timestamp whose server's certificate leads to no trusted certificate proves nothing, and
 anyone can add one. `timestamp` passes over those the document holds already: it extends the signatures
 they cover as if they were not there, leaves them in the file, and names each server in a warning.

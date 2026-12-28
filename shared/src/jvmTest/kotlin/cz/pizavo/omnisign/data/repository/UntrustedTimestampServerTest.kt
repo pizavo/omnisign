@@ -295,11 +295,12 @@ class UntrustedTimestampServerTest : FunSpec({
 
 				runs.map { (result, asked) -> result.files.single().status to asked } shouldBe
 					listOf(Status.RENEWED to 1, Status.SKIPPED to 0, Status.SKIPPED to 0)
+				val broken = LocalizableText.of(MessageKey.WARNING_TIMESTAMP_BROKEN, "1 timestamp").english()
 				val (passedOver, counted) =
 					listOf(MessageKey.WARNING_TIMESTAMP_PASSED_OVER, MessageKey.WARNING_TIMESTAMP_SERVER_UNTRUSTED)
 						.map { key -> listOf(strange, own).map { warning(key, it).english() } }
-				runs.first().first.files.single().warnings.filter { it in passedOver + counted } shouldBe
-					listOf(passedOver.first(), counted.last())
+				runs.first().first.files.single().warnings.filter { it in passedOver + counted + broken } shouldBe
+					listOf(broken, counted.last())
 
 				file.writeBytes(lab.stamped(archived, strange, age = 1))
 				inspect().level shouldBe PADES_BASELINE_LT

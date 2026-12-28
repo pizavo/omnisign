@@ -36,6 +36,7 @@ class TimestampErrorTextTest : FunSpec({
 		LocalizableText.of(MessageKey.TIMESTAMP_SERVER_BUSY, "http://tsa.example"),
 		LocalizableText.of(MessageKey.TIMESTAMP_SERVER_BUSY_UNTIL, "http://tsa.example", "2026-03-01T12:00:00Z"),
 		LocalizableText.of(MessageKey.SIGNING_KEY_EXPIRED, "RSA", "2048", "2027-01-01"),
+		LocalizableText.of(MessageKey.TIMESTAMP_NOT_VERIFIED, "http://tsa.example"),
 	)
 
 	/**
@@ -89,6 +90,7 @@ class TimestampErrorTextTest : FunSpec({
 		czech[12] shouldContain "Server časových razítek (http://tsa.example) je právě přetížený"
 		czech[12] shouldContain "nepřišel dříve než 2026-03-01T12:00:00Z."
 		czech[13] shouldContain "klíče typu RSA o délce 2048 bitů vypršela dne 2027-01-01"
+		czech[14] shouldContain "Server časových razítek (http://tsa.example) vrátil časové razítko, které nelze ověřit"
 	}
 
 	test("the texts about the proxy name it as the cause in each language, and the server they were for") {

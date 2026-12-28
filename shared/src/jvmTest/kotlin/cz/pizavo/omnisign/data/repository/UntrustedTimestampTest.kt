@@ -24,8 +24,8 @@ import io.kotest.matchers.shouldBe
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * Verifies which timestamps of a document count as [UntrustedTimestamp]s, what is said of them, and that
- * [TimestampHidingPdfObjectFactory] hides those and no others from DSS.
+ * Verifies which timestamps of a document count as [UntrustedTimestamp]s and what is said of them. Those that do not
+ * verify are left out before, as in an extension ([TimestampHidingPdfObjectFactoryTest]).
  */
 class UntrustedTimestampTest : FunSpec({
 
@@ -56,12 +56,18 @@ class UntrustedTimestampTest : FunSpec({
 	}
 
 	/** What is known of the servers in [pdf], read with [factory], for somebody who trusts [trusted]. */
-	fun trustIn(pdf: ByteArray, vararg trusted: TestPki.Leaf, factory: IPdfObjFactory = plain): TimestampTrust =
-		readTimestampTrust(pdf, verifierOf(*trusted), { emptySet() }, factory)
+	fun trustIn(
+		pdf: ByteArray,
+		vararg trusted: TestPki.Leaf,
+		factory: IPdfObjFactory = TimestampHidingPdfObjectFactory(plain),
+	): TimestampTrust = readTimestampTrust(pdf, verifierOf(*trusted), { emptySet() }, factory)
 
 	/** The timestamps in [pdf] whose servers somebody who trusts [trusted] does not trust. */
-	fun untrustedIn(pdf: ByteArray, vararg trusted: TestPki.Leaf, factory: IPdfObjFactory = plain) =
-		trustIn(pdf, *trusted, factory = factory).untrusted
+	fun untrustedIn(
+		pdf: ByteArray,
+		vararg trusted: TestPki.Leaf,
+		factory: IPdfObjFactory = TimestampHidingPdfObjectFactory(plain),
+	) = trustIn(pdf, *trusted, factory = factory).untrusted
 
 	/** The certificates of [leaves] as DSS holds them. */
 	fun tokens(vararg leaves: TestPki.Leaf) = leaves.map { CertificateToken(it.certificate) }
@@ -233,20 +239,19 @@ class UntrustedTimestampTest : FunSpec({
 			listOf(false, false, false)
 	}
 
-	test("a timestamp that claims to cover more than the document holds is never the newest") {
+	test("a timestamp that claims to cover more than the document holds is none of them, and hides no newest one") {
 		val claiming = lab.stamped(lab.signed(signer), stranger, age = 2).withClaimedLength(more = 1_000_000)
 
-		untrustedIn(claiming, signers, servers).map { it.server to it.isNewest } shouldBe
-			listOf("Stranger Server" to false)
-		untrustedIn(lab.stamped(claiming, strange, age = 1), signers, servers).associate { it.server to it.isNewest }
-			.shouldBe(mapOf("Stranger Server" to false, "Strange Server" to true))
+		untrustedIn(claiming, signers, servers).shouldBeEmpty()
+		untrustedIn(lab.stamped(claiming, strange, age = 1), signers, servers).map { it.server to it.isNewest }
+			.shouldBe(listOf("Strange Server" to true))
 	}
 
 	test("only what the original lacks counts as added to it, whatever length a timestamp in it claims") {
 		val original = lab.stamped(lab.signed(signer), stranger, age = 2).withClaimedLength(more = 100)
 		val extended = lab.stamped(original, strange, age = 1)
 
-		val found = untrustedIn(extended, signers, servers)
+		val found = untrustedIn(extended, signers, servers, factory = plain)
 
 		found.map { it.server }.toSet() shouldBe setOf("Stranger Server", "Strange Server")
 		found.addedTo(original, plain).map { it.server } shouldBe listOf("Strange Server")

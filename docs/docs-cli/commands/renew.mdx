@@ -70,6 +70,12 @@ once a certificate missing in between can be downloaded, the next run archives t
 others. No signature is passed over for this while a trusted list could not be loaded, and a document
 with no other signature to renew is reported as an error that names the signer.
 
+A **document timestamp that does not verify** counts for nothing, even when its server is trusted. It may
+have been copied from another document, for example, or changed after it was made. The document is renewed
+as if that timestamp were not there. The timestamp stays in the file, and the run that renews the document
+warns of it once. When your own timestamp server returns one that does not verify, the file is left as it
+was, and the run reports an error that names the server.
+
 A **document timestamp by a server that nobody trusts** neither helps nor harms, though anyone can add
 one to a PDF. It proves nothing and sets no date, and the signatures it covers are archived as if it
 were not there. It stays in the file as it is, and the run that renews the document names its server
@@ -439,15 +445,15 @@ it, and reports at once the remaining documents whose step needs it:
 
 Only failures that would repeat count towards those three — the server could not be reached, it was
 too busy for the request (the HTTP status `429` or `503`), it answered with something that is not a
-timestamp token, or it refused the hash algorithm the timestamp server is set to (the RFC 3161 failure
-`badAlg`). A [proxy](../configuration/overview#network-proxy) that could not be reached itself, gave no
-proper answer or did not pass the request on counts as a server that could not be reached, and each
-document's own error says that it was the proxy. Any other refusal (an RFC 3161 `PKIFailureInfo`) says
-nothing about the next document, so it never stops the run, and any document that does get timestamped
-resets the count. The message names which it was, because each calls for its own response: an outage or
-a busy server is waited out, an endpoint that answers without producing a timestamp is usually a URL
-that does not point at an RFC 3161 service, and a refused hash algorithm is refused on every run until
-the timestamp server is set to
+timestamp token or with a timestamp that does not verify, or it refused the hash algorithm the timestamp
+server is set to (the RFC 3161 failure `badAlg`). A [proxy](../configuration/overview#network-proxy) that
+could not be reached itself, gave no proper answer or did not pass the request on counts as a server that
+could not be reached, and each document's own error says that it was the proxy. Any other refusal (an RFC
+3161 `PKIFailureInfo`) says nothing about the next document, so it never stops the run, and any document
+that does get timestamped resets the count. The message names which it was, because each calls for its
+own response: an outage or a busy server is waited out, an endpoint that answers without producing a
+timestamp is usually a URL that does not point at an RFC 3161 service, and a refused hash algorithm is
+refused on every run until the timestamp server is set to
 [one the server accepts](../configuration/overview#timestamp-hash-algorithm). The count is kept for each
 server and hash algorithm, so a job whose profile sets another algorithm for the same server still runs.
 

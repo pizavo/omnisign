@@ -692,7 +692,14 @@ class BrokenSignatureTest : FunSpec({
 		beside.ltMaterialUsable.shouldBeTrue()
 		inspector.getDocumentTimestampInfo(archived.signedBy(first).withoutCertificates(), config).shouldBeRight()
 			.let { it.level to it.ltMaterialUsable } shouldBe (PADES_BASELINE_LTA to true)
-		inspector.getDocumentTimestampInfo(archived.changed(), config).shouldBeRight().level shouldBe PADES_BASELINE_LTA
-		inspector.getDocumentTimestampInfo(changedSince(), config).shouldBeRight().level shouldBe PADES_BASELINE_B
+	}
+
+	test("the inspection of a document changed since counts no archive timestamp, as that does not verify either") {
+		val archived = scene.plainPdf().signedBy(second, PADES_BASELINE_LTA)
+		val inspector = scene.archiving(authorities())
+
+		listOf(archived.changed(), changedSince())
+			.map { inspector.getDocumentTimestampInfo(it, config).shouldBeRight().level } shouldBe
+			listOf(PADES_BASELINE_LT, PADES_BASELINE_B)
 	}
 })

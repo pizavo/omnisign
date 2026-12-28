@@ -253,17 +253,23 @@ the key of its warning is `WARNING_SIGNATURE_UNVERIFIABLE`, and it names no sign
 document without any signature that verifies is refused with `422 SIGNATURES_BROKEN`, before the
 timestamp server is asked for anything.
 
-An extension also passes over the document timestamps in the uploaded document whose servers'
-certificates lead to no trusted certificate. They prove nothing, and anyone can add one, so the
-signatures they cover are extended as if they were not there. They stay in the document, a warning with
-the key `WARNING_TIMESTAMP_PASSED_OVER` names each server, and the level in the header does not count
-them. A validation does, and may name a lower level for these signatures. To have such timestamps
-count, trust the authority behind their server under `trustedCertificates`. A signature reaches B-LT
-only then if it needs one of them, as its certificate has expired and no other timestamp is from before
-that. None is passed over in such a document. Nor is any while a signature has no other one and nobody
-trusts the configured timestamp server either, which could not replace it. Nor is one that does no harm: a
-timestamp by a trusted server covers it already, and the document holds the revocation data about its
-server for each signature below it.
+An extension also passes over the document timestamps in the uploaded document that do not verify, even
+when their servers are trusted. They may have been copied from another document, for example, or changed
+after they were made. They stay in the document, a warning with the key `WARNING_TIMESTAMP_BROKEN` says
+how many there are, and the level in the header does not count them. When the configured timestamp
+server returns such a timestamp, the request fails with `502 TIMESTAMP_FAILED`, and the message names
+the server.
+
+Document timestamps whose servers' certificates lead to no trusted certificate are passed over as well.
+They prove nothing, and anyone can add one, so the signatures they cover are extended as if they were not
+there. They stay in the document, a warning with the key `WARNING_TIMESTAMP_PASSED_OVER` names each
+server, and the level in the header does not count them. A validation does, and may name a lower level for
+these signatures. To have such timestamps count, trust the authority behind their server under
+`trustedCertificates`. A signature reaches B-LT only then if it needs one of them, as its certificate has
+expired and no other timestamp is from before that. None is passed over in such a document. Nor is any
+while a signature has no other one and nobody trusts the configured timestamp server either, which could
+not replace it. Nor is one that does no harm: a timestamp by a trusted server covers it already, and the
+document holds the revocation data about its server for each signature below it.
 
 The authority behind the timestamp server that you configure belongs under `trustedCertificates` as
 well, unless a trusted list names it. While nobody trusts it, each extension has a warning with the key
