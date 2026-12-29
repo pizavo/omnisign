@@ -1,6 +1,8 @@
 package cz.pizavo.omnisign.ades.policy
 
+import cz.pizavo.omnisign.data.util.toKotlinInstant
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
+import cz.pizavo.omnisign.domain.model.config.ExpiringAlgorithm
 import cz.pizavo.omnisign.domain.model.config.algorithmConstraintDate
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
@@ -17,11 +19,16 @@ import eu.europa.esig.dss.policy.jaxb.Algo
 import eu.europa.esig.dss.policy.jaxb.AlgoExpirationDate
 import eu.europa.esig.dss.policy.jaxb.CryptographicConstraint
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone as KotlinTimeZone
+import kotlinx.datetime.toLocalDateTime
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.TimeZone
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Instant
 
 private val logger = KotlinLogging.logger {}
 
@@ -93,6 +100,43 @@ open class AdESPolicy {
 		if (policy !is EtsiValidationPolicy) return null
 		return runCatching { policy.getSignatureCryptographicConstraint(context) }.getOrNull()
 	}
+
+	/**
+	 * The algorithms that the policy in [policyFile], or the default one when it is null, accepts until a date after
+	 * its own update date, in the order it lists them, with nothing the user has set mixed in.
+	 *
+	 * They come from the table DSS judges signatures by: that of the `Cryptographic` section the policy gives
+	 * signatures of their own, where that has one, and otherwise the main one. A policy without either has none. An
+	 * entry without a date, or with one the policy's date format cannot read, never expires, as DSS reads it, and is
+	 * left out. For a policy that does not say when it was updated, [now] stands in for that date: DSS then judges
+	 * every expired algorithm alike, so the ones a later date can help are those that are still to expire.
+	 */
+	open fun expiringAlgorithms(policyFile: File? = null, now: Instant = Clock.System.now()): List<ExpiringAlgorithm> {
+		val policy = load(policyFile) as? EtsiValidationPolicy ?: return emptyList()
+		val expirations = policy.signatureConstraints?.basicSignatureConstraints?.cryptographic?.algoExpirationDate
+			?: policy.cryptographic?.algoExpirationDate
+			?: return emptyList()
+		val format = dssDateFormat(expirations)
+		val issued = format.parseOrNull(expirations.updateDate)?.toKotlinInstant() ?: now
+		return expirations.algos.mapNotNull { algo ->
+			format.parseOrNull(algo.date)?.toKotlinInstant()?.takeIf { it > issued }?.let { expiry ->
+				ExpiringAlgorithm(algo.value, algo.size, expiry.dayInUtc(), latestDate(algo, expirations.algos, format))
+			}
+		}
+	}
+
+	/** The [ExpiringAlgorithm.latestDate] of [algo], one of [algos], whose dates are written in [format]. */
+	private fun latestDate(algo: Algo, algos: List<Algo>, format: SimpleDateFormat): LocalDate? {
+		val sized = algos.filter { it.size != null && it.isFor(algo.value) }
+		val limit = when (val size = algo.size) {
+			null -> algo.takeIf { sized.isNotEmpty() }
+			else -> sized.filter { it.size > size }.minByOrNull { it.size }
+		}
+		return format.parseOrNull(limit?.date)?.toKotlinInstant()?.dayInUtc()
+	}
+
+	/** The day in UTC that this instant falls on, as DSS reads the dates of a policy in UTC. */
+	private fun Instant.dayInUtc(): LocalDate = toLocalDateTime(KotlinTimeZone.UTC).date
 	
 	/**
 	 * Write what [config] sets into every algorithm expiration table of [policy].

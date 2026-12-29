@@ -5,7 +5,8 @@ import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.ades.policy.AdESPolicy
-import cz.pizavo.omnisign.data.file.isReadableDataFile
+import cz.pizavo.omnisign.ades.policy.policyLoadError
+import cz.pizavo.omnisign.ades.policy.validationPolicyFile
 import cz.pizavo.omnisign.data.pdf.PageComparison
 import cz.pizavo.omnisign.data.trust.certFingerprint
 import cz.pizavo.omnisign.data.util.extractCertificateDetails
@@ -59,7 +60,6 @@ import eu.europa.esig.dss.validation.SignedDocumentValidator
 import eu.europa.esig.dss.validation.reports.Reports
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.Locale
-import kotlin.io.path.Path
 
 private val logger = KotlinLogging.logger {}
 
@@ -427,7 +427,7 @@ class DssValidationRepository(
 	 *
 	 * A custom policy is never replaced by the default one, which could report valid what the
 	 * custom policy rejects. A custom policy without a path, a path that names no readable file that
-	 * holds data ([isReadableDataFile]), and a file that does not load as a validation policy each give
+	 * holds data ([validationPolicyFile]), and a file that does not load as a validation policy each give
 	 * a [ValidationError.InvalidPolicy].
 	 */
 	private fun resolveValidationPolicy(
@@ -437,25 +437,12 @@ class DssValidationRepository(
 		val policyPath = customPolicyPath
 			?: config?.validation?.takeIf { it.policyType == ValidationPolicyType.CUSTOM_FILE }
 				?.let { it.customPolicyPath.orEmpty() }
-		if (policyPath != null && policyPath.isBlank()) return ValidationError.policyFileNotSet().left()
-		val policyFile = policyPath?.let { path ->
-			runCatching { Path(path) }.getOrNull()
-				?.takeIf { it.isReadableDataFile() }
-				?.toFile()
-				?: return ValidationError.policyFileUnreadable(path).left()
-		}
+		val policyFile = policyPath?.let { path -> validationPolicyFile(path).getOrElse { return it.left() } }
 		val constraints = config?.validation?.algorithmConstraints
 		val disabledHash = config?.disabledHashAlgorithms ?: emptySet()
 		val disabledEncryption = config?.disabledEncryptionAlgorithms ?: emptySet()
 		return Either.catch { adeSPolicy.load(policyFile, constraints, disabledHash, disabledEncryption) }
-			.mapLeft { exception ->
-				val reason = generateSequence(exception) { it.cause }.firstNotNullOfOrNull { it.message }
-				if (policyPath != null) {
-					ValidationError.policyFileInvalid(policyPath, reason, exception)
-				} else {
-					ValidationError.validationFailed(reason, exception)
-				}
-			}
+			.mapLeft { exception -> policyLoadError(policyPath, exception) }
 	}
 	
 	/**
