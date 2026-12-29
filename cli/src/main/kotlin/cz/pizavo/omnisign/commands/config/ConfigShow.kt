@@ -12,7 +12,6 @@ import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.repository.TrustStore
-import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
 import cz.pizavo.omnisign.domain.usecase.GetConfigUseCase
 import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
@@ -69,8 +68,6 @@ class ConfigShow : CliktCommand(name = "show"), KoinComponent {
 					?: "default (${AlgorithmConstraintsConfig.DEFAULT.expirationLevel})"}")
 				echo("  Algo expiry after upd. : ${ac.expirationLevelAfterUpdate?.toString()
 					?: "default (${AlgorithmConstraintsConfig.DEFAULT.expirationLevelAfterUpdate})"}")
-				echo("  Algo policy updated    : ${ac.policyUpdateDate
-					?: "DSS default (${AlgorithmExpirationChecker.DEFAULT_UPDATE_DATE})"}")
 				if (ac.expirationDateOverrides.isNotEmpty()) {
 					echo("  Algo expiry overrides  :")
 					ac.expirationDateOverrides.forEach { (alg, date) -> echo("    $alg → $date") }
@@ -104,7 +101,6 @@ class ConfigShow : CliktCommand(name = "show"), KoinComponent {
 							val ac = it.algorithmConstraints
 							echo("    Algo expiry    : ${ac.expirationLevel?.toString() ?: "inherit"}")
 							echo("    After update   : ${ac.expirationLevelAfterUpdate?.toString() ?: "inherit"}")
-							ac.policyUpdateDate?.let { d -> echo("    Algo updated   : $d") }
 							if (ac.expirationDateOverrides.isNotEmpty()) {
 								echo("    Expiry overrides:")
 								ac.expirationDateOverrides.forEach { (alg, date) ->

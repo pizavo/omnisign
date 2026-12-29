@@ -341,9 +341,9 @@ paths:
                 locked:
                   value: { error: LOCKED_DOCUMENT, message: "The PDF does not accept further signatures: it was certified with no changes allowed, or an earlier signature locked it. Ask its author for a copy without this restriction", details: "The creation of new signatures is not permitted in the current document. Reason : DocMDP dictionary does not permit a new signature creation!" }
                 expiredAlgorithm:
-                  value: { error: EXPIRED_ALGORITHM, message: "Algorithm RIPEMD160 expired on 2014-08-01 per ETSI TS 119 312. Signatures created with this algorithm may fail validation.", details: "Change the hash algorithm, or lower the algorithm expiration level to WARN to override." }
+                  value: { error: EXPIRED_ALGORITHM, message: "Algorithm RIPEMD160 expired on 2014-08-01 per ETSI TS 119 312. Signatures created with this algorithm may fail validation.", details: "Change the hash algorithm." }
                 expiredKey:
-                  value: { error: EXPIRED_KEY, message: "The signing key, RSA with 1024 bits, expired on 2019-10-01 per ETSI TS 119 312. Signatures created with a key of this type and size may fail validation.", details: "Sign with a certificate whose key is larger or of another type, or lower the algorithm expiration level to WARN to override." }
+                  value: { error: EXPIRED_KEY, message: "The signing key, RSA with 1024 bits, expired on 2019-10-01 per ETSI TS 119 312. Signatures created with a key of this type and size may fail validation.", details: "Sign with a certificate whose key is larger or of another type." }
                 certificateExpired:
                   value: { error: CERTIFICATE_EXPIRED, message: "The certificate issued to Example Seal expired on 2026-10-01, 10:00:00 (+02:00), so the document was not signed: the signature would not validate. Sign with another certificate", details: "The server signs with an expired certificate only when its signing.yml sets validation.allowExpiredCertificate to true, globally or in the profile. Such a signature fails validation." }
                 certificateNotYetValid:
@@ -2844,7 +2844,7 @@ components:
             - type: 'null'
         policyUpdateDate:
           type: [string, 'null']
-          description: ISO-8601 date, e.g. `2026-02-01`.
+          description: ISO-8601 date the server's operator sets in place of the day on which the validation policy's dates were last updated, e.g. `2026-02-01`. `expirationLevel` judges an algorithm that expired on that date or before it, `expirationLevelAfterUpdate` one that expired later. Null inherits from the layer below, and where no layer sets it the date the validation policy names applies.
         expirationDateOverrides:
           type: object
           description: Algorithm name, or `NAME:KEY_SIZE` for one key-size entry of an algorithm the validation policy dates by key size (such as `RSA:1900`), to an ISO-8601 expiration date. A bare name of such an algorithm only moves its dates earlier.

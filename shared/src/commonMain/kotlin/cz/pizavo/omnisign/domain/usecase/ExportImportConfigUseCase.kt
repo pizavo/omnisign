@@ -14,6 +14,8 @@ import cz.pizavo.omnisign.domain.model.config.disabledDefaultError
 import cz.pizavo.omnisign.domain.model.config.disabledOverrideError
 import cz.pizavo.omnisign.domain.model.config.invalidAlgorithmDateError
 import cz.pizavo.omnisign.domain.model.config.isProfileClearingWord
+import cz.pizavo.omnisign.domain.model.config.withoutPolicyUpdateDate
+import cz.pizavo.omnisign.domain.model.config.withoutPolicyUpdateDates
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigFormat
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
@@ -52,6 +54,10 @@ import kotlin.io.encoding.Base64
  * naming it by the key of its URL and username, unless the stored configuration names that password
  * with the same URL and username already ([withServerInKey]), so that an imported file never decides
  * where a password stored here under a username alone is sent or moved.
+ *
+ * A policy update date among the algorithm settings of the imported configuration is left out as soon as the text
+ * is read, whatever it holds, as neither the CLI nor the desktop app has a setting for it
+ * ([withoutPolicyUpdateDates]).
  *
  * @param configRepository Store of the configuration that is exported and imported.
  * @param serializerRegistry Serializers of the supported text formats.
@@ -128,7 +134,7 @@ class ExportImportConfigUseCase(
 	): OperationResult<Set<Pair<TrustScope, String>>> {
 		val serializer = serializerRegistry.get(format)
 			?: return ConfigurationError.noSerializerForFormat(format.name).left()
-		val config = serializer.deserializeApp(text).getOrElse { return it.left() }
+		val config = serializer.deserializeApp(text).getOrElse { return it.left() }.withoutPolicyUpdateDates()
 		config.global.disabledDefaultError()?.let { return it.left() }
 		config.profiles.values.firstNotNullOfOrNull { it.disabledOverrideError() }?.let { return it.left() }
 		config.global.invalidAlgorithmDateError()?.let { return it.left() }
@@ -205,7 +211,7 @@ class ExportImportConfigUseCase(
 	): OperationResult<Set<Pair<TrustScope, String>>> {
 		val serializer = serializerRegistry.get(format)
 			?: return ConfigurationError.noSerializerForFormat(format.name).left()
-		val global = serializer.deserializeGlobal(text).getOrElse { return it.left() }
+		val global = serializer.deserializeGlobal(text).getOrElse { return it.left() }.withoutPolicyUpdateDate()
 		global.disabledDefaultError()?.let { return it.left() }
 		global.invalidAlgorithmDateError()?.let { return it.left() }
 		val inline = inlineCertificates(TrustScope.Global, global.validation.trustedCertificates)
@@ -265,12 +271,12 @@ class ExportImportConfigUseCase(
 	 *
 	 * @param text Serialized profile text.
 	 * @param format Format of the supplied text.
-	 * @return The profile, or an error.
+	 * @return The profile, without a policy update date, or an error.
 	 */
 	fun readProfile(text: String, format: ConfigFormat): OperationResult<ProfileConfig> {
 		val serializer = serializerRegistry.get(format)
 			?: return ConfigurationError.noSerializerForFormat(format.name).left()
-		return serializer.deserializeProfile(text)
+		return serializer.deserializeProfile(text).map { it.withoutPolicyUpdateDate() }
 	}
 
 	/**

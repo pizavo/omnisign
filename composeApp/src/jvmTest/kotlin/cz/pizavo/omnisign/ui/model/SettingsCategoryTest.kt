@@ -18,7 +18,8 @@ import org.jetbrains.compose.resources.getString
 
 /**
  * Unit tests for [SettingsCategory] enum, focusing on the Appearance group
- * added for the Linux native-title-bar toggle and the Network group that holds the proxy.
+ * added for the Linux native-title-bar toggle, the Network group that holds the proxy, and the
+ * Validation group, whose entry for expiring algorithms stands below the policy it is about.
  */
 @OptIn(ExperimentalTestApi::class)
 class SettingsCategoryTest : FunSpec({
@@ -65,6 +66,15 @@ class SettingsCategoryTest : FunSpec({
 
 			texts.forEach { onNodeWithText(it).assertExists() }
 		}
+	}
+
+	test("Validation holds the policy, what the user changes about its dates, and what is trusted beside it") {
+		SettingsCategory.Validation.children shouldBe listOf(
+			SettingsCategory.ValidationPolicy,
+			SettingsCategory.AlgorithmExpiry,
+			SettingsCategory.TrustedCertificates,
+			SettingsCategory.CustomTrustedLists,
+		)
 	}
 
 	test("Network is a top-level group that holds the proxy alone") {

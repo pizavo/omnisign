@@ -153,6 +153,32 @@ class SigningKeyExpirationCheckerTest : FunSpec({
 		judge(EncryptionAlgorithm.ECDSA, 256, now, atLevel(FAIL, "RSA" to "2027-06-30")).shouldBeNull()
 	}
 
+	test("the user's date for one algorithm, ahead or passed, leaves the judgement of every other key as it is") {
+		val now = startOf(LocalDate(2027, 7, 1))
+		val warned = judge(EncryptionAlgorithm.RSA, 2048, now)
+		warned.shouldNotBeNull().refused shouldBe false
+
+		listOf("2027-06-30", "2040-12-31").forEach { date ->
+			withClue(date) {
+				val own = AlgorithmConstraintsConfig(
+					expirationDateOverrides = mapOf("ECDSA:256" to date, "SHA256" to date),
+				)
+
+				judge(EncryptionAlgorithm.RSA, 2048, now, own) shouldBe warned
+				judge(EncryptionAlgorithm.RSA, 1024, now, own) shouldBe judge(EncryptionAlgorithm.RSA, 1024, now)
+				judge(EncryptionAlgorithm.RSA, 3072, now, own).shouldBeNull()
+			}
+		}
+	}
+
+	test("the user's date for a key that has passed gives a warning, as the policy's own would") {
+		val passed = AlgorithmConstraintsConfig(expirationDateOverrides = mapOf("RSA:1900" to "2028-06-30"))
+		val expiry = LocalDate(2028, 6, 30)
+
+		judge(EncryptionAlgorithm.RSA, 2048, startOf(expiry) - 1.milliseconds, passed).shouldBeNull()
+		judge(EncryptionAlgorithm.RSA, 2048, startOf(expiry), passed) shouldBe ExpiredSigningKey(expiry, refused = false)
+	}
+
 	test("the date of a hash algorithm is not taken for the key's") {
 		judge(
 			EncryptionAlgorithm.RSA, 4096, startOf(LocalDate(2028, 1, 1)),

@@ -27,6 +27,20 @@ dialog as unsaved.
 
 ![Settings dialog](/img/desktop/settings-overview.avif)
 
+## Expert mode
+
+Some settings are not meant for everybody, because a wrong value can do harm: OmniSign may then trust
+what it should not, or no longer work as it should. They show their values but are locked, and a line
+above them says so.
+
+**Turn on expert mode** beside that line explains this once more and asks whether you want to go on.
+Once you agree, every setting of this kind in the dialog is unlocked. Turning the mode on changes
+nothing by itself, and what you change afterwards still has to be saved.
+
+The mode lasts until you close Settings, whether with **Save**, with **Cancel** or with the close
+button, so the settings are locked again the next time. **Turn off** locks them earlier and keeps what
+you have changed so far.
+
 ## Settings categories
 
 ### Signing
@@ -266,40 +280,81 @@ While a trusted list the active configuration depends on is being refreshed, the
 panel's refresh action is temporarily disabled until it completes.
 :::
 
-#### Algorithm Constraints
+##### Expired algorithms
 
-Control what happens when a cryptographic algorithm or the signing key has passed its
-[expiration date](../algorithms.mdx#etsi-expiration-dates) under ETSI TS 119 312. Two separate settings
-are available:
+A validation policy names the date on which each algorithm expires, and the day on which those dates
+were last updated. OmniSign does what the policy says, unless you give a single algorithm another date
+under [Algorithm Expiry](#algorithm-expiry). With the default policy:
 
-| Setting                                 | Description                                          | Default |
-|-----------------------------------------|------------------------------------------------------|---------|
-| Expiration (before policy update date)  | Severity when the algorithm expired before the date  | FAIL    |
-| Expiration (after policy update date)   | Severity when the algorithm expired after the date   | WARN    |
+- An algorithm that had expired when the policy was last updated, such as MD5 and SHA-1, is
+  **rejected**. A signature made with it does not validate, and OmniSign does not sign with it.
+- An algorithm that has expired since then gives a **warning**, because a newer policy may give it a
+  later date.
 
-Available severity levels: **FAIL** (validation fails), **WARN** (reported as a warning), and
-**INFORM** (reported as an informational note in the report, with no effect on the overall result).
-A fourth level, **IGNORE**, skips the check silently with no message; it is intentionally not offered
-in the app — so an expired algorithm is never hidden without a trace — and is reserved for config
-files (CLI / server).
+Take an RSA key of 2048 bits. Until its [expiration date](../algorithms.mdx#etsi-expiration-dates) it is
+accepted. From that day on you can still sign with it, and a signature made with it still validates,
+both with a warning. Once a new version of OmniSign brings a policy that was updated after that day, the
+key is rejected, unless the new policy, or a date of your own, accepts it for longer.
 
-The same levels apply when you sign. **FAIL** refuses to sign with an expired hash algorithm or key,
-**WARN** signs and shows a warning, and **INFORM** says nothing.
+With a custom validation policy, its file says all of this for validation, while signing goes by the
+default policy. To refuse an algorithm altogether, disable it under
+[Disabled Algorithms](#disabled-algorithms).
 
-The defaults are the levels of the default ETSI policy. With a custom validation policy, the
-policy file's own level applies until you change it here, and a level you change replaces the
-file's. This holds for every section of the file that has expiration dates of its own, such as one for
-timestamps.
+A date chosen under [Algorithm Expiry](#algorithm-expiry) changes what the policy does, and so can
+settings made with the CLI or an earlier version of the app, or imported. They stay in force, and
+**Policy & Trust** then says **Your settings differ from the validation policy** below the choice of
+the policy, with a line for each difference:
 
-The policy update date is the day the constraints last changed: saving a change to either level
-sets it to today, as the CLI's `config set` does. An algorithm or key that had expired by that day is
-judged by the first setting from then on. Saving keeps the
-[expiration date overrides](/cli/configuration/overview#expiration-date-overrides) set with the CLI,
-which this dialog does not show. [Renewal jobs](#renewal-jobs) go by those dates as well, whatever
-the severities here, and with a custom validation policy by the dates in its file too: the earlier of
-the file's date and the default policy's applies, and a document whose archival timestamp relies on an
-algorithm the file does not accept at all is due at once. While the file cannot be read, renewal goes
-by the default policy alone and says so in the log and in each job's log file.
+- An algorithm with a date of its own, such as *RSA, from 1900 bits: accepted until 31 December 2030*.
+  It replaces the policy's date for that algorithm alone. A longer key that the policy accepts for
+  longer still is.
+- What happens to every algorithm that has expired, such as *All expired algorithms are accepted, even
+  MD5 and SHA-1*.
+
+A date you have just chosen is named here before you save it, too. **Follow the validation policy**
+removes all of them, and nothing else, once you click **Save**. Closing the dialog without saving keeps
+the stored ones. A profile can hold such settings of its own, which are not named here and which the
+button leaves alone.
+
+[Renewal jobs](#renewal-jobs) go by the dates of the policy and by those your settings name, whether an
+expired algorithm is rejected or not. With a custom validation policy they go by the dates in its file
+too: the earlier of the file's date and the default policy's applies, and a document whose archival
+timestamp relies on an algorithm the file does not accept at all is due at once. While the file cannot
+be read, renewal goes by the default policy alone and says so in the log and in each job's log file.
+
+#### Algorithm Expiry
+
+This panel shows until when OmniSign accepts the algorithms that are going to expire. They come from
+the validation policy chosen under [Policy & Trust](#policy--trust), also before you save that choice:
+all those whose date still lay ahead when the policy was last updated. An entry for an algorithm with
+keys of several sizes names the smallest one it is for, so a key of 2048 bits falls under *RSA, from
+1900 bits*. When the file of a custom policy cannot be read, the panel says why in place of the list.
+
+The dates can be changed in the [expert mode](#expert-mode). For each algorithm you can choose:
+
+- the date in the validation policy, which is the first in the list, or
+- 1 January of one of the following ten years. The list ends earlier where the policy gives larger
+  keys of the same algorithm a date, as a small key should not be accepted longer than a large one.
+
+When you choose a later date than the one that applies, OmniSign asks whether to accept the algorithm
+longer, because other programs do not know about your date: see
+[Accepting one algorithm longer](../algorithms.mdx#accepting-one-algorithm-longer). Going back to the
+date in the policy, or to an earlier one, asks nothing. The dates take effect once you click **Save**.
+
+An algorithm with a date of your own says below it until when the policy accepts the algorithm, with
+the button **Follow the validation policy**. The button and then **Save** give up that date and no
+other: the algorithm follows the validation policy again, also when an update of OmniSign brings a newer
+one. The button works without the expert mode. It is there for a date that equals the policy's too,
+because such a date is still your own and would stay when a newer policy has another.
+
+A date set with the CLI, or imported, is shown as it is and stays until you change it. When such a date
+is for all keys of an algorithm, or for smaller ones, it can decide this entry's date too. The entry
+then says so and offers no choice until **Follow the validation policy** under
+[Policy & Trust](#expired-algorithms) has removed it. The button there takes every date in this list
+back to the one in the policy.
+
+A newer validation policy may no longer list an algorithm here, because it counts it among those that
+have expired. A date you have chosen for it stays in force, and **Policy & Trust** still names it.
 
 #### Trusted Certificates
 
@@ -520,7 +575,7 @@ At the scheduled time the scheduler launches OmniSign in **headless renewal mode
 it checks every configured renewal job and renews each file that owes a preservation step — a file
 below B-LTA as soon as the step it still owes can be taken, a B-LTA file when the certificate or an
 algorithm of its archival timestamp expires within the job's buffer window, by the
-[algorithm dates](#algorithm-constraints) of the job's profile — and appends to the scheduler log
+[algorithm dates](#expired-algorithms) of the job's profile — and appends to the scheduler log
 file when one is set. A
 renewed file replaces the original as a document you save over does (see
 [Output file](signing.mdx#output-file)), and keeps the original's owner, group and permissions, or

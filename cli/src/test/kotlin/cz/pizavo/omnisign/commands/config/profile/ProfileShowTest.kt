@@ -4,11 +4,13 @@ import arrow.core.left
 import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
+import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
+import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
@@ -36,7 +38,8 @@ import org.koin.dsl.module
  * the global configuration rather than as an absent or empty value, because the two mean very
  * different things at signing time. And a stored TSA password must be reported as living in the
  * keychain without the command ever reaching for the secret itself, unless it belongs to another server
- * than the profile's, which is never sent it.
+ * than the profile's, which is never sent it. No date of the validation policy's update is printed, as no
+ * setting changes it.
  *
  * When there is no profile to show, the command says why on stderr and exits with status 1. When the
  * configuration file cannot be read, the reason it gives is that error, which names the file, whether
@@ -118,6 +121,28 @@ class ProfileShowTest : FunSpec({
 		output shouldContain "Use EU LOTL      : false"
 		output shouldContain "Alert not EU LOTL: true"
 		output shouldContain "Sign expired cert: true"
+	}
+
+	test("prints the algorithm levels and expiry overrides of a profile, and no policy update date") {
+		val output = show(
+			ProfileConfig(
+				name = "strict",
+				validation = ValidationConfig(
+					algorithmConstraints = AlgorithmConstraintsConfig(
+						expirationLevelAfterUpdate = AlgorithmConstraintLevel.FAIL,
+						policyUpdateDate = "2026-11-12",
+						expirationDateOverrides = mapOf("RIPEMD160" to "2030-01-01"),
+					),
+				),
+			),
+		)
+
+		output shouldContain
+			"Algo expiry level: inherit (default: ${AlgorithmConstraintsConfig.DEFAULT.expirationLevel})"
+		output shouldContain "After update     : FAIL"
+		output shouldContain "RIPEMD160 → 2030-01-01"
+		output shouldNotContain "updated"
+		output shouldNotContain "2026-11-12"
 	}
 
 	test("prints the overrides a profile does carry") {

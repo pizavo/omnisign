@@ -7,9 +7,11 @@ import arrow.core.flatMap
 import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.domain.model.config.ExpiringAlgorithm
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
+import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.localizableText
@@ -19,6 +21,7 @@ import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.port.ConfigArchivePort
+import cz.pizavo.omnisign.domain.port.PolicyAlgorithmDatesPort
 import cz.pizavo.omnisign.domain.port.RenewalActivityProbe
 import cz.pizavo.omnisign.domain.port.RenewalRunRecordStore
 import cz.pizavo.omnisign.domain.port.SchedulerPort
@@ -44,10 +47,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.datetime.LocalDate
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.todayIn
-import kotlin.time.Clock
 import kotlin.time.Instant
 
 /**
@@ -94,8 +93,8 @@ import kotlin.time.Instant
  * @param renewalActivityProbe Optional probe telling whether a renewal run is executing right now, so
  *   that a run marker left in the record can be reported as interrupted rather than as still in
  *   progress. `null` on targets that never run batch renewal (web).
- * @param today The current date, which a save that changes an algorithm expiration level stamps as
- *   the policy update date.
+ * @param policyAlgorithmDates Optional reader of the algorithms a validation policy lets expire, behind
+ *   [readExpiringAlgorithms]. `null` on targets without a DSS backend (web).
  */
 class SettingsViewModel(
     private val getConfigUseCase: GetConfigUseCase,
@@ -111,7 +110,7 @@ class SettingsViewModel(
     private val trustStore: TrustStore? = null,
     private val renewalRunRecordStore: RenewalRunRecordStore? = null,
     private val renewalActivityProbe: RenewalActivityProbe? = null,
-    private val today: () -> LocalDate = { Clock.System.todayIn(TimeZone.currentSystemDefault()) },
+    private val policyAlgorithmDates: PolicyAlgorithmDatesPort? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(blankEditState())
@@ -431,11 +430,11 @@ class SettingsViewModel(
         _state.update { it.copy(saving = true, error = null) }
         val session = loadJob
         saveJob = viewModelScope.launch {
-            setGlobalConfigUseCase.check { current.appliedTo(this, today()) }
+            setGlobalConfigUseCase.check { current.appliedTo(this) }
                 .mapLeft { SettingsError.Domain(it.localizableText()) }
                 .flatMap { withContext(ioDispatcher) { storePasswords(current) } }
                 .flatMap {
-                    setGlobalConfigUseCase { current.appliedTo(this, today()) }
+                    setGlobalConfigUseCase { current.appliedTo(this) }
                         .flatMap { saveAppLevelConfig(current) }
                         .mapLeft { SettingsError.Domain(it.localizableText()) }
                 }
@@ -462,9 +461,10 @@ class SettingsViewModel(
      * cannot be saved stays unsaved in the form too, and is the error unless the scheduler gave one.
      * Whether the job, once registered, stops running while the user is logged out is read again, as
      * [GlobalConfigEditState.schedulerNeedsLingering] tells. A request to switch the job on is done with
-     * once the job is no longer switched off, and stays in the form, unsaved, while it still is. When
-     * [session] has ended since, as [updateStateWithin] tells, the form, its baseline and [onSuccess] are
-     * left alone, as [save] tells.
+     * once the job is no longer switched off, and stays in the form, unsaved, while it still is. A
+     * request to follow the validation policy is done with too, and the form then holds the algorithm
+     * settings the save left. When [session] has ended since, as [updateStateWithin] tells, the form,
+     * its baseline and [onSuccess] are left alone, as [save] tells.
      */
     private suspend fun finishSave(saved: GlobalConfigEditState, session: Job?, onSuccess: () -> Unit) {
         val (schedulerError, schedulerStatus) = withContext(ioDispatcher) {
@@ -526,7 +526,8 @@ class SettingsViewModel(
             pendingTrustedCertAdds = emptyList(),
             pendingTrustedCertRemovals = emptySet(),
             trustedCertAddError = null,
-        ).let { if (passwordKept) it.copy(timestampPassword = Sensitive("")) else it }
+        ).withAlgorithmConstraintsSavedAs(saved)
+            .let { if (passwordKept) it.copy(timestampPassword = Sensitive("")) else it }
         val stillOpen = updateStateWithin(session) { live ->
             live.copy(
                 saving = false,
@@ -543,7 +544,7 @@ class SettingsViewModel(
                 pendingTrustedCertAdds = live.pendingTrustedCertAdds - saved.pendingTrustedCertAdds.toSet(),
                 pendingTrustedCertRemovals = live.pendingTrustedCertRemovals - saved.pendingTrustedCertRemovals,
                 trustedCertAddError = null,
-            ).let {
+            ).withAlgorithmConstraintsSavedAs(saved).let {
                 if (passwordKept && it.timestampUsername == saved.timestampUsername) {
                     it.copy(
                         timestampPassword = it.timestampPassword.takeUnless { password ->
@@ -811,6 +812,15 @@ class SettingsViewModel(
      * export of the server's configuration, as the dialog hides the import there.
      */
     val canBackup: Boolean get() = configArchive != null
+
+    /**
+     * Reads the algorithms that the validation policy of a type and, for a custom one, a path lets expire,
+     * on the [ioDispatcher] as it reads a file: `null` where no policy can be read, as on the web.
+     */
+    val readExpiringAlgorithms: (suspend (ValidationPolicyType, String) -> OperationResult<List<ExpiringAlgorithm>>)? =
+        policyAlgorithmDates?.let { dates ->
+            { type, path -> withContext(ioDispatcher) { dates.expiringAlgorithms(type, path) } }
+        }
 
     /**
      * Build the full-configuration export archive — a ZIP of the configuration plus the trusted

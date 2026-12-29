@@ -10,7 +10,10 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.enum
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
+import cz.pizavo.omnisign.cli.AFTER_EXPIRY_OVERRIDE_HELP
 import cz.pizavo.omnisign.cli.CLEAR_FLAGS_EPILOG
+import cz.pizavo.omnisign.cli.EXPIRATION_LEVEL_AFTER_UPDATE_HELP
+import cz.pizavo.omnisign.cli.EXPIRATION_LEVEL_HELP
 import cz.pizavo.omnisign.cli.PROFILE_TIMESTAMP_SERVER_NOTE
 import cz.pizavo.omnisign.cli.PROFILE_TIMESTAMP_USERNAME_NOTE
 import cz.pizavo.omnisign.cli.asSensitive
@@ -23,6 +26,7 @@ import cz.pizavo.omnisign.cli.requireTimestampUsername
 import cz.pizavo.omnisign.cli.requireUsableValidationPolicy
 import cz.pizavo.omnisign.cli.resolvePasswordOption
 import cz.pizavo.omnisign.cli.toStoredPath
+import cz.pizavo.omnisign.cli.warnIfExpiredAlgorithmsAccepted
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordInClear
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordLeftBehind
 import cz.pizavo.omnisign.cli.withNewTimestampPassword
@@ -37,11 +41,8 @@ import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.domain.usecase.ManageProfileUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
 import kotlinx.coroutines.runBlocking
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.todayIn
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
-import kotlin.time.Clock
 
 /**
  * CLI subcommand for editing an existing named profile.
@@ -133,24 +134,24 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 	).flag(default = false)
 	private val algoExpirationLevel by option(
 		"--algo-expiration-level",
-		help = "Algorithm expiration severity (${AlgorithmConstraintLevel.entries.joinToString { it.name }})"
+		help = EXPIRATION_LEVEL_HELP
 	).enum<AlgorithmConstraintLevel>()
 	private val algoExpirationLevelAfterUpdate by option(
 		"--algo-expiration-level-after-update",
-		help = "Algorithm expiration severity after policy update date " +
-				"(${AlgorithmConstraintLevel.entries.joinToString { it.name }})"
+		help = EXPIRATION_LEVEL_AFTER_UPDATE_HELP
 	).enum<AlgorithmConstraintLevel>()
 	private val clearAlgoConstraints by option(
 		"--clear-algo-constraints",
-		help = "Remove all algorithm constraint overrides and the policy update date from this profile " +
-				"(fall back to global)"
+		help = "Remove both algorithm expiration levels and every per-algorithm expiration date override from " +
+				"this profile (fall back to global)"
 	).flag(default = false)
 	private val algoExpiryOverride by option(
 		"--algo-expiry-override",
 		help = "Per-algorithm expiration date override: ALGORITHM=DATE, or ALGORITHM:KEY_SIZE=DATE " +
 				"for one key-size entry of an algorithm the policy dates by key size, such as RSA " +
 				"(e.g. RIPEMD160=2030-01-01, RSA:1900=2030-12-31), with DATE in the form YYYY-MM-DD. " +
-				"Without KEY_SIZE, such an algorithm's dates can only be moved earlier. Repeatable."
+				"Without KEY_SIZE, such an algorithm's dates can only be moved earlier. " +
+				"$AFTER_EXPIRY_OVERRIDE_HELP Repeatable."
 	).expiryOverrides()
 	private val clearAlgoExpiryOverrides by option(
 		"--clear-algo-expiry-overrides",
@@ -238,6 +239,7 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 						if (timestampUrl != null || timestampUsername != null) {
 							updated.timestampServer.let { warnIfTimestampPasswordInClear(it?.url, it?.username) }
 						}
+						warnIfExpiredAlgorithmsAccepted(algoExpirationLevel, profile = name)
 					}
 				)
 			}
@@ -336,9 +338,9 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 	 * Resolve the patched validation config field. [policy], the policy the options select, sets the
 	 * policy type and [validationPolicyFile] the profile's custom policy file, while
 	 * [clearValidationPolicy] unsets both, so the profile inherits the global policy again. The
-	 * algorithm constraint options are merged onto the existing value, which is re-stamped only when one
-	 * of them is given. Everything else in the profile's validation section, such as its trusted lists,
-	 * is kept, and a section left with nothing set is dropped.
+	 * algorithm constraint options are merged onto the existing value. Everything else in the profile's
+	 * validation section, such as its trusted lists, is kept, and a section left with nothing set is
+	 * dropped.
 	 */
 	private fun patchValidation(existing: ProfileConfig, policy: ValidationPolicyType?): ValidationConfig? {
 		val changesAlgoConstraints = algoExpirationLevel != null ||
@@ -362,26 +364,18 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 	/**
 	 * Resolve the patched [AlgorithmConstraintsConfig] — reset when [clearAlgoConstraints] is set, otherwise
 	 * the provided options merged onto the existing value: [clearAlgoExpiryOverrides] takes every stored
-	 * override away before [algoExpiryOverride] adds its own. The result is stamped with today's date
-	 * ([AlgorithmConstraintsConfig.stampedToday]) when a level or an override is given, or a stored override
-	 * was removed; clearing overrides the profile does not have changes nothing and leaves the date alone.
-	 * The reset leaves the policy update date unset too, so the profile takes it from the global
-	 * configuration with the rest of its algorithm settings: a stamp of its own would outrank the global date
-	 * and change which expired algorithms count as expired after the update.
+	 * override away before [algoExpiryOverride] adds its own.
 	 */
 	private fun patchAlgorithmConstraints(base: ValidationConfig): AlgorithmConstraintsConfig {
 		if (clearAlgoConstraints) return AlgorithmConstraintsConfig()
 		val existing = base.algorithmConstraints
 		val kept = if (clearAlgoExpiryOverrides) emptyMap() else existing.expirationDateOverrides
-		val patched = existing.copy(
+		return existing.copy(
 			expirationLevel = algoExpirationLevel ?: existing.expirationLevel,
 			expirationLevelAfterUpdate = algoExpirationLevelAfterUpdate
 				?: existing.expirationLevelAfterUpdate,
 			expirationDateOverrides = kept + algoExpiryOverride.toMap()
 		)
-		val changed = algoExpirationLevel != null || algoExpirationLevelAfterUpdate != null ||
-				algoExpiryOverride.isNotEmpty() || kept.size < existing.expirationDateOverrides.size
-		return if (changed) patched.stampedToday(Clock.System.todayIn(TimeZone.currentSystemDefault())) else patched
 	}
 	
 	/**

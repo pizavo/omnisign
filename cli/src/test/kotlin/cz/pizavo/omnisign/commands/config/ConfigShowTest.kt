@@ -44,7 +44,8 @@ import kotlin.time.Instant
  * falls back to, and a profile's unset validation policy reads as inherited. Collapsing the two would
  * let a user believe they had configured something they had not — and this command is where they
  * would go to check. For the same reason, the policy file of the custom validation policy is printed
- * wherever one is set, and only there. The proxy names its source, as the environment may set it too.
+ * wherever one is set, and only there, and no date of the policy's update is, which no setting changes. The
+ * proxy names its source, as the environment may set it too.
  */
 class ConfigShowTest : FunSpec({
 
@@ -218,6 +219,28 @@ class ConfigShowTest : FunSpec({
 		)
 
 		output shouldContain "Algo expiry level      : FAIL"
+	}
+
+	test("names no policy update date, globally or for a profile") {
+		val validation = ValidationConfig(
+			algorithmConstraints = AlgorithmConstraintsConfig(
+				expirationLevel = AlgorithmConstraintLevel.FAIL,
+				expirationLevelAfterUpdate = AlgorithmConstraintLevel.WARN,
+				policyUpdateDate = "2026-11-12",
+				expirationDateOverrides = mapOf("RIPEMD160" to "2030-01-01"),
+			),
+		)
+		coEvery { getConfig() } returns AppConfig(
+			global = GlobalConfig(validation = validation),
+			profiles = mapOf("strict" to ProfileConfig(name = "strict", validation = validation)),
+		).right()
+
+		val output = Omnisign().test(listOf("config", "show")).stdout
+
+		output shouldContain "Algo expiry after upd. : WARN"
+		output shouldContain "After update   : WARN"
+		output shouldNotContain "updated"
+		output shouldNotContain "2026-11-12"
 	}
 
 	test("lists the per-algorithm expiry overrides when any are set") {

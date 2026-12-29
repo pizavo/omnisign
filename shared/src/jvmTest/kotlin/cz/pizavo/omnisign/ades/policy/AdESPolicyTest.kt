@@ -10,6 +10,7 @@ import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
+import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
 import eu.europa.esig.dss.enumerations.Context
 import eu.europa.esig.dss.enumerations.DigestAlgorithm
 import eu.europa.esig.dss.enumerations.Level
@@ -28,7 +29,8 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
-import kotlinx.datetime.LocalDate
+import kotlinx.datetime.DatePeriod
+import kotlinx.datetime.plus
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.util.*
@@ -43,8 +45,9 @@ import kotlin.time.Instant
  * A date is written only where that format reads it back as the same day, whatever the JVM's
  * default time zone. An override of a hash algorithm takes effect under its constant as under the
  * name DSS gives it. An expiry level the constraints leave unset keeps the policy's own, a custom
- * policy file's above all. A disabled encryption algorithm leaves a policy file under every spelling
- * DSS reads it by, such as `EdDSA` and `EC`.
+ * policy file's above all, and an override changes neither the policy's update date nor the date of
+ * another algorithm. A disabled encryption algorithm leaves a policy file under every spelling DSS
+ * reads it by, such as `EdDSA` and `EC`.
  */
 class AdESPolicyTest : FunSpec({
 	
@@ -239,18 +242,45 @@ class AdESPolicyTest : FunSpec({
 			(Level.FAIL to Level.WARN)
 	}
 	
-	test("load applies policyUpdateDate to policy update date when stamped") {
-		val stampDate = LocalDate(2030, 1, 1)
+	test("load writes the policyUpdateDate of a server's configuration into the policy") {
 		val config = AlgorithmConstraintsConfig(
 			expirationLevel = AlgorithmConstraintLevel.FAIL,
-			expirationLevelAfterUpdate = AlgorithmConstraintLevel.WARN
-		).stampedToday(stampDate)
+			expirationLevelAfterUpdate = AlgorithmConstraintLevel.WARN,
+			policyUpdateDate = "2030-01-01"
+		)
 		val suite = signatureSuite(policy.load(null, config) as EtsiValidationPolicy).shouldNotBeNull()
 		val updateDate = suite.cryptographicSuiteUpdateDate.shouldNotBeNull()
 		val cal = Calendar.getInstance().also { it.time = updateDate }
 		cal.get(Calendar.YEAR) shouldBe 2030
 		cal.get(Calendar.MONTH) shouldBe Calendar.JANUARY
 		cal.get(Calendar.DAY_OF_MONTH) shouldBe 1
+	}
+	
+	test("an override, ahead or passed, leaves the policy's update date and every other algorithm as they are") {
+		val policyDate = AlgorithmExpirationChecker.DEFAULT_UPDATE_DATE
+		val untouched = suiteWith(emptyMap())
+		untouched.cryptographicSuiteUpdateDate.shouldNotBeNull().toInstant().toString().take(10) shouldBe
+			policyDate.toString()
+		
+		listOf(policyDate + DatePeriod(days = 10), policyDate + DatePeriod(years = 40)).forEach { date ->
+			val suite = suiteWith(mapOf("SHA224" to date.toString(), "RSA:1900" to date.toString()))
+			
+			suite.cryptographicSuiteUpdateDate shouldBe untouched.cryptographicSuiteUpdateDate
+			CryptographicSuiteUtils.getExpirationDate(suite, DigestAlgorithm.SHA224) shouldNotBe
+				CryptographicSuiteUtils.getExpirationDate(untouched, DigestAlgorithm.SHA224)
+			DigestAlgorithm.entries.filterNot { it == DigestAlgorithm.SHA224 }.forEach { digest ->
+				CryptographicSuiteUtils.getExpirationDate(suite, digest) shouldBe
+					CryptographicSuiteUtils.getExpirationDate(untouched, digest)
+			}
+			expiryIn(suite, SignatureAlgorithm.RSA_SHA256, 2048) shouldBe date.toString()
+			listOf(
+				SignatureAlgorithm.RSA_SHA256 to 1024,
+				SignatureAlgorithm.ECDSA_SHA256 to 224,
+				SignatureAlgorithm.DSA_SHA256 to 2048,
+			).forEach { (algorithm, size) ->
+				expiryIn(suite, algorithm, size) shouldBe expiryIn(untouched, algorithm, size)
+			}
+		}
 	}
 	
 	test("load applies expirationDateOverrides to JAXB Algo entries") {

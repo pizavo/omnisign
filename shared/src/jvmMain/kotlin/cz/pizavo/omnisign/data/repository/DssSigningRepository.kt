@@ -1707,7 +1707,7 @@ class DssSigningRepository(
 			curveHash,
 			config,
 			warnings,
-			remedy = "$fixedHash. Sign with another key, or lower the algorithm expiration level to WARN to override.",
+			remedy = "$fixedHash. Sign with another key.",
 		)?.let { return it.left() }
 		return algorithm.right()
 	}
@@ -1748,7 +1748,7 @@ class DssSigningRepository(
 		hash: HashAlgorithm,
 		config: ResolvedConfig,
 		warnings: MutableList<LocalizableText>,
-		remedy: String = "Change the hash algorithm, or lower the algorithm expiration level to WARN to override.",
+		remedy: String = "Change the hash algorithm.",
 	): SigningError.ExpiredAlgorithm? {
 		val constraints = config.validation.algorithmConstraints
 		return when (algorithmExpirationChecker.check(hash, constraints)) {
@@ -1785,8 +1785,7 @@ class DssSigningRepository(
 			keyType = algorithm.getName(),
 			keySize = keySize,
 			expirationDate = expired.date.toString(),
-			details = "Sign with a certificate whose key is larger or of another type, or lower the algorithm " +
-				"expiration level to WARN to override.",
+			details = "Sign with a certificate whose key is larger or of another type.",
 		)
 		if (expired.refused) return error
 		warnings += error.text

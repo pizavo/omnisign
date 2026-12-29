@@ -1,0 +1,11 @@
+<resources>
+	<string name="algorithmexpiry_until_policy">Do %1$s, podľa politiky validácie</string>
+	<string name="algorithmexpiry_until">Do %1$s</string>
+	<string name="algorithmexpiry_none">V politike validácie nie je žiadny algoritmus, ktorému má platnosť ešte len vypršať.</string>
+	<string name="algorithmexpiry_own_date">Tento dátum je z vašich nastavení. Podľa politiky validácie sa tento algoritmus prijíma do %1$s.</string>
+	<string name="algorithmexpiry_from_other_date">Tento dátum vyplýva z iného dátumu vo vašich nastaveniach. Ak chcete zvoliť dátum tu, použite najprv tlačidlo "%1$s" v časti "%2$s".</string>
+	<string name="algorithmexpiry_question_title">Prijímať tento algoritmus dlhšie?</string>
+	<string name="algorithmexpiry_question_dates">%1$s: podľa politiky validácie sa prijíma do %2$s, zvolili ste %3$s.</string>
+	<string name="algorithmexpiry_question_others">Po dátume uvedenom v politike validácie môžu iné programy odmietať podpisy, časové pečiatky a certifikáty s týmto algoritmom, aj keď ich OmniSign bude naďalej zobrazovať ako platné. Týka sa to aj dokumentov, ktoré sami podpíšete.</string>
+	<string name="algorithmexpiry_question_accept">Prijímať dlhšie</string>
+</resources>

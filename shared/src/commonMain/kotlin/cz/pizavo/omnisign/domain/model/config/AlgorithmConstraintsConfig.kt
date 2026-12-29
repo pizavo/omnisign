@@ -19,9 +19,9 @@ import kotlinx.serialization.Serializable
  * **Defaults**
  *
  * [DEFAULT] holds the canonical built-in values matching the default ETSI validation policy of
- * DSS 6.5.1. The pre-signing check reads a severity no layer sets as the one in [DEFAULT], and the
- * UI shows it as the default. Resolution does not fill it in, so that a custom validation policy
- * file keeps the levels it sets.
+ * DSS 6.5.1. The pre-signing check reads a severity no layer sets as the one in [DEFAULT], the CLI
+ * shows it as the default, and the desktop app compares the stored severities with it. Resolution does
+ * not fill it in, so that a custom validation policy file keeps the levels it sets.
  *
  * **Signing pre-check vs. validation**
  *
@@ -36,12 +36,14 @@ import kotlinx.serialization.Serializable
  *
  * **Policy update date**
  *
- * [policyUpdateDate] is managed automatically — stamped with the current date whenever
- * any constraint is changed via [stampedToday]. When null, the date of the layer below applies.
- * When no layer has one, validation keeps the validation policy's own date, and the pre-signing
- * check uses the DSS built-in default
- * ([cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker.DEFAULT_UPDATE_DATE],
- * `2026-02-01` in DSS 6.5.1).
+ * A validation policy says when its list of expiration dates was last updated, and that date tells
+ * which of the two levels judges an expired algorithm. Only the operator of a server puts another one
+ * in its place, with the [policyUpdateDate] of `signing.yml`. No setting of the CLI or the desktop app
+ * changes it, and one that an earlier version of them stored is left out of every configuration they
+ * read or import ([AppConfig.withoutPolicyUpdateDates]). When [policyUpdateDate] is null, the date of
+ * the layer below applies. When no layer has one, validation keeps the validation policy's own date,
+ * and the pre-signing check uses the DSS built-in default
+ * ([cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker.DEFAULT_UPDATE_DATE]).
  *
  * **Dates**
  *
@@ -50,20 +52,22 @@ import kotlinx.serialization.Serializable
  * date in any other form and keep the date they would use without it, and the CLI, an import and
  * the server's `signing.yml` refuse one, as [invalidDate] finds it.
  *
- * @property expirationLevel Severity when an algorithm expired **before or on**
- *   [policyUpdateDate].  Null means inherit from the layer below, and in the bottom layer the
- *   validation policy's own level.
- * @property expirationLevelAfterUpdate Severity when an algorithm expired **after**
- *   [policyUpdateDate].  Null means inherit from the layer below, and in the bottom layer the
- *   validation policy's own level.
- * @property policyUpdateDate ISO-8601 date string stamped automatically on every change.
- *   Null means inherit from the layer below, and in the bottom layer the default described under
- *   "Policy update date".
+ * @property expirationLevel Severity when an algorithm expired **before or on** the policy update
+ *   date.  Null means inherit from the layer below, and in the bottom layer the validation policy's
+ *   own level.
+ * @property expirationLevelAfterUpdate Severity when an algorithm expired **after** the policy update
+ *   date.  Null means inherit from the layer below, and in the bottom layer the validation policy's
+ *   own level.
+ * @property policyUpdateDate ISO-8601 date that the operator of a server sets in place of the
+ *   validation policy's own update date.  Null means inherit from the layer below, and in the bottom
+ *   layer the default described under "Policy update date".
  * @property expirationDateOverrides Per-algorithm expiration date overrides, from a key to an
  *   ISO-8601 date. The key is an algorithm name, or `NAME:SIZE` for one key-size entry of an
  *   algorithm the validation policy dates by key size, such as `RSA:1900`. A bare name of such an
  *   algorithm only moves its dates earlier; `AdESPolicy` describes how the entries combine. They
- *   reach validation and the checks made before signing alike. A [HashAlgorithm] may be named by
+ *   reach validation and the checks made before signing alike. Such a date only replaces the
+ *   policy's: once it has passed, the level above that it falls under judges the algorithm, and no
+ *   other algorithm is judged differently for it. A [HashAlgorithm] may be named by
  *   its constant or by the name the validation policy gives it, `SHA3_256` or `SHA3-256`, as
  *   [withPolicyAlgorithmNames] describes. Merged additively across layers during resolution.
  */
@@ -74,16 +78,6 @@ data class AlgorithmConstraintsConfig(
 	val policyUpdateDate: String? = null,
 	val expirationDateOverrides: Map<String, String> = emptyMap()
 ) {
-	/**
-	 * Return a copy of this config with [policyUpdateDate] stamped to [today].
-	 *
-	 * Must be called whenever any algorithm constraint is changed so that the DSS
-	 * validation policy and the pre-signing check can correctly distinguish algorithms
-	 * that expired "recently" from those that expired "long ago".
-	 */
-	fun stampedToday(today: LocalDate): AlgorithmConstraintsConfig =
-		copy(policyUpdateDate = today.toString())
-
 	/**
 	 * Return a copy of this config whose [expirationDateOverrides] name every [HashAlgorithm] by the
 	 * name the validation policy gives it, its [HashAlgorithm.dssName], also where a key names it by

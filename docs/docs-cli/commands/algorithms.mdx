@@ -41,10 +41,11 @@ at the end.
 `WHIRLPOOL` and `RIPEMD160` expired, under ETSI TS 119 312 as the default validation policy of
 DSS 6.5.1 encodes it, before that policy was last updated. The default expiration level, `FAIL`,
 therefore refuses to sign or timestamp with either, and `algorithms hash list` marks both
-`❌ EXPIRED`. Use them only where a verifier needs them, after setting
-[`--algo-expiration-level WARN`](../configuration/overview#config-set), which signs with a
-warning, or moving their dates with an
-[expiration date override](../configuration/overview#expiration-date-overrides). DSS pairs
+`❌ EXPIRED`. Use them only where a verifier needs them, after moving the date of the one you need with
+an [expiration date override](../configuration/overview#expiration-date-overrides).
+[`--algo-expiration-level WARN`](../configuration/overview#expired-algorithms) signs with a warning
+too, but also accepts signatures with every other algorithm that has expired, MD5 and SHA-1 among
+them. DSS pairs
 `WHIRLPOOL` with no signature algorithm, so no RSA, ECDSA or DSA key signs with it whatever the
 expiration level.
 
@@ -104,9 +105,9 @@ is named or the key implies it. A key whose certificate marks it for RSA-PSS alo
 An Ed25519 key hashes with SHA-512 and an Ed448 key with SHAKE256, whatever hash is chosen. The
 chosen hash is still checked, as it is before any key is read, and an Ed25519 key is also refused
 when `SHA512` is disabled, or past its expiration date at the `FAIL` expiration severity; at
-`WARN` it signs, with a warning. `--algo-expiration-level` sets that severity for an expiration
-date on or before the policy update date, and `--algo-expiration-level-after-update` for one after
-it.
+`WARN` it signs, with a warning. `--algo-expiration-level` sets that severity for an algorithm that had
+already expired when the validation policy was issued, and `--algo-expiration-level-after-update` for
+one that has [expired since](../configuration/overview#expired-algorithms).
 
 The ETSI rules for signatures do not list EdDSA, so validators that go by them, OmniSign's
 [`validate`](validate) among them, do not accept a signature with such a key. `sign` warns of it. Use an

@@ -1,0 +1,11 @@
+<resources>
+	<string name="algorithmexpiry_until_policy">Until %1$s, as in the validation policy</string>
+	<string name="algorithmexpiry_until">Until %1$s</string>
+	<string name="algorithmexpiry_none">The validation policy has no algorithm that is going to expire.</string>
+	<string name="algorithmexpiry_own_date">This date is from your settings. The validation policy accepts this algorithm until %1$s.</string>
+	<string name="algorithmexpiry_from_other_date">This date follows from another one in your settings. To choose one here, use "%1$s" under "%2$s" first.</string>
+	<string name="algorithmexpiry_question_title">Accept this algorithm longer?</string>
+	<string name="algorithmexpiry_question_dates">%1$s: the validation policy accepts it until %2$s, you chose %3$s.</string>
+	<string name="algorithmexpiry_question_others">After the date in the validation policy, other programs may reject signatures, timestamps and certificates with this algorithm, although OmniSign still shows them as valid. That includes documents you sign yourself.</string>
+	<string name="algorithmexpiry_question_accept">Accept it longer</string>
+</resources>

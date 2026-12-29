@@ -258,7 +258,7 @@ composeApp/src/
   used across all composables.
 - **Settings dialog** — A categorized settings dialog with left navigation organizes configuration
   into groups: Signing (defaults, disabled algorithms), Services (TSP, OCSP/CRL), Validation
-  (policy, algorithm constraints, trusted certificates, custom trusted lists), Archiving (renewal
+  (policy, trusted certificates, custom trusted lists), Archiving (renewal
   jobs, OS scheduler), Tokens (PKCS#11 libraries), Backup (export/import the full configuration
   archive), Appearance (Linux window title-bar mode), and Language & Region (UI language and date
   format).

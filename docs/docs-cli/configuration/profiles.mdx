@@ -55,9 +55,9 @@ status 1. Rename it to activate it, or to clear the active profile again: export
 | `--timestamp-hash-algorithm <alg>`             | [Hash algorithm of timestamp requests](overview#timestamp-hash-algorithm) (default `SHA512`) |
 | `--validation-policy <type>`                   | Validation policy type                                       |
 | `--validation-policy-file <file>`              | Policy file of `CUSTOM_FILE`, which it selects               |
-| `--algo-expiration-level <level>`              | Algorithm expiration severity                                |
-| `--algo-expiration-level-after-update <level>` | Algorithm expiration severity after policy update date       |
-| `--algo-expiry-override <ALG[:SIZE]=DATE>`     | Per-algorithm expiration override (repeatable)               |
+| `--algo-expiration-level <level>`              | What happens to algorithms [already expired when the validation policy was issued](overview#expired-algorithms), such as MD5 and SHA-1 |
+| `--algo-expiration-level-after-update <level>` | What happens to algorithms that have expired since           |
+| `--algo-expiry-override <ALG[:SIZE]=DATE>`     | A date of its own for a single algorithm (repeatable)        |
 | `--disable-hash-algorithm <alg>`               | Disable a hash algorithm in this profile (repeatable)        |
 | `--disable-encryption-algorithm <alg>`         | Disable an encryption algorithm in this profile (repeatable) |
 
@@ -97,7 +97,7 @@ and the following `--clear-*` flags to unset individual fields:
 | `--clear-signature-level`       | Fall back to the global signature level                     |
 | `--clear-timestamp`             | Remove the entire timestamp server config from this profile |
 | `--clear-validation-policy`     | Fall back to the global validation policy and policy file   |
-| `--clear-algo-constraints`      | Fall back to the global algorithm settings and update date  |
+| `--clear-algo-constraints`      | Fall back to the global algorithm levels and dates          |
 | `--clear-algo-expiry-overrides` | Remove all per-algorithm expiration date overrides          |
 
 A clear flag given with an option that sets what it removes, such as `--clear-timestamp` with
@@ -105,7 +105,7 @@ A clear flag given with an option that sets what it removes, such as `--clear-ti
 anything is saved: give only one of the two. One pair works together:
 `--clear-algo-expiry-overrides` with `--algo-expiry-override` replaces every stored override with the
 new ones, as it does for the global overrides in `config set`. Clearing overrides the profile does not
-have changes nothing, the algorithm settings' update date included.
+have changes nothing.
 
 A profile overrides only the settings it sets. A validation setting it leaves out, such as the
 validation policy, revocation checking or the EU LOTL, follows the global configuration, even when

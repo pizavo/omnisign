@@ -20,20 +20,17 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldNotContain
-import kotlinx.datetime.LocalDate
 import kotlin.io.path.Path
 import kotlin.io.path.absolutePathString
 import kotlin.time.Instant
 
 /**
  * Unit tests for [GlobalConfigEditState] computed properties and mapping, including what a save
- * keeps of the configuration it is applied to and when it stamps the policy update date. A save
- * leaves an algorithm expiration level the configuration does not set unset until the dialog
- * changes it, so that a custom validation policy keeps its own.
+ * keeps of the configuration it is applied to. A save keeps the levels and dates for expired algorithms
+ * as the configuration holds them, unless the user chose to follow the validation policy, and then
+ * removes just those.
  */
 class GlobalConfigEditStateTest : FunSpec({
-
-	val today = LocalDate(2026, 11, 14)
 
 	test("effectiveSignatureLevel returns B-B when neither checkbox is checked") {
 		val state = GlobalConfigEditState(addSignatureTimestamp = false, addArchivalTimestamp = false)
@@ -52,7 +49,7 @@ class GlobalConfigEditStateTest : FunSpec({
 
 	test("appliedTo maps effectiveSignatureLevel to defaultSignatureLevel") {
 		val state = GlobalConfigEditState(addSignatureTimestamp = true, addArchivalTimestamp = true)
-		state.appliedTo(GlobalConfig(), today).defaultSignatureLevel shouldBe SignatureLevel.PADES_BASELINE_LTA
+		state.appliedTo(GlobalConfig()).defaultSignatureLevel shouldBe SignatureLevel.PADES_BASELINE_LTA
 	}
 
 	test("from derives addSignatureTimestamp from B-LT level") {
@@ -97,7 +94,7 @@ class GlobalConfigEditStateTest : FunSpec({
 	test("round-trip from and appliedTo preserves B-LT level") {
 		val original = GlobalConfig(defaultSignatureLevel = SignatureLevel.PADES_BASELINE_LT)
 		val state = GlobalConfigEditState.from(original)
-		state.appliedTo(original, today).defaultSignatureLevel shouldBe SignatureLevel.PADES_BASELINE_LT
+		state.appliedTo(original).defaultSignatureLevel shouldBe SignatureLevel.PADES_BASELINE_LT
 	}
 
 	test("round-trip from and appliedTo keeps a B-T level, which the checkboxes show as the signature timestamp") {
@@ -106,7 +103,7 @@ class GlobalConfigEditStateTest : FunSpec({
 
 		state.addSignatureTimestamp shouldBe true
 		state.addArchivalTimestamp shouldBe false
-		state.appliedTo(original, today).defaultSignatureLevel shouldBe SignatureLevel.PADES_BASELINE_T
+		state.appliedTo(original).defaultSignatureLevel shouldBe SignatureLevel.PADES_BASELINE_T
 	}
 
 	test("a B-T level that is unticked and ticked again before the save is kept") {
@@ -115,7 +112,7 @@ class GlobalConfigEditStateTest : FunSpec({
 			.copy(addSignatureTimestamp = false)
 			.copy(addSignatureTimestamp = true)
 
-		state.appliedTo(original, today).defaultSignatureLevel shouldBe SignatureLevel.PADES_BASELINE_T
+		state.appliedTo(original).defaultSignatureLevel shouldBe SignatureLevel.PADES_BASELINE_T
 	}
 
 	test("the timestamp hash algorithm is loaded from the timestamp server and saved back with it") {
@@ -125,8 +122,8 @@ class GlobalConfigEditStateTest : FunSpec({
 
 		val state = GlobalConfigEditState.from(base)
 		state.timestampHashAlgorithm shouldBe HashAlgorithm.SHA384
-		state.appliedTo(base, today).timestampServer?.hashAlgorithm shouldBe HashAlgorithm.SHA384
-		state.copy(timestampHashAlgorithm = HashAlgorithm.SHA256).appliedTo(base, today)
+		state.appliedTo(base).timestampServer?.hashAlgorithm shouldBe HashAlgorithm.SHA384
+		state.copy(timestampHashAlgorithm = HashAlgorithm.SHA256).appliedTo(base)
 			.timestampServer?.hashAlgorithm shouldBe HashAlgorithm.SHA256
 		state.contentEquals(state.copy(timestampHashAlgorithm = HashAlgorithm.SHA256)) shouldBe false
 	}
@@ -143,8 +140,8 @@ class GlobalConfigEditStateTest : FunSpec({
 
 		val state = GlobalConfigEditState.from(base)
 		state.timestampTimeout shouldBe "5000"
-		state.appliedTo(base, today).timestampServer?.timeout shouldBe 5000
-		state.copy(timestampTimeout = "").appliedTo(base, today).timestampServer?.timeout shouldBe
+		state.appliedTo(base).timestampServer?.timeout shouldBe 5000
+		state.copy(timestampTimeout = "").appliedTo(base).timestampServer?.timeout shouldBe
 				TimestampServerConfig.DEFAULT_TIMEOUT_MS
 	}
 
@@ -153,16 +150,16 @@ class GlobalConfigEditStateTest : FunSpec({
 		val lt = GlobalConfig(defaultSignatureLevel = SignatureLevel.PADES_BASELINE_LT)
 		val lta = GlobalConfig(defaultSignatureLevel = SignatureLevel.PADES_BASELINE_LTA)
 
-		GlobalConfigEditState.from(bt).copy(addSignatureTimestamp = false).appliedTo(bt, today)
+		GlobalConfigEditState.from(bt).copy(addSignatureTimestamp = false).appliedTo(bt)
 			.defaultSignatureLevel shouldBe SignatureLevel.PADES_BASELINE_B
-		GlobalConfigEditState.from(bt).copy(addArchivalTimestamp = true).appliedTo(bt, today)
+		GlobalConfigEditState.from(bt).copy(addArchivalTimestamp = true).appliedTo(bt)
 			.defaultSignatureLevel shouldBe SignatureLevel.PADES_BASELINE_LTA
-		GlobalConfigEditState.from(lt).copy(addSignatureTimestamp = false).appliedTo(lt, today)
+		GlobalConfigEditState.from(lt).copy(addSignatureTimestamp = false).appliedTo(lt)
 			.defaultSignatureLevel shouldBe SignatureLevel.PADES_BASELINE_B
-		GlobalConfigEditState.from(lta).copy(addArchivalTimestamp = false).appliedTo(lta, today)
+		GlobalConfigEditState.from(lta).copy(addArchivalTimestamp = false).appliedTo(lta)
 			.defaultSignatureLevel shouldBe SignatureLevel.PADES_BASELINE_LT
 		GlobalConfigEditState.from(lta).copy(addSignatureTimestamp = false, addArchivalTimestamp = false)
-			.appliedTo(lta, today).defaultSignatureLevel shouldBe SignatureLevel.PADES_BASELINE_B
+			.appliedTo(lta).defaultSignatureLevel shouldBe SignatureLevel.PADES_BASELINE_B
 	}
 
 	test("appliedTo keeps the stored password's key without a new password while the URL stays on its server") {
@@ -180,7 +177,7 @@ class GlobalConfigEditStateTest : FunSpec({
 			stored.copy(timestampUrl = "https://TSA.example.com:443/other"),
 			GlobalConfigEditState.from(base, hasStoredPassword = false),
 		).forEach { form ->
-			form.appliedTo(base, today).timestampServer?.credentialKey shouldBe key
+			form.appliedTo(base).timestampServer?.credentialKey shouldBe key
 		}
 	}
 
@@ -192,7 +189,7 @@ class GlobalConfigEditStateTest : FunSpec({
 		)
 
 		GlobalConfigEditState.from(base, hasStoredPassword = true).copy(timestampUrl = "https://other.example.com")
-			.appliedTo(base, today).timestampServer?.credentialKey.shouldBeNull()
+			.appliedTo(base).timestampServer?.credentialKey.shouldBeNull()
 	}
 
 	test("appliedTo names the new password's key, the username at the URL, when a new password is entered") {
@@ -208,7 +205,7 @@ class GlobalConfigEditStateTest : FunSpec({
 		)
 
 		state.newPasswordKey shouldBe "c@https://other.example.com/tsr"
-		state.appliedTo(base, today).timestampServer?.credentialKey shouldBe "c@https://other.example.com/tsr"
+		state.appliedTo(base).timestampServer?.credentialKey shouldBe "c@https://other.example.com/tsr"
 	}
 
 	test("appliedTo keeps the key of the timestamp server the settings were loaded with, not of the one saved over") {
@@ -223,7 +220,7 @@ class GlobalConfigEditStateTest : FunSpec({
 			),
 		)
 
-		GlobalConfigEditState.from(loaded, hasStoredPassword = true).appliedTo(current, today)
+		GlobalConfigEditState.from(loaded, hasStoredPassword = true).appliedTo(current)
 			.timestampServer?.credentialKey shouldBe "a"
 	}
 
@@ -236,7 +233,7 @@ class GlobalConfigEditStateTest : FunSpec({
 		val unnamed = GlobalConfigEditState.from(base, hasStoredPassword = true).copy(timestampUsername = " ")
 
 		listOf(unnamed, unnamed.copy(timestampPassword = Sensitive("secret"))).forEach { form ->
-			form.appliedTo(base, today).timestampServer?.credentialKey.shouldBeNull()
+			form.appliedTo(base).timestampServer?.credentialKey.shouldBeNull()
 		}
 	}
 
@@ -309,7 +306,7 @@ class GlobalConfigEditStateTest : FunSpec({
 		val original = GlobalConfig(trustedListRefreshIntervalHours = 48)
 		val state = GlobalConfigEditState.from(original)
 		state.trustedListRefreshInterval shouldBe "48"
-		state.appliedTo(original, today).trustedListRefreshIntervalHours shouldBe 48L
+		state.appliedTo(original).trustedListRefreshIntervalHours shouldBe 48L
 	}
 
 	test("from shows the built-in validation defaults for settings the global configuration leaves unset") {
@@ -329,7 +326,7 @@ class GlobalConfigEditStateTest : FunSpec({
 			),
 		)
 
-		val validation = GlobalConfigEditState.from(original).appliedTo(original, today).validation
+		val validation = GlobalConfigEditState.from(original).appliedTo(original).validation
 
 		validation.policyType shouldBe ValidationPolicyType.CUSTOM_FILE
 		validation.checkRevocation shouldBe false
@@ -338,29 +335,30 @@ class GlobalConfigEditStateTest : FunSpec({
 
 	test("appliedTo clamps a sub-hour trusted-list interval up to 1") {
 		val state = GlobalConfigEditState(trustedListRefreshInterval = "0")
-		state.appliedTo(GlobalConfig(), today).trustedListRefreshIntervalHours shouldBe 1L
+		state.appliedTo(GlobalConfig()).trustedListRefreshIntervalHours shouldBe 1L
 	}
 
 	test("appliedTo falls back to 4h when the interval string is blank") {
 		val state = GlobalConfigEditState(trustedListRefreshInterval = "")
-		state.appliedTo(GlobalConfig(), today).trustedListRefreshIntervalHours shouldBe 4L
+		state.appliedTo(GlobalConfig()).trustedListRefreshIntervalHours shouldBe 4L
 	}
 
 	test("round-trip from and appliedTo preserves pkcs11ProbeTimeoutSeconds") {
 		val original = GlobalConfig(pkcs11ProbeTimeoutSeconds = 60)
 		val state = GlobalConfigEditState.from(original)
 		state.pkcs11ProbeTimeout shouldBe "60"
-		state.appliedTo(original, today).pkcs11ProbeTimeoutSeconds shouldBe 60L
+		state.appliedTo(original).pkcs11ProbeTimeoutSeconds shouldBe 60L
 	}
 
 	test("appliedTo clamps the probe timeout into the 1..120 range") {
-		GlobalConfigEditState(pkcs11ProbeTimeout = "0").appliedTo(GlobalConfig(), today).pkcs11ProbeTimeoutSeconds shouldBe 1L
-		GlobalConfigEditState(pkcs11ProbeTimeout = "999").appliedTo(GlobalConfig(), today).pkcs11ProbeTimeoutSeconds shouldBe 120L
+		GlobalConfigEditState(pkcs11ProbeTimeout = "0").appliedTo(GlobalConfig()).pkcs11ProbeTimeoutSeconds shouldBe 1L
+		GlobalConfigEditState(pkcs11ProbeTimeout = "999").appliedTo(GlobalConfig())
+			.pkcs11ProbeTimeoutSeconds shouldBe 120L
 	}
 
 	test("appliedTo falls back to 30s when the probe timeout string is blank") {
 		val state = GlobalConfigEditState(pkcs11ProbeTimeout = "")
-		state.appliedTo(GlobalConfig(), today).pkcs11ProbeTimeoutSeconds shouldBe 30L
+		state.appliedTo(GlobalConfig()).pkcs11ProbeTimeoutSeconds shouldBe 30L
 	}
 
 	test("contentEquals detects change in trustedListRefreshInterval") {
@@ -427,115 +425,64 @@ class GlobalConfigEditStateTest : FunSpec({
 		a.contentEquals(b) shouldBe true
 	}
 
-	test("appliedTo keeps the expiration date overrides, the policy update date and the trusted certificate references the dialog does not show") {
+	test("appliedTo keeps the expiration date overrides and the trusted certificate references") {
 		val base = GlobalConfig(
 			validation = ValidationConfig(
 				trustedCertificates = listOf(TrustedCertificateRef(path = "certs/root.pem", type = TrustedCertificateType.CA)),
 				algorithmConstraints = AlgorithmConstraintsConfig(
 					expirationLevel = AlgorithmConstraintLevel.WARN,
-					policyUpdateDate = "2026-11-12",
 					expirationDateOverrides = mapOf("RIPEMD160" to "2030-01-01", "RSA:1900" to "2030-12-31"),
 				),
 			),
 		)
 
-		val validation = GlobalConfigEditState.from(base).copy(checkRevocation = false).appliedTo(base, today).validation
+		val validation = GlobalConfigEditState.from(base).copy(checkRevocation = false).appliedTo(base).validation
 
 		validation.checkRevocation shouldBe false
 		validation.trustedCertificates shouldBe base.validation.trustedCertificates
 		validation.algorithmConstraints shouldBe base.validation.algorithmConstraints
 	}
 
-	test("appliedTo stamps the policy update date with today when the expiration level changes") {
-		val base = GlobalConfig(
-			validation = ValidationConfig(
-				algorithmConstraints = AlgorithmConstraintsConfig(
-					policyUpdateDate = "2026-02-01",
-					expirationDateOverrides = mapOf("RIPEMD160" to "2030-01-01"),
-				),
-			),
-		)
-
-		val constraints = GlobalConfigEditState.from(base)
-			.copy(algoExpirationLevel = AlgorithmConstraintLevel.WARN)
-			.appliedTo(base, today).validation.algorithmConstraints
-
-		constraints.expirationLevel shouldBe AlgorithmConstraintLevel.WARN
-		constraints.policyUpdateDate shouldBe "2026-11-14"
-		constraints.expirationDateOverrides shouldBe mapOf("RIPEMD160" to "2030-01-01")
-	}
-
-	test("appliedTo stamps the policy update date with today when the after-update level changes") {
-		val base = GlobalConfig()
-
-		val constraints = GlobalConfigEditState.from(base)
-			.copy(algoExpirationLevelAfterUpdate = AlgorithmConstraintLevel.INFORM)
-			.appliedTo(base, today).validation.algorithmConstraints
-
-		constraints.expirationLevelAfterUpdate shouldBe AlgorithmConstraintLevel.INFORM
-		constraints.policyUpdateDate shouldBe "2026-11-14"
-	}
-
-	test("appliedTo keeps the levels a configuration leaves unset unset while the dialog shows them as loaded") {
+	test("appliedTo leaves the levels and dates a configuration does not set unset") {
 		val base = GlobalConfig()
 
 		val constraints = GlobalConfigEditState.from(base).copy(checkRevocation = false)
-			.appliedTo(base, today).validation.algorithmConstraints
+			.appliedTo(base).validation.algorithmConstraints
 
 		constraints shouldBe AlgorithmConstraintsConfig()
 	}
 
-	test("appliedTo writes only the level the dialog changes, leaving the other unset") {
-		val base = GlobalConfig()
-
-		val changedLevel = GlobalConfigEditState.from(base)
-			.copy(algoExpirationLevel = AlgorithmConstraintLevel.WARN)
-			.appliedTo(base, today).validation.algorithmConstraints
-		val changedAfterUpdate = GlobalConfigEditState.from(base)
-			.copy(algoExpirationLevelAfterUpdate = AlgorithmConstraintLevel.FAIL)
-			.appliedTo(base, today).validation.algorithmConstraints
-
-		changedLevel.expirationLevel shouldBe AlgorithmConstraintLevel.WARN
-		changedLevel.expirationLevelAfterUpdate.shouldBeNull()
-		changedAfterUpdate.expirationLevel.shouldBeNull()
-		changedAfterUpdate.expirationLevelAfterUpdate shouldBe AlgorithmConstraintLevel.FAIL
-	}
-
-	test("appliedTo keeps a level the configuration sets when the dialog leaves it alone") {
+	test("appliedTo removes the levels and dates for expired algorithms, and nothing else, to follow the policy") {
 		val base = GlobalConfig(
+			disabledHashAlgorithms = setOf(HashAlgorithm.RIPEMD160),
 			validation = ValidationConfig(
+				policyType = ValidationPolicyType.CUSTOM_FILE,
+				customPolicyPath = "/etc/omnisign/policy.xml",
+				trustedCertificates = listOf(
+					TrustedCertificateRef(path = "certs/root.pem", type = TrustedCertificateType.CA),
+				),
 				algorithmConstraints = AlgorithmConstraintsConfig(
-					expirationLevel = AlgorithmConstraintLevel.FAIL,
-					expirationLevelAfterUpdate = AlgorithmConstraintLevel.WARN,
-					policyUpdateDate = "2026-11-12",
+					expirationLevel = AlgorithmConstraintLevel.WARN,
+					expirationLevelAfterUpdate = AlgorithmConstraintLevel.FAIL,
+					expirationDateOverrides = mapOf("RIPEMD160" to "2030-01-01", "RSA:1900" to "2030-12-31"),
 				),
 			),
 		)
+		val form = GlobalConfigEditState.from(base)
 
-		GlobalConfigEditState.from(base).copy(algoExpirationLevel = AlgorithmConstraintLevel.WARN)
-			.appliedTo(base, today).validation.algorithmConstraints shouldBe AlgorithmConstraintsConfig(
-				expirationLevel = AlgorithmConstraintLevel.WARN,
-				expirationLevelAfterUpdate = AlgorithmConstraintLevel.WARN,
-				policyUpdateDate = "2026-11-14",
-			)
+		form.algorithmConstraints shouldBe base.validation.algorithmConstraints
+		form.followValidationPolicy shouldBe false
+		form.copy(followValidationPolicy = true).appliedTo(base) shouldBe form.appliedTo(base).let {
+			it.copy(validation = it.validation.copy(algorithmConstraints = AlgorithmConstraintsConfig()))
+		}
 	}
 
-	test("appliedTo leaves the policy update date alone when the levels are the ones the configuration resolves to") {
-		val unset = GlobalConfig()
-		val explicit = GlobalConfig(
-			validation = ValidationConfig(
-				algorithmConstraints = AlgorithmConstraintsConfig(
-					expirationLevel = AlgorithmConstraintLevel.INFORM,
-					expirationLevelAfterUpdate = AlgorithmConstraintLevel.FAIL,
-					policyUpdateDate = "2026-11-12",
-				),
-			),
+	test("choosing to follow the validation policy is a change to save") {
+		val state = GlobalConfigEditState(
+			algorithmConstraints = AlgorithmConstraintsConfig(expirationLevel = AlgorithmConstraintLevel.WARN),
 		)
 
-		GlobalConfigEditState.from(unset).appliedTo(unset, today)
-			.validation.algorithmConstraints.policyUpdateDate.shouldBeNull()
-		GlobalConfigEditState.from(explicit).appliedTo(explicit, today)
-			.validation.algorithmConstraints.policyUpdateDate shouldBe "2026-11-12"
+		state.contentEquals(state.copy(followValidationPolicy = true)) shouldBe false
 	}
 
 	test("the default state is the one a configuration that sets nothing loads into, so it saves the same") {
@@ -543,7 +490,7 @@ class GlobalConfigEditStateTest : FunSpec({
 		val loaded = GlobalConfigEditState.from(GlobalConfig())
 
 		state.contentEquals(loaded) shouldBe true
-		state.appliedTo(GlobalConfig(), today) shouldBe loaded.appliedTo(GlobalConfig(), today)
+		state.appliedTo(GlobalConfig()) shouldBe loaded.appliedTo(GlobalConfig())
 	}
 
 	test("toString does not show the TSA password") {
@@ -610,9 +557,9 @@ class GlobalConfigEditStateTest : FunSpec({
 		val form = GlobalConfigEditState.from(base)
 		val moved = form.copy(proxy = form.proxy.copy(host = "proxy.example", port = "3128"))
 
-		form.appliedTo(base, today).proxy shouldBe base.proxy
-		moved.appliedTo(base, today).proxy shouldBe HttpProxyConfig(host = "proxy.example", port = 3128)
-		moved.copy(proxy = moved.proxy.copy(enabled = false)).appliedTo(base, today).proxy.shouldBeNull()
+		form.appliedTo(base).proxy shouldBe base.proxy
+		moved.appliedTo(base).proxy shouldBe HttpProxyConfig(host = "proxy.example", port = 3128)
+		moved.copy(proxy = moved.proxy.copy(enabled = false)).appliedTo(base).proxy.shouldBeNull()
 	}
 
 	test("invalidFieldError names a proxy field it cannot save after every other field") {

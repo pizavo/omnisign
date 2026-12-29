@@ -24,12 +24,13 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import cz.pizavo.omnisign.domain.model.config.CustomPkcs11Library
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
+import cz.pizavo.omnisign.domain.model.config.ExpiringAlgorithm
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
-import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
+import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.trust.TrustedListLoadProgress
 import cz.pizavo.omnisign.domain.model.value.DateFormat
@@ -44,6 +45,7 @@ import cz.pizavo.omnisign.ui.model.RegionChoice
 import cz.pizavo.omnisign.ui.model.RegionPreset
 import cz.pizavo.omnisign.ui.model.SettingsCategory
 import cz.pizavo.omnisign.ui.model.TrustedCertAddError
+import cz.pizavo.omnisign.ui.model.differencesFromPolicy
 import cz.pizavo.omnisign.ui.model.localized
 import cz.pizavo.omnisign.ui.model.resolve
 import cz.pizavo.omnisign.ui.platform.VerticalScrollableColumn
@@ -109,11 +111,11 @@ private const val MaxPortDigits = 5
  *   bound, including the web, where the export downloads the server's configuration and the import
  *   is hidden.
  * @param readOnly When `true`, the server-owned settings render view-only: their inputs are disabled
- *   and host-only categories (PKCS#11 libraries, scheduler, renewal jobs, proxy) are removed from the
- *   navigation. The **Language & Region** panel stays editable regardless — language, region preset,
- *   and date format are client-owned runtime UI preferences, not server config — and the Save button
- *   is hidden only while there are no pending changes, so those preferences remain savable. The
- *   trusted lists are said to be refreshed by the server, with no control to refresh them, and the
+ *   and host-only categories (PKCS#11 libraries, scheduler, renewal jobs, proxy, algorithm expiry) are
+ *   removed from the navigation. The **Language & Region** panel stays editable regardless — language,
+ *   region preset, and date format are client-owned runtime UI preferences, not server config — and the
+ *   Save button is hidden only while there are no pending changes, so those preferences remain savable.
+ *   The trusted lists are said to be refreshed by the server, with no control to refresh them, and the
  *   Backup panel is named Export and offers and describes the export alone. Used by the web target,
  *   whose configuration is server-owned.
  * @param trustedListsNotDownloaded The hosts of the trusted lists that the last refresh of their
@@ -128,6 +130,9 @@ private const val MaxPortDigits = 5
  *   a global-scope trusted-certificate addition. The certificate is parsed and deduplicated by the
  *   ViewModel before it is staged; the change is committed to the store on Save, which is disabled
  *   while the certificate's file is read.
+ * @param readExpiringAlgorithms Reads the algorithms that the validation policy of a type and a path lets expire, for
+ *   the Algorithm Expiry panel, or `null` where no policy can be read, as on the web, which hides the panel.
+ *   With [readOnly] it is hidden too.
  * @param languageTag The active UI language tag (`null` = system default) for the Language & Region
  *   panel. This is a runtime UI preference threaded separately from [GlobalConfigEditState]; it
  *   applies live as a preview while the dialog is open, and the host persists it on Save and reverts
@@ -159,6 +164,8 @@ fun SettingsDialog(
 	readOnly: Boolean = false,
 	loading: Boolean = false,
 	onStageTrustedCert: (ByteArray, TrustedCertificateType, String) -> Unit = { _, _, _ -> },
+	readExpiringAlgorithms: (suspend (ValidationPolicyType, String) -> OperationResult<List<ExpiringAlgorithm>>)? =
+		null,
 	languageTag: String? = null,
 	dateFormat: DateFormat = DateFormat.SYSTEM,
 	onLanguageChange: (String?) -> Unit = {},
@@ -168,6 +175,7 @@ fun SettingsDialog(
 		mutableStateOf(initialCategory ?: SettingsCategory.SigningDefaults)
 	}
 	var readingCertificate by remember { mutableStateOf(false) }
+	var expertMode by remember { mutableStateOf(false) }
 
 	val visibleGroups = remember(state.showNativeTitleBarOption, readOnly) {
 		SettingsCategory.groups.filter { group ->
@@ -178,7 +186,12 @@ fun SettingsDialog(
 			}
 		}
 	}
-	
+	val hiddenCategories = if (readOnly || readExpiringAlgorithms == null) {
+		setOf(SettingsCategory.AlgorithmExpiry)
+	} else {
+		emptySet()
+	}
+
 	Dialog(
 		onDismissRequest = onDismiss,
 		modifier = Modifier
@@ -195,6 +208,7 @@ fun SettingsDialog(
 					selected = selectedCategory,
 					onSelect = { selectedCategory = it },
 					visibleGroups = visibleGroups,
+					hiddenCategories = hiddenCategories,
 					readOnly = readOnly,
 				)
 				
@@ -218,6 +232,9 @@ fun SettingsDialog(
 						readOnly = readOnly,
 						onStageTrustedCert = onStageTrustedCert,
 						onReadingCertificateChange = { readingCertificate = it },
+						readExpiringAlgorithms = readExpiringAlgorithms,
+						expertMode = expertMode,
+						onExpertModeChange = { expertMode = it },
 						languageTag = languageTag,
 						dateFormat = dateFormat,
 						onLanguageChange = onLanguageChange,
@@ -282,6 +299,7 @@ private fun SettingsHeader(onClose: () -> Unit) {
  * @param visibleGroups Top-level groups to display. Categories whose group is not in this
  *   list are hidden from the navigation sidebar (e.g. [SettingsCategory.Appearance] on
  *   non-Linux platforms).
+ * @param hiddenCategories Children of the visible groups that are left out of the sidebar.
  * @param readOnly Whether the configuration is the server's, as [SettingsDialog] takes it: the Backup
  *   panel is then named for the export alone.
  */
@@ -290,6 +308,7 @@ private fun SettingsNavPanel(
 	selected: SettingsCategory,
 	onSelect: (SettingsCategory) -> Unit,
 	visibleGroups: List<SettingsCategory> = SettingsCategory.groups,
+	hiddenCategories: Set<SettingsCategory>,
 	readOnly: Boolean,
 ) {
 	var expandedGroups by remember {
@@ -334,7 +353,7 @@ private fun SettingsNavPanel(
 				exit = shrinkVertically(),
 			) {
 				Column {
-					group.children.forEach { child ->
+					group.children.filterNot { it in hiddenCategories }.forEach { child ->
 						NavLeafItem(
 							category = child,
 							isSelected = selected == child,
@@ -457,6 +476,11 @@ private fun NavLeafItem(
  *   lists are then said to be refreshed by the server, and the Backup panel is named for and offers the
  *   export alone.
  * @param onReadingCertificateChange Called with whether the file of a certificate to trust is being read.
+ * @param readExpiringAlgorithms Reads the algorithms the validation policy lets expire, or `null` where no policy can
+ *   be read.
+ * @param expertMode Whether the user has turned on the expert mode since the dialog opened, for each section with
+ *   [ExpertSettings].
+ * @param onExpertModeChange Called when the user turns the expert mode on or off.
  * @param languageTag The active UI language tag (`null` = system default) for the Language & Region panel.
  * @param dateFormat The active UI date format for the Language & Region panel.
  * @param onLanguageChange Called with the chosen language tag (`null` = system default).
@@ -480,6 +504,9 @@ private fun SettingsContentPanel(
 	readOnly: Boolean,
 	onStageTrustedCert: (ByteArray, TrustedCertificateType, String) -> Unit = { _, _, _ -> },
 	onReadingCertificateChange: (Boolean) -> Unit,
+	readExpiringAlgorithms: (suspend (ValidationPolicyType, String) -> OperationResult<List<ExpiringAlgorithm>>)?,
+	expertMode: Boolean,
+	onExpertModeChange: (Boolean) -> Unit,
 	languageTag: String? = null,
 	dateFormat: DateFormat = DateFormat.SYSTEM,
 	onLanguageChange: (String?) -> Unit = {},
@@ -542,11 +569,16 @@ private fun SettingsContentPanel(
 				readOnly = readOnly,
 			)
 
-			SettingsCategory.AlgorithmConstraints -> AlgorithmConstraintsSection(
-				state = state,
-				onFieldChange = onFieldChange
-			)
-			
+			SettingsCategory.AlgorithmExpiry -> readExpiringAlgorithms?.let { read ->
+				AlgorithmExpirySection(
+					state = state,
+					onFieldChange = onFieldChange,
+					readExpiringAlgorithms = read,
+					expertMode = expertMode,
+					onExpertModeChange = onExpertModeChange,
+				)
+			}
+
 			SettingsCategory.TrustedCertificates -> TrustedCertificatesSettingsSection(
 				state = state,
 				onFieldChange = onFieldChange,
@@ -1134,6 +1166,10 @@ private fun ProxySection(
 /**
  * Validation policy, revocation checking, and EU LOTL settings.
  *
+ * Below the choice of the policy the section names what the algorithm settings change about it, with a
+ * button to go back to the policy ([PolicyDifferencesNotice]): the stored ones, with the dates chosen in
+ * the Algorithm Expiry panel since.
+ *
  * Beneath them the trusted lists show when they were last refreshed, with a control to refresh them
  * now, and name the lists that refresh could not download though it refreshed their source, which
  * are then used from their last downloaded copies, and those it downloaded but could not use, with
@@ -1209,6 +1245,18 @@ private fun ValidationPolicySection(
 			},
 		)
 	}
+	
+	val pendingDifferences = state.pendingAlgorithmConstraints.differencesFromPolicy(state.validationPolicyType)
+	val followOnSave = state.followValidationPolicy && pendingDifferences.isEmpty()
+	PolicyDifferencesNotice(
+		differences = if (followOnSave) {
+			state.algorithmConstraints.differencesFromPolicy(state.validationPolicyType)
+		} else {
+			pendingDifferences
+		},
+		followOnSave = followOnSave,
+		onFollow = { onFieldChange { it.followingValidationPolicy() } },
+	)
 	
 	Spacer(modifier = Modifier.height(16.dp))
 	
@@ -1357,47 +1405,6 @@ private fun TrustedListRefreshWarning(text: String) {
 		)
 		Text(text = text, style = LumoTheme.typography.body2, color = LumoTheme.colors.warning)
 	}
-}
-
-/**
- * Algorithm constraint level selectors for validation.
- *
- * `IGNORE` is intentionally not offered here — it skips the expiration check silently, producing no
- * message — so the lightest selectable level is `INFORM`, which still surfaces an informational note
- * in the validation report. `IGNORE` remains valid in config files (CLI / server).
- */
-@Composable
-private fun AlgorithmConstraintsSection(
-	state: GlobalConfigEditState,
-	onFieldChange: ((GlobalConfigEditState) -> GlobalConfigEditState) -> Unit,
-) {
-	DropdownSelector(
-		selected = state.algoExpirationLevel,
-		options = AlgorithmConstraintLevel.entries.filter { it != AlgorithmConstraintLevel.IGNORE },
-		onSelect = { value ->
-			onFieldChange { it.copy(algoExpirationLevel = value ?: AlgorithmConstraintLevel.FAIL) }
-		},
-		label = { Text(text = stringResource(Res.string.settings_algo_expiration_level_label)) },
-		showNullOption = false,
-		itemLabel = { it.name },
-		modifier = Modifier.fillMaxWidth(),
-	)
-	
-	Spacer(modifier = Modifier.height(8.dp))
-	
-	DropdownSelector(
-		selected = state.algoExpirationLevelAfterUpdate,
-		options = AlgorithmConstraintLevel.entries.filter { it != AlgorithmConstraintLevel.IGNORE },
-		onSelect = { value ->
-			onFieldChange {
-				it.copy(algoExpirationLevelAfterUpdate = value ?: AlgorithmConstraintLevel.WARN)
-			}
-		},
-		label = { Text(text = stringResource(Res.string.settings_algo_expiration_level_after_label)) },
-		showNullOption = false,
-		itemLabel = { it.name },
-		modifier = Modifier.fillMaxWidth(),
-	)
 }
 
 /**

@@ -44,15 +44,17 @@ as the Portuguese Cartão de Cidadão server does; OmniSign then says the server
 hash algorithm set for it, and setting SHA-256 for that server resolves it.
 
 Any algorithm in the table above can be set, and the same rules apply as to the signature's: a
-disabled algorithm cannot be chosen, and one that has expired, below, refuses the timestamp unless
-its expiration level is WARN, which shows a warning, or INFORM, which says nothing. OmniSign computes
-this hash itself, so the Windows Certificate Store's limits do not apply to it.
+disabled algorithm cannot be chosen, and with one that has expired, below, the timestamp is refused or
+gives a warning. OmniSign computes this hash itself, so the Windows Certificate Store's limits do not
+apply to it.
 
 ### ETSI expiration dates
 
 Some algorithms are considered expired under the DSS default ETSI validation policy
-(ETSI TS 119 312). Signing with an expired algorithm may trigger validation warnings or
-failures depending on the [algorithm constraint settings](guides/settings.mdx#algorithm-constraints).
+(ETSI TS 119 312). OmniSign refuses to sign with an algorithm that had expired when the policy was last
+updated, and signs with a warning when it has expired since: see
+[Expired algorithms](guides/settings.mdx#expired-algorithms). You can also
+[accept a single algorithm longer](#accepting-one-algorithm-longer).
 An algorithm expires at 00:00 UTC of its expiration date.
 
 | Algorithm   | Expiration date |
@@ -75,6 +77,27 @@ The signing key has an expiration date too, by its type and size:
 With the default settings a 2048-bit RSA key therefore signs with a warning from 2027-01-01 on, and a
 key that expired before the policy was last updated is refused. A key on a token that lists its
 certificates without a PIN is judged before the app asks for the PIN.
+
+### Accepting one algorithm longer
+
+You can accept a single algorithm for longer than the validation policy does, without changing anything
+about the others: turn on the [expert mode](guides/settings.mdx#expert-mode) under **Settings →
+Validation → Algorithm Expiry** and choose a later date for it.
+
+Take an RSA key of 2048 bits, which the entry *RSA, from 1900 bits* is for. After the date in the policy
+OmniSign goes on signing with it, and signatures made with it still validate, but both give a warning. A
+later date takes that warning away until the day you chose. It matters more once a new version of
+OmniSign brings a newer policy that counts the algorithm among those that had already expired: without a
+date of your own the key is then rejected, and with one it is accepted until your date.
+
+To give up a date of your own, click **Follow the validation policy** below the algorithm and then
+**Save**. The algorithm follows the validation policy again, also when an update of OmniSign brings a
+newer one.
+
+Only OmniSign knows about your date. Other programs go by their own rules, so after the date in the
+validation policy they may reject signatures, timestamps and certificates with the algorithm, although
+OmniSign still shows them as valid. That includes documents you sign yourself, so sign with a longer key
+or another algorithm when others have to accept your signature.
 
 ## Encryption algorithms
 
@@ -99,8 +122,8 @@ refused whether it is chosen or the key implies it.
 - **EdDSA** has an intrinsic hash algorithm that cannot be overridden — Ed25519 uses
   SHA-512, Ed448 uses SHAKE256. The hash algorithm selection is ignored when EdDSA is active,
   though the selected hash is still checked before the key is read. An Ed25519 key is refused
-  when SHA-512 is disabled, or when SHA-512 is past its expiration date and the expiration
-  severity is FAIL; under WARN it signs, with a warning.
+  when SHA-512 is disabled, or once SHA-512 has expired and is rejected; while an expired SHA-512
+  only gives a warning, the key signs with one.
 - The ETSI rules for signatures do not list **EdDSA**. Validators that go by them do not accept a
   signature with an Ed25519 or Ed448 key, and neither does OmniSign with the default validation
   policy, so signing with one gives a warning. There is none when your own validation policy file

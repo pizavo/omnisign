@@ -12,7 +12,10 @@ import com.github.ajalt.clikt.parameters.types.boolean
 import com.github.ajalt.clikt.parameters.types.enum
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
+import cz.pizavo.omnisign.cli.AFTER_EXPIRY_OVERRIDE_HELP
 import cz.pizavo.omnisign.cli.CLEAR_FLAGS_EPILOG
+import cz.pizavo.omnisign.cli.EXPIRATION_LEVEL_AFTER_UPDATE_HELP
+import cz.pizavo.omnisign.cli.EXPIRATION_LEVEL_HELP
 import cz.pizavo.omnisign.cli.ProxyOptions
 import cz.pizavo.omnisign.cli.asSensitive
 import cz.pizavo.omnisign.cli.expiryOverrides
@@ -25,6 +28,7 @@ import cz.pizavo.omnisign.cli.requireTimestampUsername
 import cz.pizavo.omnisign.cli.requireUsableValidationPolicy
 import cz.pizavo.omnisign.cli.resolvePasswordOption
 import cz.pizavo.omnisign.cli.toStoredPath
+import cz.pizavo.omnisign.cli.warnIfExpiredAlgorithmsAccepted
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordInClear
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordLeftBehind
 import cz.pizavo.omnisign.cli.withNewTimestampPassword
@@ -38,12 +42,8 @@ import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.domain.usecase.SetGlobalConfigUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
 import kotlinx.coroutines.runBlocking
-import kotlinx.datetime.LocalDate
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.todayIn
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
-import kotlin.time.Clock
 
 /**
  * CLI subcommand for modifying the global (default) configuration.
@@ -153,20 +153,18 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 	
 	private val algoExpirationLevel by option(
 		"--algo-expiration-level",
-		help = "Severity when an algorithm's expiration date has passed " +
-				"(${AlgorithmConstraintLevel.entries.joinToString { it.name }})"
+		help = EXPIRATION_LEVEL_HELP
 	).enum<AlgorithmConstraintLevel>()
 	
 	private val algoExpirationLevelAfterUpdate by option(
 		"--algo-expiration-level-after-update",
-		help = "Severity after the policy update date " +
-				"(${AlgorithmConstraintLevel.entries.joinToString { it.name }})"
+		help = EXPIRATION_LEVEL_AFTER_UPDATE_HELP
 	).enum<AlgorithmConstraintLevel>()
 
 	private val clearAlgoConstraints by option(
 		"--clear-algo-constraints",
-		help = "Remove both algorithm expiration levels, every per-algorithm expiration date override and the " +
-				"policy update date (back to the validation policy's own)"
+		help = "Remove both algorithm expiration levels and every per-algorithm expiration date override (back to " +
+				"the validation policy's own)"
 	).flag(default = false)
 
 	private val algoExpiryOverride by option(
@@ -175,8 +173,8 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 				"ALGORITHM:KEY_SIZE=DATE for one key-size entry of an algorithm the policy dates by " +
 				"key size, such as RSA (e.g. RIPEMD160=2030-01-01, RSA:1900=2030-12-31), with DATE " +
 				"in the form YYYY-MM-DD. Without KEY_SIZE, such an algorithm's dates can only be " +
-				"moved earlier. Repeatable. Hash algorithm dates apply to both pre-signing checks " +
-				"and DSS validation."
+				"moved earlier. $AFTER_EXPIRY_OVERRIDE_HELP Repeatable. Hash algorithm dates apply to " +
+				"both pre-signing checks and DSS validation."
 	).expiryOverrides()
 
 	private val clearAlgoExpiryOverrides by option(
@@ -255,8 +253,7 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 			stored.validation.customPolicyPath
 		}
 		val patchedTimestampServer = patchTimestampConfig(stored.timestampServer)
-		val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
-		stored.withOptions(selectedPolicy, today).copy(timestampServer = patchedTimestampServer)
+		stored.withOptions(selectedPolicy).copy(timestampServer = patchedTimestampServer)
 			.disabledDefaultError()?.let { failWith(it, "Failed to save configuration") }
 		val newTimestampPassword = resolvePasswordOption(timestampPassword, passwordCallback)
 		val newProxyPassword = proxy.newPassword(passwordCallback)
@@ -271,7 +268,7 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 		)
 
 		val result = setGlobalConfig {
-			withOptions(selectedPolicy, today).copy(timestampServer = updatedTimestampServer, proxy = updatedProxy)
+			withOptions(selectedPolicy).copy(timestampServer = updatedTimestampServer, proxy = updatedProxy)
 		}
 		result.fold(
 			ifLeft = { failWith(it, "Failed to save configuration") },
@@ -282,6 +279,7 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 				if (timestampUrl != null || timestampUsername != null) {
 					warnIfTimestampPasswordInClear(updatedTimestampServer?.url, updatedTimestampServer?.username)
 				}
+				warnIfExpiredAlgorithmsAccepted(algoExpirationLevel)
 				warnOfOverridesNotSet(stored.validation.algorithmConstraints)
 			}
 		)
@@ -290,10 +288,9 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 	/**
 	 * These global settings with every option applied that sets neither the timestamp server nor the proxy, whose
 	 * passwords [run] stores first, with [policy], the validation policy the options select
-	 * ([requireUsableValidationPolicy]), and [today] as the date a change of the algorithm constraints is stamped
-	 * with.
+	 * ([requireUsableValidationPolicy]).
 	 */
-	private fun GlobalConfig.withOptions(policy: ValidationPolicyType?, today: LocalDate): GlobalConfig = copy(
+	private fun GlobalConfig.withOptions(policy: ValidationPolicyType?): GlobalConfig = copy(
 		defaultHashAlgorithm = hashAlgorithm ?: defaultHashAlgorithm,
 		defaultEncryptionAlgorithm = if (clearEncryptionAlgorithm) {
 			null
@@ -312,7 +309,7 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 			customPolicyPath = validationPolicyFile?.toStoredPath() ?: validation.customPolicyPath,
 			checkRevocation = checkRevocation ?: validation.checkRevocation,
 			useEuLotl = useEuLotl ?: validation.useEuLotl,
-			algorithmConstraints = patchAlgorithmConstraints(validation.algorithmConstraints, today),
+			algorithmConstraints = patchAlgorithmConstraints(validation.algorithmConstraints),
 		)
 	)
 
@@ -353,31 +350,23 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 	/**
 	 * The global algorithm constraints with the options applied to [existing].
 	 *
-	 * [clearAlgoConstraints] resets them, as `config profile edit` resets a profile's, the policy update date
-	 * included: the validation policy's own levels and dates apply again, and the built-in update date.
-	 * Otherwise [clearAlgoExpiryOverrides] or [removeAlgoExpiryOverride] take overrides away before
-	 * [algoExpiryOverride] adds its own, and the result is stamped with [today]
-	 * ([AlgorithmConstraintsConfig.stampedToday]) when a level or an override is given, or an override was
-	 * removed; one that is not set is not removed, so naming it changes nothing and leaves the date alone.
+	 * [clearAlgoConstraints] resets them, as `config profile edit` resets a profile's: the validation policy's
+	 * own levels and dates apply again. Otherwise [clearAlgoExpiryOverrides] or [removeAlgoExpiryOverride] take
+	 * overrides away before [algoExpiryOverride] adds its own; one that is not set is not removed, so naming it
+	 * changes nothing.
 	 */
-	private fun patchAlgorithmConstraints(
-		existing: AlgorithmConstraintsConfig,
-		today: LocalDate,
-	): AlgorithmConstraintsConfig {
+	private fun patchAlgorithmConstraints(existing: AlgorithmConstraintsConfig): AlgorithmConstraintsConfig {
 		if (clearAlgoConstraints) return AlgorithmConstraintsConfig()
 		val kept = if (clearAlgoExpiryOverrides) {
 			emptyMap()
 		} else {
 			existing.expirationDateOverrides - removeAlgoExpiryOverride.toSet()
 		}
-		val patched = existing.copy(
+		return existing.copy(
 			expirationLevel = algoExpirationLevel ?: existing.expirationLevel,
 			expirationLevelAfterUpdate = algoExpirationLevelAfterUpdate ?: existing.expirationLevelAfterUpdate,
 			expirationDateOverrides = kept + algoExpiryOverride.toMap(),
 		)
-		val changed = algoExpirationLevel != null || algoExpirationLevelAfterUpdate != null ||
-				algoExpiryOverride.isNotEmpty() || kept.size < existing.expirationDateOverrides.size
-		return if (changed) patched.stampedToday(today) else patched
 	}
 
 	/**

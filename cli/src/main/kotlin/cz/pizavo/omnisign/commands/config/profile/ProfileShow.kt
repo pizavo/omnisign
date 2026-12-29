@@ -8,7 +8,6 @@ import com.github.ajalt.clikt.parameters.arguments.optional
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
-import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
 import cz.pizavo.omnisign.domain.usecase.GetConfigUseCase
 import cz.pizavo.omnisign.domain.usecase.ManageProfileUseCase
 import kotlinx.coroutines.runBlocking
@@ -90,12 +89,6 @@ class ProfileShow : CliktCommand(name = "show"), KoinComponent {
 						"  After update     : ${
 							ac.expirationLevelAfterUpdate?.toString()
 								?: "inherit (default: ${AlgorithmConstraintsConfig.DEFAULT.expirationLevelAfterUpdate})"
-						}"
-					)
-					echo(
-						"  Policy updated   : ${
-							ac.policyUpdateDate
-								?: "inherit (DSS default: ${AlgorithmExpirationChecker.DEFAULT_UPDATE_DATE})"
 						}"
 					)
 					if (ac.expirationDateOverrides.isNotEmpty()) {
