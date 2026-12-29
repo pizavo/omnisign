@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.data.repository
 
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.ades.policy.DefaultPolicyDates
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
 import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
@@ -39,6 +40,10 @@ import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atStartOfDayIn
+import kotlinx.datetime.plus
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 
@@ -52,7 +57,8 @@ class DssSigningRepositoryExpiredKeyTest : FunSpec({
 
 	val scene = autoClose(LoopbackSigning(tempdir()))
 	val signer = scene.signer("Signer", keySize = 2048)
-	val expiry = Instant.parse("2027-01-01T00:00:00Z")
+	val expiryDay = DefaultPolicyDates().expiryOf2048Bits()
+	val expiry = expiryDay.atStartOfDayIn(TimeZone.UTC)
 	val lastMoment = expiry - 1.milliseconds
 
 	lateinit var trustStore: TrustStore
@@ -93,7 +99,7 @@ class DssSigningRepositoryExpiredKeyTest : FunSpec({
 			null, null,
 		).getOrNull().shouldNotBeNull()
 
-	test("by default a 2048-bit RSA key signs without a word until 2027-01-01 and with a warning from then on") {
+	test("by default a 2048-bit RSA key signs without a word until the policy's date and with a warning from then on") {
 		/** The warnings about the key of a signature made at [now]. */
 		suspend fun warningsAt(now: Instant): List<LocalizableText> =
 			scene.signing(signer, trustStore, now)
@@ -101,7 +107,7 @@ class DssSigningRepositoryExpiredKeyTest : FunSpec({
 				.shouldBeRight().keyWarnings()
 
 		warningsAt(lastMoment) shouldBe emptyList()
-		warningsAt(expiry) shouldBe listOf(expired("RSA", 2048, "2027-01-01"))
+		warningsAt(expiry) shouldBe listOf(expired("RSA", 2048, "$expiryDay"))
 	}
 
 	test("under a FAIL level the key is refused from the first moment of its date, before a timestamp is requested") {
@@ -112,10 +118,10 @@ class DssSigningRepositoryExpiredKeyTest : FunSpec({
 		val error = scene.signing(signer, trustStore, expiry).signDocument(parameters).shouldBeLeft()
 
 		error shouldBe SigningError.ExpiredKey(
-			expired("RSA", 2048, "2027-01-01"),
+			expired("RSA", 2048, "$expiryDay"),
 			"Sign with a certificate whose key is larger or of another type.",
 		)
-		error.message shouldContain "RSA with 2048 bits, expired on 2027-01-01"
+		error.message shouldContain "RSA with 2048 bits, expired on $expiryDay"
 		scene.tsa.requestedDigests shouldHaveSize requested
 	}
 
@@ -130,9 +136,11 @@ class DssSigningRepositoryExpiredKeyTest : FunSpec({
 	}
 
 	test("the user's date for the size of the key takes the place of the policy's") {
+		val dayAfter = expiryDay.plus(1, DateTimeUnit.DAY)
+
 		scene.signing(signer, trustStore, expiry).signDocument(
 			scene.parameters(
-				signer, SignatureLevel.PADES_BASELINE_B, config = configured(FAIL, "RSA:1900" to "2028-01-01"),
+				signer, SignatureLevel.PADES_BASELINE_B, config = configured(FAIL, "RSA:1900" to "$dayAfter"),
 			),
 		).shouldBeRight().keyWarnings() shouldBe emptyList()
 	}
@@ -196,7 +204,7 @@ class DssSigningRepositoryExpiredKeyTest : FunSpec({
 		test("the key of a certificate $pad lists without a login is refused before the PIN is asked for") {
 			val tokens = lockedCard(ownPinPad, listed("RSA", 2048))
 
-			signOn(tokens).shouldBeLeft().shouldBeExpiredKey("RSA", 2048, "2027-01-01")
+			signOn(tokens).shouldBeLeft().shouldBeExpiredKey("RSA", 2048, "$expiryDay")
 
 			coVerify(exactly = 0) { tokens.requestPin(any()) }
 			coVerify(exactly = 0) { tokens.openSigningToken(any(), any()) }
@@ -247,7 +255,7 @@ class DssSigningRepositoryExpiredKeyTest : FunSpec({
 			false, listed("RSA", 3072).copy(fingerprint = "aa"), listed("RSA", 2048).copy(fingerprint = "bb"),
 		)
 
-		signOn(tokens, fingerprint = "bb").shouldBeLeft().shouldBeExpiredKey("RSA", 2048, "2027-01-01")
+		signOn(tokens, fingerprint = "bb").shouldBeLeft().shouldBeExpiredKey("RSA", 2048, "$expiryDay")
 		coVerify(exactly = 0) { tokens.requestPin(any()) }
 
 		for (fingerprint in listOf("aa", "cc")) {

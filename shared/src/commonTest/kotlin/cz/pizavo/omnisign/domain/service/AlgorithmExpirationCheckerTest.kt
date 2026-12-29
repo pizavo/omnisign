@@ -158,10 +158,13 @@ class AlgorithmExpirationCheckerTest : FunSpec({
 	}
 	
 	test("override date on today has expired the algorithm, and one on tomorrow has not yet") {
-		val dueToday = defaultConfig.copy(expirationDateOverrides = mapOf("RIPEMD160" to "2026-03-01"))
-		checker.check(HashAlgorithm.RIPEMD160, dueToday, today) shouldBe AlgorithmStatus.EXPIRED_WARN
-		val dueTomorrow = defaultConfig.copy(expirationDateOverrides = mapOf("RIPEMD160" to "2026-03-02"))
-		checker.check(HashAlgorithm.RIPEMD160, dueTomorrow, today) shouldBe AlgorithmStatus.VALID
+		val due = dayAfterDefaultUpdate
+		val dueToday = defaultConfig.copy(expirationDateOverrides = mapOf("RIPEMD160" to due.toString()))
+		checker.check(HashAlgorithm.RIPEMD160, dueToday, due) shouldBe AlgorithmStatus.EXPIRED_WARN
+		val dueTomorrow = defaultConfig.copy(
+			expirationDateOverrides = mapOf("RIPEMD160" to (due + DatePeriod(days = 1)).toString())
+		)
+		checker.check(HashAlgorithm.RIPEMD160, dueTomorrow, due) shouldBe AlgorithmStatus.VALID
 	}
 	
 	test("an override, ahead or passed, leaves the judgement of every other algorithm as it is") {

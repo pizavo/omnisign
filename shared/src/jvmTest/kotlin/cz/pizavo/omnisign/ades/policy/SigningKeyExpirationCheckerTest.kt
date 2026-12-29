@@ -23,9 +23,12 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atStartOfDayIn
+import kotlinx.datetime.minus
+import kotlinx.datetime.plus
 import java.util.Date
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
@@ -39,6 +42,9 @@ import kotlin.time.Instant
 class SigningKeyExpirationCheckerTest : FunSpec({
 
 	val unset = AlgorithmConstraintsConfig()
+	val dates = DefaultPolicyDates()
+	val rsaExpiry = dates.expiryOf2048Bits()
+	val yearLater = rsaExpiry.plus(1, DateTimeUnit.YEAR)
 
 	/** Midnight UTC, at which [date] begins. */
 	fun startOf(date: LocalDate): Instant = date.atStartOfDayIn(TimeZone.UTC)
@@ -61,10 +67,13 @@ class SigningKeyExpirationCheckerTest : FunSpec({
 		expirationDateOverrides = mapOf(*overrides),
 	)
 
-	test("by default a 2048-bit RSA key is fine until 2027-01-01 and signs with a warning from its first moment") {
-		val expiry = LocalDate(2027, 1, 1)
+	test("by default a 2048-bit RSA key is fine until the policy's date and signs with a warning from then on") {
+		val expiries = mapOf(
+			EncryptionAlgorithm.RSA to rsaExpiry,
+			EncryptionAlgorithm.RSASSA_PSS to dates.expiryOf2048Bits("RSASSA-PSS"),
+		)
 
-		listOf(EncryptionAlgorithm.RSA, EncryptionAlgorithm.RSASSA_PSS).forEach { algorithm ->
+		expiries.forEach { (algorithm, expiry) ->
 			withClue(algorithm) {
 				judge(algorithm, 2048, startOf(expiry) - 1.milliseconds).shouldBeNull()
 				judge(algorithm, 2048, startOf(expiry)) shouldBe ExpiredSigningKey(expiry, refused = false)
@@ -74,7 +83,7 @@ class SigningKeyExpirationCheckerTest : FunSpec({
 
 	test("a key expires at the moment at which DSS stops accepting its signature") {
 		val suite = AdESPolicy().cryptographicSuite(unset).shouldNotBeNull()
-		val expiry = startOf(LocalDate(2027, 1, 1))
+		val expiry = startOf(rsaExpiry)
 
 		listOf(expiry - 1.milliseconds, expiry, expiry + 1.milliseconds).forEach { moment ->
 			withClue(moment) {
@@ -87,13 +96,12 @@ class SigningKeyExpirationCheckerTest : FunSpec({
 	}
 
 	test("a key is held to the dates of signatures, which a policy may set apart from those of timestamps") {
-		val expiry = LocalDate(2027, 1, 1)
 		val signatures = AdESPolicy().cryptographicSuite(unset, context = Context.SIGNATURE).shouldNotBeNull()
 		val policy = mockk<AdESPolicy> { every { cryptographicSuite(unset, null, Context.SIGNATURE) } returns signatures }
-		val clock = mockk<Clock> { every { now() } returns startOf(expiry) }
+		val clock = mockk<Clock> { every { now() } returns startOf(rsaExpiry) }
 
 		SigningKeyExpirationChecker(policy, clock).expiredKey(EncryptionAlgorithm.RSA, 2048, unset) shouldBe
-			ExpiredSigningKey(expiry, refused = false)
+			ExpiredSigningKey(rsaExpiry, refused = false)
 	}
 
 	test("a key whose date is before the policy's update is refused by default, and one of another size has its own") {
@@ -119,49 +127,48 @@ class SigningKeyExpirationCheckerTest : FunSpec({
 	}
 
 	test("each level means for a key what it means for validation, and the weaker two say nothing") {
-		val now = startOf(LocalDate(2028, 1, 1))
-		val expiry = LocalDate(2027, 1, 1)
+		val now = startOf(yearLater)
 
-		judge(EncryptionAlgorithm.RSA, 2048, now, atLevel(FAIL)) shouldBe ExpiredSigningKey(expiry, refused = true)
-		judge(EncryptionAlgorithm.RSA, 2048, now, atLevel(WARN)) shouldBe ExpiredSigningKey(expiry, refused = false)
+		judge(EncryptionAlgorithm.RSA, 2048, now, atLevel(FAIL)) shouldBe ExpiredSigningKey(rsaExpiry, refused = true)
+		judge(EncryptionAlgorithm.RSA, 2048, now, atLevel(WARN)) shouldBe ExpiredSigningKey(rsaExpiry, refused = false)
 		judge(EncryptionAlgorithm.RSA, 2048, now, atLevel(INFORM)).shouldBeNull()
 		judge(EncryptionAlgorithm.RSA, 2048, now, atLevel(IGNORE)).shouldBeNull()
 	}
 
 	test("the policy update date decides which of the two levels applies, and a date equal to it is no later one") {
-		val now = startOf(LocalDate(2028, 1, 1))
-
 		/** Whether a key is refused when the policy was updated on [date] and only a date up to that one is FAIL. */
-		fun refusedWhenUpdated(date: String): Boolean? = judge(
-			EncryptionAlgorithm.RSA, 2048, now,
+		fun refusedWhenUpdated(date: LocalDate): Boolean? = judge(
+			EncryptionAlgorithm.RSA, 2048, startOf(yearLater),
 			AlgorithmConstraintsConfig(
-				expirationLevel = FAIL, expirationLevelAfterUpdate = WARN, policyUpdateDate = date,
+				expirationLevel = FAIL, expirationLevelAfterUpdate = WARN, policyUpdateDate = date.toString(),
 			),
 		)?.refused
 
-		refusedWhenUpdated("2026-12-31") shouldBe false
-		refusedWhenUpdated("2027-01-01") shouldBe true
-		refusedWhenUpdated("2027-01-02") shouldBe true
+		refusedWhenUpdated(rsaExpiry.minus(1, DateTimeUnit.DAY)) shouldBe false
+		refusedWhenUpdated(rsaExpiry) shouldBe true
+		refusedWhenUpdated(rsaExpiry.plus(1, DateTimeUnit.DAY)) shouldBe true
 	}
 
 	test("the user's dates count, for one key size and for every size, and leave other keys alone") {
-		val now = startOf(LocalDate(2028, 1, 1))
+		val now = startOf(yearLater)
+		val passed = rsaExpiry.plus(6, DateTimeUnit.MONTH)
+		val ahead = yearLater.plus(1, DateTimeUnit.DAY)
 
-		judge(EncryptionAlgorithm.RSA, 2048, now, atLevel(FAIL, "RSA:1900" to "2030-12-31")).shouldBeNull()
-		judge(EncryptionAlgorithm.RSA, 4096, now, atLevel(FAIL, "RSA" to "2027-06-30")) shouldBe
-			ExpiredSigningKey(LocalDate(2027, 6, 30), refused = true)
-		judge(EncryptionAlgorithm.ECDSA, 256, now, atLevel(FAIL, "RSA" to "2027-06-30")).shouldBeNull()
+		judge(EncryptionAlgorithm.RSA, 2048, now, atLevel(FAIL, "RSA:1900" to "$ahead")).shouldBeNull()
+		judge(EncryptionAlgorithm.RSA, 4096, now, atLevel(FAIL, "RSA" to "$passed")) shouldBe
+			ExpiredSigningKey(passed, refused = true)
+		judge(EncryptionAlgorithm.ECDSA, 256, now, atLevel(FAIL, "RSA" to "$passed")).shouldBeNull()
 	}
 
 	test("the user's date for one algorithm, ahead or passed, leaves the judgement of every other key as it is") {
-		val now = startOf(LocalDate(2027, 7, 1))
+		val now = startOf(yearLater)
 		val warned = judge(EncryptionAlgorithm.RSA, 2048, now)
 		warned.shouldNotBeNull().refused shouldBe false
 
-		listOf("2027-06-30", "2040-12-31").forEach { date ->
+		listOf(yearLater.minus(1, DateTimeUnit.DAY), yearLater.plus(1, DateTimeUnit.DAY)).forEach { date ->
 			withClue(date) {
 				val own = AlgorithmConstraintsConfig(
-					expirationDateOverrides = mapOf("ECDSA:256" to date, "SHA256" to date),
+					expirationDateOverrides = mapOf("ECDSA:256" to "$date", "SHA256" to "$date"),
 				)
 
 				judge(EncryptionAlgorithm.RSA, 2048, now, own) shouldBe warned
