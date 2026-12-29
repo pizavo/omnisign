@@ -474,10 +474,7 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 	fun stamped(document: ByteArray, tsa: TestPki.Leaf, age: Int = 10, alone: Boolean = false): ByteArray =
 		LocalTestTsa.start(tsa.p12, password, genTime = { day(-age) }).use { server ->
 			val source = OnlineTSPSource(server.url).apply { setDataLoader(TimestampDataLoader()) }
-			if (!alone) return@use timestamped(document, source)
-			PAdESTimestampService(source, PdfBoxNativeObjectFactory().newArchiveTimestampService())
-				.timestampDocument(InMemoryDocument(document), PAdESTimestampParameters())
-				.openStream().use { it.readBytes() }
+			timestamped(document, source, alone)
 		}
 
 	/**
@@ -486,18 +483,21 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 	 * timestamp authority, which works with no other certificate than one for timestamps.
 	 */
 	fun stampedByAnyone(document: ByteArray, owner: TestPki.Leaf, made: Date): ByteArray =
-		timestamped(document, object : TSPSource {
-			override fun getTimeStampResponse(algorithm: DigestAlgorithm, digest: ByteArray): TimestampBinary {
-				val imprint = MessageImprint(AlgorithmIdentifier(ASN1ObjectIdentifier(algorithm.oid)), digest)
-				return TimestampBinary(tokenOf(owner, imprint, made))
-			}
-		})
+		timestamped(document, timestampsBy(owner, made))
+
+	/** Gives the timestamps of [stampedByAnyone], signed at [signedAt], for whatever digest it is asked. */
+	fun timestampsBy(owner: TestPki.Leaf, made: Date, signedAt: Date = made): TSPSource =
+		TSPSource { algorithm, digest ->
+			val imprint = MessageImprint(AlgorithmIdentifier(ASN1ObjectIdentifier(algorithm.oid)), digest)
+			TimestampBinary(tokenOf(owner, imprint, made, signedAt))
+		}
 
 	/**
-	 * The timestamp token over [imprint] that says it was made at [made], signed with the key of [owner] at that time,
-	 * since a token that was signed after the certificate of [owner] expired counts as broken.
+	 * The timestamp token over [imprint] that says it was made at [made], signed with the key of [owner] at [signedAt].
+	 * That is best the same time, since a token that was signed after the certificate of [owner] expired counts as
+	 * broken.
 	 */
-	private fun tokenOf(owner: TestPki.Leaf, imprint: MessageImprint, made: Date): ByteArray {
+	private fun tokenOf(owner: TestPki.Leaf, imprint: MessageImprint, made: Date, signedAt: Date): ByteArray {
 		val info = TSTInfo(
 			ASN1ObjectIdentifier("1.3.6.1.4.1.99999.1"), imprint, ASN1Integer(System.nanoTime()),
 			ASN1GeneralizedTime(made), null, null, null, null, null,
@@ -505,7 +505,7 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 		val hash = MessageDigest.getInstance("SHA-256").digest(owner.certificate.encoded)
 		val named = DERSet(SigningCertificateV2(ESSCertIDv2(hash)))
 		val attributes = AttributeTable(Attribute(PKCSObjectIdentifiers.id_aa_signingCertificateV2, named))
-			.add(CMSAttributes.signingTime, Time(made))
+			.add(CMSAttributes.signingTime, Time(signedAt))
 		val chain = KeyStore.getInstance("PKCS12").apply { load(owner.p12.inputStream(), password.toCharArray()) }
 			.getCertificateChain("key").map { it as X509Certificate }
 		return CMSSignedDataGenerator().apply {
@@ -521,12 +521,21 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 		}.generate(CMSProcessableByteArray(PKCSObjectIdentifiers.id_ct_TSTInfo, info.encoded), true).encoded
 	}
 
-	/** [document] with a document timestamp that [source] gives. */
-	fun timestamped(document: ByteArray, source: TSPSource): ByteArray =
-		PAdESService(lenientVerifier()).apply {
-			setPdfObjFactory(PdfBoxNativeObjectFactory())
-			setTspSource(source)
-		}.timestamp(InMemoryDocument(document), PAdESTimestampParameters()).openStream().use { it.readBytes() }
+	/** [document] with a document timestamp that [source] gives, added [alone] or not, as [stamped] tells. */
+	fun timestamped(document: ByteArray, source: TSPSource, alone: Boolean = false): ByteArray {
+		val unstamped = InMemoryDocument(document)
+		val parameters = PAdESTimestampParameters()
+		val stamped = if (alone) {
+			PAdESTimestampService(source, PdfBoxNativeObjectFactory().newArchiveTimestampService())
+				.timestampDocument(unstamped, parameters)
+		} else {
+			PAdESService(lenientVerifier()).apply {
+				setPdfObjFactory(PdfBoxNativeObjectFactory())
+				setTspSource(source)
+			}.timestamp(unstamped, parameters)
+		}
+		return stamped.openStream().use { it.readBytes() }
+	}
 
 	/** A trust store that holds [trusted], each as the given type. */
 	private suspend fun storeOf(trusted: Array<out Pair<TestPki.Leaf, TrustedCertificateType>>): FileTrustStore {

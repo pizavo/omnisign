@@ -64,6 +64,12 @@ class LimitedKeyConverter(
 		private val MODULUS_PROPERTIES =
 			listOf("org.bouncycastle.rsa.max_size", "org.bouncycastle.dsa.max_size", "org.bouncycastle.dh.max_size")
 
+		/**
+		 * The system property that has BouncyCastle, from 1.87 on, read a timestamp whose server signed it at another
+		 * time than the one it states.
+		 */
+		private const val SIGNING_TIME_PROPERTY = "org.bouncycastle.tsp.allow_inconsistent_signing_time"
+
 		/** The names of the algorithms whose keys are limited, and what makes a key of each too costly. */
 		private val LIMITS: Map<ASN1ObjectIdentifier, Pair<String, (SubjectPublicKeyInfo) -> Boolean>> = buildMap {
 			listOf(
@@ -86,10 +92,16 @@ class LimitedKeyConverter(
 		 * This tells it the most bits a modulus may have, for the keys it reads outside a document operation, unless
 		 * whoever runs the app has set a limit. And it does what [install] does while nothing uses a provider yet, so
 		 * that nothing has to be exchanged later (see [installLimitedProvider]).
+		 *
+		 * It also has BouncyCastle go on reading timestamps in which the server wrote a signing time more than a minute
+		 * away from the time of the timestamp, unless whoever runs the app decided otherwise. From 1.87 on it refuses
+		 * them, and a document that holds one would lose it. Both times are the server's own, under its signature, and
+		 * DSS goes by the time of the timestamp alone.
 		 */
 		fun installAtStart() {
-			MODULUS_PROPERTIES.filter { System.getProperty(it) == null }
-				.forEach { System.setProperty(it, MAX_MODULUS_BITS.toString()) }
+			val settings = MODULUS_PROPERTIES.associateWith { "$MAX_MODULUS_BITS" } + (SIGNING_TIME_PROPERTY to "true")
+			settings.filterKeys { System.getProperty(it) == null }
+				.forEach { (name, value) -> System.setProperty(name, value) }
 			install()
 		}
 

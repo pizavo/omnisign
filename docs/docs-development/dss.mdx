@@ -827,7 +827,8 @@ one, which reads certificates through the `WorkCheckingCertificateFactory`, and 
 BouncyCastle and Java. Each app calls `LimitedKeyConverter.installAtStart()` at the top of its `main`,
 before anything touches DSS, PDFBox or a token: an exchange of the provider later would leave Java
 without one for a moment. That call also sets size limits for the keys read outside an operation, such
-as those of a trusted list.
+as those of a trusted list, and has BouncyCastle go on reading timestamps whose server wrote a signing
+time into them that is more than a minute away from the time they state, which it refuses from 1.87 on.
 
 That provider also reads the parameters of RSASSA-PSS signatures through `LimitedPssParameters`, which
 refuses a salt of more than 1024 bytes. BouncyCastle would make room for two salts of the length the
