@@ -572,7 +572,7 @@ omnisign config set [options]
 | `--proxy-bypass <host>`                        | Host reached without the proxy. Repeatable; replaces the stored list              |
 | `--clear-encryption-algorithm`                 | Remove the default encryption algorithm, so the signing key's is used             |
 | `--clear-timestamp`                            | Remove the entire default timestamp server configuration                          |
-| `--clear-algo-constraints`                     | Remove both expiration levels, every date override and the policy update date     |
+| `--clear-algo-constraints`                     | Remove both expiration levels and every date override                             |
 | `--clear-algo-expiry-overrides`                | Remove every per-algorithm expiration date override                               |
 | `--remove-algo-expiry-override <ALG[:SIZE]>`   | Remove one expiration date override, named as `config show` lists it. Repeatable. |
 | `--clear-proxy`                                | Remove the proxy                                                                  |
@@ -651,7 +651,7 @@ And the following `--clear-*` flags to explicitly unset individual fields:
 | `--clear-signature-level`       | Fall back to the global signature level                     |
 | `--clear-timestamp`             | Remove the entire timestamp server config from this profile |
 | `--clear-validation-policy`     | Fall back to the global validation policy and policy file   |
-| `--clear-algo-constraints`      | Fall back to the global algorithm settings and update date  |
+| `--clear-algo-constraints`      | Fall back to the global algorithm levels and dates          |
 | `--clear-algo-expiry-overrides` | Remove all per-algorithm expiration date overrides          |
 
 A clear flag given with an option that sets what it removes, such as `--clear-timestamp` with

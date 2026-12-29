@@ -10,6 +10,7 @@ import cz.pizavo.omnisign.data.serializer.decodeDocument
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
+import cz.pizavo.omnisign.domain.model.config.withoutPolicyUpdateDates
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
@@ -71,6 +72,9 @@ import kotlin.io.path.setPosixFilePermissions
  * that a read answers with, so an export does not hold it, but a save keeps it in the file for as
  * long as the block it belongs to is there ([withUnknownSettingsOf]): an older version used beside a
  * newer one, or for a while in its place, does not cost the user its settings.
+ *
+ * A policy update date that an earlier version stored with the algorithm settings is not part of that
+ * configuration either ([withoutPolicyUpdateDates]), and a save does not keep it, as this version knows it.
  *
  * That refusal does not make the fallback of [getCurrentConfig] safe to build a change on. A file
  * may be out of reach for a moment only, as while another program holds it or while the network
@@ -220,8 +224,9 @@ class FileConfigRepository(
     /** The configuration the file holds now. The exception for a file that does not decode repeats nothing of it. */
     private fun decodeFile(): AppConfig = decode(configPath.readConfigText())
 
-    /** The configuration [text], the text of the configuration file, holds. */
-    private fun decode(text: String): AppConfig = json.decodeDocument(AppConfig.serializer(), text)
+    /** The configuration [text], the text of the configuration file, holds, without any policy update date. */
+    private fun decode(text: String): AppConfig =
+        json.decodeDocument(AppConfig.serializer(), text).withoutPolicyUpdateDates()
 
     /**
      * What a save of [config] writes over the file: its settings, and those of the file that this

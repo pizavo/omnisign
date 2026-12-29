@@ -164,6 +164,22 @@ class AlgorithmExpirationCheckerTest : FunSpec({
 		checker.check(HashAlgorithm.RIPEMD160, dueTomorrow, today) shouldBe AlgorithmStatus.VALID
 	}
 	
+	test("an override, ahead or passed, leaves the judgement of every other algorithm as it is") {
+		val passed = dayAfterDefaultUpdate.toString()
+		val base = defaultConfig.copy(expirationDateOverrides = mapOf("WHIRLPOOL" to passed))
+		val later = dayAfterDefaultUpdate + DatePeriod(days = 30)
+		checker.check(HashAlgorithm.WHIRLPOOL, base, later) shouldBe AlgorithmStatus.EXPIRED_WARN
+
+		for (date in listOf(later.toString(), "2050-01-01")) {
+			val own = base.copy(expirationDateOverrides = base.expirationDateOverrides + ("SHA384" to date))
+			HashAlgorithm.entries.filterNot { it == HashAlgorithm.SHA384 }.forEach { algorithm ->
+				withClue("$algorithm beside an override for $date") {
+					checker.check(algorithm, own, later) shouldBe checker.check(algorithm, base, later)
+				}
+			}
+		}
+	}
+
 	test("override date in past before updateDate yields EXPIRED_FAIL") {
 		val config = defaultConfig.copy(expirationDateOverrides = mapOf("RIPEMD160" to "2010-01-01"))
 		checker.check(HashAlgorithm.RIPEMD160, config, today) shouldBe

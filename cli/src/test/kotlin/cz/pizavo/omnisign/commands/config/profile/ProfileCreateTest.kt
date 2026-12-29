@@ -7,6 +7,7 @@ import cz.pizavo.omnisign.Omnisign
 import cz.pizavo.omnisign.cli.PROFILE_TIMESTAMP_SERVER_NOTE
 import cz.pizavo.omnisign.cli.PROFILE_TIMESTAMP_USERNAME_NOTE
 import cz.pizavo.omnisign.cli.withRelativeFile
+import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
@@ -23,10 +24,13 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.domain.usecase.ManageProfileUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.koin.KoinExtension
 import io.kotest.koin.KoinLifecycleMode
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.mockk.clearMocks
@@ -407,6 +411,22 @@ class ProfileCreateTest : FunSpec({
 		constraints?.expirationLevel shouldBe AlgorithmConstraintLevel.WARN
 		constraints?.expirationLevelAfterUpdate shouldBe AlgorithmConstraintLevel.FAIL
 		constraints?.expirationDateOverrides shouldBe mapOf("RIPEMD160" to "2030-01-01")
+	}
+
+	test("writes no policy update date, whichever algorithm option is given") {
+		val options = listOf(
+			listOf("--algo-expiration-level", "WARN"),
+			listOf("--algo-expiration-level-after-update", "FAIL"),
+			listOf("--algo-expiry-override", "RIPEMD160=2030-01-01"),
+		)
+		for (args in options) {
+			withClue(args) {
+				val constraints = createProfile("qualified", *args.toTypedArray()).validation?.algorithmConstraints
+
+				constraints.shouldNotBeNull() shouldNotBe AlgorithmConstraintsConfig()
+				constraints.policyUpdateDate shouldBe null
+			}
+		}
 	}
 
 	test("refuses an expiry override whose date is not in the form YYYY-MM-DD, and creates nothing") {

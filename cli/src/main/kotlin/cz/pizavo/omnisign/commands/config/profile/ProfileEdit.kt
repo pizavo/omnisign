@@ -37,11 +37,8 @@ import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.domain.usecase.ManageProfileUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
 import kotlinx.coroutines.runBlocking
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.todayIn
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
-import kotlin.time.Clock
 
 /**
  * CLI subcommand for editing an existing named profile.
@@ -142,8 +139,8 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 	).enum<AlgorithmConstraintLevel>()
 	private val clearAlgoConstraints by option(
 		"--clear-algo-constraints",
-		help = "Remove all algorithm constraint overrides and the policy update date from this profile " +
-				"(fall back to global)"
+		help = "Remove both algorithm expiration levels and every per-algorithm expiration date override from " +
+				"this profile (fall back to global)"
 	).flag(default = false)
 	private val algoExpiryOverride by option(
 		"--algo-expiry-override",
@@ -336,9 +333,9 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 	 * Resolve the patched validation config field. [policy], the policy the options select, sets the
 	 * policy type and [validationPolicyFile] the profile's custom policy file, while
 	 * [clearValidationPolicy] unsets both, so the profile inherits the global policy again. The
-	 * algorithm constraint options are merged onto the existing value, which is re-stamped only when one
-	 * of them is given. Everything else in the profile's validation section, such as its trusted lists,
-	 * is kept, and a section left with nothing set is dropped.
+	 * algorithm constraint options are merged onto the existing value. Everything else in the profile's
+	 * validation section, such as its trusted lists, is kept, and a section left with nothing set is
+	 * dropped.
 	 */
 	private fun patchValidation(existing: ProfileConfig, policy: ValidationPolicyType?): ValidationConfig? {
 		val changesAlgoConstraints = algoExpirationLevel != null ||
@@ -362,26 +359,18 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 	/**
 	 * Resolve the patched [AlgorithmConstraintsConfig] — reset when [clearAlgoConstraints] is set, otherwise
 	 * the provided options merged onto the existing value: [clearAlgoExpiryOverrides] takes every stored
-	 * override away before [algoExpiryOverride] adds its own. The result is stamped with today's date
-	 * ([AlgorithmConstraintsConfig.stampedToday]) when a level or an override is given, or a stored override
-	 * was removed; clearing overrides the profile does not have changes nothing and leaves the date alone.
-	 * The reset leaves the policy update date unset too, so the profile takes it from the global
-	 * configuration with the rest of its algorithm settings: a stamp of its own would outrank the global date
-	 * and change which expired algorithms count as expired after the update.
+	 * override away before [algoExpiryOverride] adds its own.
 	 */
 	private fun patchAlgorithmConstraints(base: ValidationConfig): AlgorithmConstraintsConfig {
 		if (clearAlgoConstraints) return AlgorithmConstraintsConfig()
 		val existing = base.algorithmConstraints
 		val kept = if (clearAlgoExpiryOverrides) emptyMap() else existing.expirationDateOverrides
-		val patched = existing.copy(
+		return existing.copy(
 			expirationLevel = algoExpirationLevel ?: existing.expirationLevel,
 			expirationLevelAfterUpdate = algoExpirationLevelAfterUpdate
 				?: existing.expirationLevelAfterUpdate,
 			expirationDateOverrides = kept + algoExpiryOverride.toMap()
 		)
-		val changed = algoExpirationLevel != null || algoExpirationLevelAfterUpdate != null ||
-				algoExpiryOverride.isNotEmpty() || kept.size < existing.expirationDateOverrides.size
-		return if (changed) patched.stampedToday(Clock.System.todayIn(TimeZone.currentSystemDefault())) else patched
 	}
 	
 	/**

@@ -97,7 +97,7 @@ and the following `--clear-*` flags to unset individual fields:
 | `--clear-signature-level`       | Fall back to the global signature level                     |
 | `--clear-timestamp`             | Remove the entire timestamp server config from this profile |
 | `--clear-validation-policy`     | Fall back to the global validation policy and policy file   |
-| `--clear-algo-constraints`      | Fall back to the global algorithm settings and update date  |
+| `--clear-algo-constraints`      | Fall back to the global algorithm levels and dates          |
 | `--clear-algo-expiry-overrides` | Remove all per-algorithm expiration date overrides          |
 
 A clear flag given with an option that sets what it removes, such as `--clear-timestamp` with
@@ -105,7 +105,7 @@ A clear flag given with an option that sets what it removes, such as `--clear-ti
 anything is saved: give only one of the two. One pair works together:
 `--clear-algo-expiry-overrides` with `--algo-expiry-override` replaces every stored override with the
 new ones, as it does for the global overrides in `config set`. Clearing overrides the profile does not
-have changes nothing, the algorithm settings' update date included.
+have changes nothing.
 
 A profile overrides only the settings it sets. A validation setting it leaves out, such as the
 validation policy, revocation checking or the EU LOTL, follows the global configuration, even when

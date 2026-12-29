@@ -57,7 +57,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.*
 import kotlinx.coroutines.withContext
-import kotlinx.datetime.LocalDate
 import kotlin.coroutines.CoroutineContext
 import kotlin.io.path.Path
 import kotlin.io.path.absolutePathString
@@ -504,13 +503,12 @@ class SettingsViewModelTest : FunSpec({
         }
     }
 
-    test("save applies the dialog to the configuration as it is saved, keeping the expiry overrides the CLI set and stamping a level change") {
+    test("save applies the dialog to the configuration as it is saved, keeping the expiry overrides the CLI set") {
         runTest(testDispatcher) {
             val editedMeanwhile = baseConfig.copy(
                 global = baseGlobal.copy(
                     validation = ValidationConfig(
                         algorithmConstraints = AlgorithmConstraintsConfig(
-                            policyUpdateDate = "2026-11-12",
                             expirationDateOverrides = mapOf("RIPEMD160" to "2030-01-01"),
                         ),
                     ),
@@ -525,7 +523,6 @@ class SettingsViewModelTest : FunSpec({
                 setGlobalConfig,
                 credentialStore = credentialStore,
                 ioDispatcher = testDispatcher,
-                today = { LocalDate(2026, 11, 14) },
             )
             vm.load()
             advanceUntilIdle()
@@ -537,7 +534,7 @@ class SettingsViewModelTest : FunSpec({
             val constraints = saved.captured.global.validation.algorithmConstraints
             constraints.expirationDateOverrides shouldBe mapOf("RIPEMD160" to "2030-01-01")
             constraints.expirationLevel shouldBe AlgorithmConstraintLevel.WARN
-            constraints.policyUpdateDate shouldBe "2026-11-14"
+            constraints.policyUpdateDate shouldBe null
         }
     }
 

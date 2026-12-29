@@ -33,11 +33,8 @@ import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.domain.usecase.ManageProfileUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
 import kotlinx.coroutines.runBlocking
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.todayIn
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
-import kotlin.time.Clock
 
 /**
  * CLI subcommand for creating or updating a named profile.
@@ -185,16 +182,14 @@ class ProfileCreate : CliktCommand(name = "create"), KoinComponent {
 		val hasAlgoConstraints = algoExpirationLevel != null ||
 				algoExpirationLevelAfterUpdate != null || algoExpiryOverride.isNotEmpty()
 		if (policy == null && !hasAlgoConstraints) return null
-		val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
-		val base = AlgorithmConstraintsConfig()
 		return ValidationConfig(
 			policyType = policy,
 			customPolicyPath = validationPolicyFile?.toStoredPath(),
-			algorithmConstraints = if (hasAlgoConstraints) base.copy(
+			algorithmConstraints = AlgorithmConstraintsConfig(
 				expirationLevel = algoExpirationLevel,
 				expirationLevelAfterUpdate = algoExpirationLevelAfterUpdate,
 				expirationDateOverrides = algoExpiryOverride.toMap()
-			).stampedToday(today) else base
+			)
 		)
 	}
 	

@@ -39,10 +39,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.todayIn
 import org.koin.dsl.module
-import kotlin.time.Clock
 
 /**
  * Behavioral tests for the [ProfileEdit] command's patch semantics: a supplied option replaces one
@@ -69,10 +66,8 @@ import kotlin.time.Clock
  * The custom validation policy is saved only with a policy file to validate against: the one given
  * as `--validation-policy-file` and stored absolute, the profile's own, or the global configuration's.
  *
- * The algorithm settings' policy update date is the date the expiration levels are judged against, and a
- * profile's own date outranks the global one. An edit that leaves the algorithm settings alone, or clears
- * expiry overrides the profile does not have, keeps it, and `--clear-algo-constraints` removes it with them,
- * so that the profile falls back to the global date.
+ * No edit of the algorithm settings writes a policy update date, by which the expiration levels are judged:
+ * the validation policy has its own.
  */
 class ProfileEditTest : FunSpec({
 
@@ -136,9 +131,6 @@ class ProfileEditTest : FunSpec({
 		result.statusCode shouldBe 0
 		return updated.captured
 	}
-
-	/** Today's date as the command stamps it, in the form the configuration stores. */
-	fun today(): String = Clock.System.todayIn(TimeZone.currentSystemDefault()).toString()
 
 	test("refuses an edit that changes nothing") {
 		val result = Omnisign().test(listOf("config", "profile", "edit", "qualified"))
@@ -723,16 +715,14 @@ class ProfileEditTest : FunSpec({
 			algorithmConstraints = AlgorithmConstraintsConfig(
 				expirationLevel = AlgorithmConstraintLevel.WARN,
 				expirationDateOverrides = mapOf("SHA1" to "2028-01-01"),
-				policyUpdateDate = today(),
 			),
 		)
 	}
 
-	test("changes the algorithm setting named, or removes the expiry overrides, and stamps today's date") {
+	test("changes the algorithm setting named, or removes the expiry overrides, and writes no policy update date") {
 		val stored = AlgorithmConstraintsConfig(
 			expirationLevel = AlgorithmConstraintLevel.WARN,
 			expirationLevelAfterUpdate = AlgorithmConstraintLevel.INFORM,
-			policyUpdateDate = "2026-03-01",
 			expirationDateOverrides = mapOf("RIPEMD160" to "2030-01-01"),
 		)
 		val edits = mapOf(
@@ -750,16 +740,15 @@ class ProfileEditTest : FunSpec({
 
 			val updated = editProfile(*edit.toTypedArray(), base = base)
 
-			updated.validation?.algorithmConstraints shouldBe expected.copy(policyUpdateDate = today())
+			updated.validation?.algorithmConstraints shouldBe expected
 		}
 	}
 
-	test("changes neither the date nor anything else when there is no expiry override to clear") {
+	test("changes nothing when there is no expiry override to clear") {
 		val base = existing.copy(
 			validation = existing.validation?.copy(
 				algorithmConstraints = AlgorithmConstraintsConfig(
 					expirationLevel = AlgorithmConstraintLevel.WARN,
-					policyUpdateDate = "2026-03-01",
 				),
 			),
 		)
@@ -778,12 +767,11 @@ class ProfileEditTest : FunSpec({
 		constraints.expirationDateOverrides shouldBe emptyMap()
 	}
 
-	test("leaves the policy update date to the global configuration when the constraints are reset") {
+	test("removes the levels and the expiry overrides together when the constraints are reset") {
 		val base = existing.copy(
 			validation = existing.validation?.copy(
 				algorithmConstraints = AlgorithmConstraintsConfig(
 					expirationLevelAfterUpdate = AlgorithmConstraintLevel.WARN,
-					policyUpdateDate = "2026-03-01",
 					expirationDateOverrides = mapOf("RIPEMD160" to "2026-06-01"),
 				),
 			),
@@ -799,7 +787,6 @@ class ProfileEditTest : FunSpec({
 			validation = ValidationConfig(
 				algorithmConstraints = AlgorithmConstraintsConfig(
 					expirationLevel = AlgorithmConstraintLevel.FAIL,
-					policyUpdateDate = "2026-03-01",
 				),
 			),
 		)
@@ -807,18 +794,6 @@ class ProfileEditTest : FunSpec({
 		val updated = editProfile("--clear-algo-constraints", base = base)
 
 		updated.validation shouldBe null
-	}
-
-	test("keeps the policy update date when only the validation policy changes") {
-		val base = existing.copy(
-			validation = existing.validation?.copy(
-				algorithmConstraints = AlgorithmConstraintsConfig(policyUpdateDate = "2026-03-01"),
-			),
-		)
-
-		val updated = editProfile("--validation-policy", "DEFAULT_ETSI", base = base)
-
-		updated.validation?.algorithmConstraints?.policyUpdateDate shouldBe "2026-03-01"
 	}
 
 	test("keeps the existing policy type when only a constraint level changes") {

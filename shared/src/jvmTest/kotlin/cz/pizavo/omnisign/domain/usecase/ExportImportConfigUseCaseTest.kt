@@ -4,6 +4,8 @@ import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.data.repository.FileConfigRepository
 import cz.pizavo.omnisign.data.serializer.JsonConfigSerializer
+import cz.pizavo.omnisign.data.serializer.XmlConfigSerializer
+import cz.pizavo.omnisign.data.serializer.YamlConfigSerializer
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.AppConfig
@@ -61,7 +63,8 @@ import kotlin.time.Instant
  * Verifies [ExportImportConfigUseCase] delegation to [ConfigSerializerRegistry],
  * merge logic, and error propagation, and that an import is refused, with nothing saved, when a
  * default or override it carries is among the algorithms the same layer disables, or when it holds an
- * algorithm constraint date that is not in the form `YYYY-MM-DD`. An import that adds a
+ * expiration date override that is not in the form `YYYY-MM-DD`. A policy update date is left out of every
+ * import, whatever it holds and whichever format it comes in. An import that adds a
  * profile drops every trust scope no profile owns before it saves, one that drops a profile drops its
  * scope once it has saved, returning the error when it cannot, and one that keeps the stored profiles
  * leaves the trust store alone. An
@@ -438,6 +441,13 @@ class ExportImportConfigUseCaseTest : FunSpec({
 		coVerify(exactly = 0) { repository.saveConfig(any()) }
 	}
 
+	/** A use case over [repository] that reads every format the product does. */
+	fun importing(repository: ConfigRepository) = ExportImportConfigUseCase(
+		repository,
+		ConfigSerializerRegistry(listOf(jsonSerializer, YamlConfigSerializer(), XmlConfigSerializer())),
+		trustStore,
+	)
+
 	/** Validation settings whose algorithm constraints hold [updateDate] and [overrides]. */
 	fun datedValidation(updateDate: String? = null, overrides: Map<String, String> = emptyMap()) =
 		ValidationConfig(
@@ -467,7 +477,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 		coEvery { repository.loadConfig() } returns baseConfig.right()
 		coEvery { repository.saveConfig(any()) } returns Unit.right()
 		val global = GlobalConfig(
-			validation = datedValidation("2026-02-01", mapOf("SHA1" to "2030-12-31", "RSA:1900" to "2031-01-01")),
+			validation = datedValidation(overrides = mapOf("SHA1" to "2030-12-31", "RSA:1900" to "2031-01-01")),
 		)
 		val serialized = jsonSerializer.serializeGlobal(global).shouldBeRight()
 
@@ -477,19 +487,40 @@ class ExportImportConfigUseCaseTest : FunSpec({
 		coVerify(exactly = 1) { repository.saveConfig(baseConfig.copy(global = global)) }
 	}
 
-	test("importApp refuses a global update date not in the form YYYY-MM-DD, and saves nothing") {
-		val repository: ConfigRepository = mockk()
-		coEvery { repository.getCurrentConfig() } returns baseConfig
-		coEvery { repository.saveConfig(any()) } returns Unit.right()
-		val config = AppConfig(global = GlobalConfig(validation = datedValidation(updateDate = "1.2.2026")))
-		val serialized = jsonSerializer.serializeApp(config).shouldBeRight()
+	test("every import leaves out the policy update date, one that is no date included, and keeps the rest") {
+		val overrides = mapOf("RSA:1900" to "2030-12-31")
+		for (format in ConfigFormat.entries) {
+			for (date in listOf("2026-11-12", "1.2.2026")) {
+				withClue("$date in $format") {
+					val repository: ConfigRepository = mockk()
+					val saved = mutableListOf<AppConfig>()
+					coEvery { repository.getCurrentConfig() } returns AppConfig()
+					coEvery { repository.loadConfig() } returns AppConfig().right()
+					coEvery { repository.saveConfig(capture(saved)) } returns Unit.right()
+					val dated = datedValidation(date, overrides)
+					val source: ConfigRepository = mockk()
+					coEvery { source.loadConfig() } returns AppConfig(
+						global = GlobalConfig(validation = dated),
+						profiles = mapOf("p1" to ProfileConfig(name = "p1", validation = dated)),
+					).right()
+					val exporting = importing(source)
+					val useCase = importing(repository)
 
-		val error = ExportImportConfigUseCase(repository, registry, trustStore)
-			.importApp(serialized, ConfigFormat.JSON).shouldBeLeft()
+					useCase.importApp(exporting.exportApp(format).shouldBeRight(), format).shouldBeRight()
+					useCase.importGlobal(exporting.exportGlobal(format).shouldBeRight(), format).shouldBeRight()
+					useCase.importProfile(exporting.exportProfile("p1", format).shouldBeRight(), format).shouldBeRight()
 
-		error.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>().text shouldBe
-			LocalizableText.of(MessageKey.CONFIG_ALGORITHM_DATE_INVALID, "policyUpdateDate", "1.2.2026")
-		coVerify(exactly = 0) { repository.saveConfig(any()) }
+					val undated = datedValidation(overrides = overrides)
+					val global = GlobalConfig(validation = undated)
+					val profiles = mapOf("p1" to ProfileConfig(name = "p1", validation = undated))
+					saved shouldBe listOf(
+						AppConfig(global = global, profiles = profiles),
+						AppConfig(global = global),
+						AppConfig(profiles = profiles),
+					)
+				}
+			}
+		}
 	}
 
 	test("importApp refuses a profile's override date not in the form YYYY-MM-DD, and saves nothing") {

@@ -13,7 +13,6 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
-import kotlinx.datetime.LocalDate
 import kotlin.time.Instant
 
 /**
@@ -109,7 +108,7 @@ class TrustedCertificateEditStateTest : FunSpec({
                 customTrustedLists = listOf(CustomTrustedListConfig(name = "tl", source = "https://x/tl.xml")),
             )
 
-            val config = state.appliedTo(GlobalConfig(), LocalDate(2026, 11, 14))
+            val config = state.appliedTo(GlobalConfig())
 
             config.validation.trustedCertificates.shouldBeEmpty()
             config.validation.customTrustedLists shouldHaveSize 1

@@ -11,7 +11,6 @@ import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.ui.platform.isBlankOrAbsoluteFilePath
-import kotlinx.datetime.LocalDate
 
 /**
  * Mutable-friendly UI state for the global configuration edit dialog.
@@ -416,12 +415,10 @@ data class GlobalConfigEditState(
 	 * and return the result.
 	 *
 	 * Everything the dialog does not show is kept from [base], so a save does not erase what the
-	 * CLI or an import set there: the algorithm expiration date overrides, the policy update date
-	 * and the trusted certificate references. A save that changes either algorithm expiration
-	 * level, compared with what [base] resolves to, stamps the policy update date with [today], as
-	 * [AlgorithmConstraintsConfig.stampedToday] asks of every constraint change. A level the dialog
-	 * shows as [base] resolves it is saved as [base] holds it, so one [base] leaves unset stays
-	 * unset, and a custom validation policy keeps its own level until the dialog changes it.
+	 * CLI or an import set there: the algorithm expiration date overrides and the trusted certificate
+	 * references. An algorithm expiration level the dialog shows as [base] resolves it is saved as
+	 * [base] holds it, so one [base] leaves unset stays unset, and a custom validation policy keeps its
+	 * own level until the dialog changes it.
 	 *
 	 * A default signature level the two timestamp checkboxes cannot express, B-T, is kept the same
 	 * way: it shows as the signature timestamp ticked, as B-LT does, and is kept unless the boxes are
@@ -435,7 +432,7 @@ data class GlobalConfigEditState(
 	 * The [timestampPassword] is intentionally **not** included in the returned config
 	 * because passwords are persisted separately through the OS credential store.
 	 */
-	fun appliedTo(base: GlobalConfig, today: LocalDate): GlobalConfig {
+	fun appliedTo(base: GlobalConfig): GlobalConfig {
 		val constraints = base.validation.algorithmConstraints
 		val unset = AlgorithmConstraintsConfig.DEFAULT
 		val levelChanged = algoExpirationLevel != (constraints.expirationLevel ?: unset.expirationLevel)
@@ -470,7 +467,7 @@ data class GlobalConfigEditState(
 					} else {
 						constraints.expirationLevelAfterUpdate
 					},
-				).let { if (levelChanged || levelAfterUpdateChanged) it.stampedToday(today) else it },
+				),
 			),
 			customPkcs11Libraries = customPkcs11Libraries,
 			pkcs11ProbeTimeoutSeconds = (pkcs11ProbeTimeout.toLongOrNull() ?: DEFAULTS.pkcs11ProbeTimeoutSeconds)

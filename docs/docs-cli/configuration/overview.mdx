@@ -190,7 +190,7 @@ These flags remove a setting again, as the `--clear-*` flags of
 |----------------------------------------------|---------------------------------------------------|
 | `--clear-encryption-algorithm`               | Leave the encryption algorithm to the signing key |
 | `--clear-timestamp`                          | Remove the default timestamp server               |
-| `--clear-algo-constraints`                   | Remove levels, date overrides and the update date |
+| `--clear-algo-constraints`                   | Remove both levels and every date override        |
 | `--clear-algo-expiry-overrides`              | Remove every expiration date override             |
 | `--remove-algo-expiry-override <ALG[:SIZE]>` | Remove one expiration date override (repeatable)  |
 | `--clear-proxy`                              | Remove the proxy                                  |
@@ -198,9 +198,7 @@ These flags remove a setting again, as the `--clear-*` flags of
 
 `--remove-algo-expiry-override` names an override as `config show` lists it, such as `RIPEMD160` or
 `RSA:1900`; for one that is not set it changes nothing and says so. After `--clear-algo-constraints`
-the validation policy's own levels and dates apply, with the built-in policy update date. Removing an
-override stamps the update date with today's, as setting one does, and a flag that removes nothing
-leaves the date alone.
+the validation policy's own levels and dates apply.
 
 A flag given with an option that sets what it removes, such as `--clear-timestamp` with
 `--timestamp-url`, stops the command with status 1 before a password is asked for or stored and before
@@ -235,8 +233,8 @@ The policy file's own expiration severities apply until `--algo-expiration-level
 `--algo-expiration-level-after-update` sets one, in the configuration or in a profile. A severity
 set there replaces the file's, and one left unset keeps it. A policy file can give timestamps,
 revocation data, evidence records and certificates a `Cryptographic` section with expiration dates of
-their own: a severity, the policy update date and each
-[expiration date override](#expiration-date-overrides) set here apply in every such section too.
+their own: a severity and each [expiration date override](#expiration-date-overrides) set here apply in
+every such section too.
 
 Documents are checked against PDF/A only when the policy file asks for it, with
 `AcceptablePDFAProfiles` or `PDFACompliant` in its `PDFAConstraints`. The default policy does not.
@@ -286,6 +284,12 @@ say nothing. With the default settings a 2048-bit RSA key signs with a warning f
 1024-bit one is refused. The key on a token that lists its certificates without a PIN is judged before
 the PIN is asked for. This check goes by the dates of the default policy with your overrides, and does
 not read the file `--validation-policy-file` names.
+
+The policy update date is the day on which the dates in the validation policy were last updated, and
+the policy itself names it. No setting moves it, and an override for one algorithm changes nothing for
+another. Earlier versions of OmniSign replaced it with the current day at every change of these
+settings. A date they stored, or one in a configuration you import, is ignored, and the next change of
+the configuration removes it from the file.
 
 A key the policy does not list has no date to expire on, but validators do not accept its signature. The
 default policy lists neither Ed25519 nor Ed448 keys, so `sign` warns when it signs with one. It does not

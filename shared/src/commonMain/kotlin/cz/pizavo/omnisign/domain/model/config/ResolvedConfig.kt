@@ -292,7 +292,7 @@ data class ResolvedConfig(
 		 * check reads such a severity as the one in [AlgorithmConstraintsConfig.DEFAULT].
 		 *
 		 * [AlgorithmConstraintsConfig.policyUpdateDate] is taken from the highest layer that sets
-		 * one, even when a lower layer was stamped more recently.
+		 * one, even when a lower layer sets a later one.
 		 *
 		 * [AlgorithmConstraintsConfig.expirationDateOverrides] is merged additively — global
 		 * entries are the base, profile entries override them, operation entries override those.

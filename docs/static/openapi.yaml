@@ -2844,7 +2844,7 @@ components:
             - type: 'null'
         policyUpdateDate:
           type: [string, 'null']
-          description: ISO-8601 date, e.g. `2026-02-01`.
+          description: ISO-8601 date the server's operator sets in place of the day on which the validation policy's dates were last updated, e.g. `2026-02-01`. `expirationLevel` judges an algorithm that expired on that date or before it, `expirationLevelAfterUpdate` one that expired later. Null inherits from the layer below, and where no layer sets it the date the validation policy names applies.
         expirationDateOverrides:
           type: object
           description: Algorithm name, or `NAME:KEY_SIZE` for one key-size entry of an algorithm the validation policy dates by key size (such as `RSA:1900`), to an ISO-8601 expiration date. A bare name of such an algorithm only moves its dates earlier.

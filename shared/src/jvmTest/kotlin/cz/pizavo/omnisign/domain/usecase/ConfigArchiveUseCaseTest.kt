@@ -6,6 +6,7 @@ import cz.pizavo.omnisign.data.serializer.JsonConfigSerializer
 import cz.pizavo.omnisign.data.serializer.XmlConfigSerializer
 import cz.pizavo.omnisign.data.serializer.YamlConfigSerializer
 import cz.pizavo.omnisign.data.trust.FileTrustStore
+import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
@@ -90,6 +91,9 @@ import kotlin.io.path.writeBytes
  * so an import that fails before then removes none, and one that cannot find, list or remove them fails
  * with the store's error and keeps them beside the restored ones. A full export lists the certificates
  * of a profile kept under another key than its name under both, so that importing it keeps them.
+ *
+ * A policy update date among the algorithm settings of an archive is left out, whichever kind of archive
+ * brings it.
  *
  * A timestamp server password that an archive names by the username alone, as those of earlier versions do,
  * is named for its server once imported, whichever kind of archive brings it, unless the configuration it is
@@ -190,6 +194,35 @@ class ConfigArchiveUseCaseTest : FunSpec({
 		destRepo.getCurrentConfig().profiles.shouldContainKey("p1")
 		destStore.list(TrustScope.Profile("p1")).shouldBeRight().single().type shouldBe TrustedCertificateType.TSA
 		destStore.list(TrustScope.Global).shouldBeRight().shouldBeEmpty()
+	}
+
+	test("every archive import leaves out the policy update date and keeps the other algorithm settings") {
+		val constraints = AlgorithmConstraintsConfig(expirationDateOverrides = mapOf("RSA:1900" to "2030-12-31"))
+		val dated = ValidationConfig(algorithmConstraints = constraints.copy(policyUpdateDate = "2026-11-12"))
+		val source = archiveUseCase(
+			inMemoryRepo(
+				AppConfig(
+					global = GlobalConfig(validation = dated),
+					profiles = mapOf("p1" to ProfileConfig(name = "p1", validation = dated)),
+				)
+			),
+			newStore(),
+		)
+		val appRepo = inMemoryRepo(AppConfig())
+		val globalRepo = inMemoryRepo(AppConfig())
+		val profileRepo = inMemoryRepo(AppConfig())
+
+		archiveUseCase(appRepo, newStore())
+			.importApp(source.exportApp(ConfigFormat.JSON).shouldBeRight()).shouldBeRight()
+		archiveUseCase(globalRepo, newStore())
+			.importGlobal(source.exportGlobal(ConfigFormat.YAML).shouldBeRight()).shouldBeRight()
+		archiveUseCase(profileRepo, newStore())
+			.importProfile(source.exportProfile("p1", ConfigFormat.XML).shouldBeRight()).shouldBeRight()
+
+		appRepo.getCurrentConfig().global.validation.algorithmConstraints shouldBe constraints
+		appRepo.getCurrentConfig().profiles.getValue("p1").validation?.algorithmConstraints shouldBe constraints
+		globalRepo.getCurrentConfig().global.validation.algorithmConstraints shouldBe constraints
+		profileRepo.getCurrentConfig().profiles.getValue("p1").validation?.algorithmConstraints shouldBe constraints
 	}
 
 	test("an archive that names a TSA password by the username alone is imported naming it for its server") {

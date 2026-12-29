@@ -44,10 +44,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.datetime.LocalDate
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.todayIn
-import kotlin.time.Clock
 import kotlin.time.Instant
 
 /**
@@ -94,8 +90,6 @@ import kotlin.time.Instant
  * @param renewalActivityProbe Optional probe telling whether a renewal run is executing right now, so
  *   that a run marker left in the record can be reported as interrupted rather than as still in
  *   progress. `null` on targets that never run batch renewal (web).
- * @param today The current date, which a save that changes an algorithm expiration level stamps as
- *   the policy update date.
  */
 class SettingsViewModel(
     private val getConfigUseCase: GetConfigUseCase,
@@ -111,7 +105,6 @@ class SettingsViewModel(
     private val trustStore: TrustStore? = null,
     private val renewalRunRecordStore: RenewalRunRecordStore? = null,
     private val renewalActivityProbe: RenewalActivityProbe? = null,
-    private val today: () -> LocalDate = { Clock.System.todayIn(TimeZone.currentSystemDefault()) },
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(blankEditState())
@@ -431,11 +424,11 @@ class SettingsViewModel(
         _state.update { it.copy(saving = true, error = null) }
         val session = loadJob
         saveJob = viewModelScope.launch {
-            setGlobalConfigUseCase.check { current.appliedTo(this, today()) }
+            setGlobalConfigUseCase.check { current.appliedTo(this) }
                 .mapLeft { SettingsError.Domain(it.localizableText()) }
                 .flatMap { withContext(ioDispatcher) { storePasswords(current) } }
                 .flatMap {
-                    setGlobalConfigUseCase { current.appliedTo(this, today()) }
+                    setGlobalConfigUseCase { current.appliedTo(this) }
                         .flatMap { saveAppLevelConfig(current) }
                         .mapLeft { SettingsError.Domain(it.localizableText()) }
                 }
