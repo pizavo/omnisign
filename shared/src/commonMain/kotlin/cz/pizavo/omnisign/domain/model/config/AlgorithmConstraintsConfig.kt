@@ -19,7 +19,7 @@ import kotlinx.serialization.Serializable
  * **Defaults**
  *
  * [DEFAULT] holds the canonical built-in values matching the default ETSI validation policy of
- * DSS 6.5.1. The pre-signing check reads a severity no layer sets as the one in [DEFAULT], the CLI
+ * DSS 6.5.2. The pre-signing check reads a severity no layer sets as the one in [DEFAULT], the CLI
  * shows it as the default, and the desktop app compares the stored severities with it. Resolution does
  * not fill it in, so that a custom validation policy file keeps the levels it sets.
  *
@@ -94,7 +94,7 @@ data class AlgorithmConstraintsConfig(
 	
 	companion object {
 		/**
-		 * Canonical built-in defaults matching the behaviour of the DSS 6.5.1 default ETSI policy.
+		 * Canonical built-in defaults matching the behaviour of the DSS 6.5.2 default ETSI policy.
 		 *
 		 * Used by the pre-signing check for a severity no configuration layer sets, and as the
 		 * reference for displaying "default" vs "overridden" in the UI. Resolution leaves such a

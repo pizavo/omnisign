@@ -10,7 +10,7 @@ import validationFlow from '@site/diagrams/07-validation-flow.mmd';
 
 Every signature OmniSign creates or checks is ultimately produced by
 **[DSS](https://github.com/esig/dss)** — *Digital Signature Services*, the European Commission's
-reference implementation of the eIDAS signature standards. OmniSign uses **DSS 6.5.1**.
+reference implementation of the eIDAS signature standards. OmniSign uses **DSS 6.5.2**.
 
 DSS is a large, stateful Java library with an API shaped by the ETSI specifications rather than by
 ergonomics. Most of the code in `shared/src/jvmMain/data/repository/` exists to keep that shape from
@@ -483,13 +483,13 @@ certificate a document does not embed; the level itself is read from an offline 
 
 Every verifier, whichever builder made it and whether or not revocation checking is on, gets its AIA
 source from `buildAiaSource`. The `CommonCertificateVerifier` constructor installs one of its own that
-would follow `file`, `ftp` and `ldap` URLs too and wait on a server without any time limit, so it is
-always replaced. DSS follows a certificate's AIA URL whenever it cannot find the issuer, before it
-knows whether the chain is trusted, so the URL comes from whoever made the document. The replacement
-is a `BoundedAiaSource`, a `DefaultAIASource` that asks only the first 5 addresses a certificate names,
-limited to `http` and `https`, over an `AiaDataLoader` that also refuses other schemes, gives up on a
-download that outlasts the verifier's timeout, follows at most 5 redirects (HttpClient's default is 50),
-and aborts a body over 1 MiB without reading the rest.
+would reach internal addresses too, wait up to two minutes for each of any number of URLs and go past
+the configured proxy, so it is always replaced. DSS follows a certificate's AIA URL whenever it cannot
+find the issuer, before it knows whether the chain is trusted, so the URL comes from whoever made the
+document. The replacement is a `BoundedAiaSource`, a `DefaultAIASource` that asks only the first 5
+addresses a certificate names, limited to `http` and `https`, over an `AiaDataLoader` that also refuses
+other schemes, gives up on a download that outlasts the verifier's timeout, follows at most 5 redirects
+(HttpClient's default is 50), and aborts a body over 1 MiB without reading the rest.
 Each download runs on a thread of its own, which the loader stops waiting for when the time is over,
 because cancelling a request ends neither a name lookup nor the pause HttpClient makes when a server
 answers with a `Retry-After` header. When the Koin-bound
@@ -540,6 +540,22 @@ read. Apache HttpClient 5 sets a connection's socket timeout to the request's re
 before each exchange, so a loader given only the connect and socket timeouts would wait DSS's
 default of 60 seconds for an answer. The OCSP loader takes the OCSP timeout and the CRL loader the
 CRL timeout; the AIA loader keeps the shorter of the two and sets its timeouts itself.
+DSS can also end a whole request after a time of its own, two minutes by default. `ProxyAuthDataLoader`
+turns that off: each loader would start up to two threads for it, which nobody ends, and a verifier has
+new loaders for every operation. It would also cut off a long download that the limits below allow.
+
+`CommonsDataLoader` downloads only from addresses that begin with a scheme of its
+`acceptedProtocols`, `http` and `https` by default, in small letters. Certificates and configurations
+also hold addresses such as `HTTP://ca.example/ca.crl` or one with a blank after it, so
+`ProxyAuthDataLoader` writes the scheme in small letters and leaves the blanks out first. A
+`RevocationDataLoader` accepts `ldap`, `ftp` and `file` URLs too, and the loader of a trusted list
+`ldap` and `ftp`. That one accepts a `file` URL only for a custom list that is kept in a file: the
+addresses of the EU's lists come from the network, and none of them may name a file on this machine.
+
+Of an answer over HTTP, DSS's response handler reads no more than 20 MB. That holds for timestamp
+replies and trusted lists, of which the EU's largest has about 6 MB. A list that is larger counts as not
+refreshed, and its copy stays in use. The revocation loaders and the AIA loader read the answers
+themselves, within the limits described here.
 
 No loader lets a server decide how long it waits. HttpClient sends a request that was answered with
 `429` or `503` once more, after the pause the `Retry-After` header asks for, however long that is, and
@@ -778,7 +794,7 @@ whether to go on, in every place where a document can make DSS repeat a step ver
 | `RevisionWorkCheck`                  | The search for what the timestamps of a PDF cover and refer to   |
 | `LimitedKeyConverter`                | The reading of many public keys                                  |
 | `WorkCheckingNameStyle`              | The comparison of two names of very many parts                   |
-| `WorkCheckingCertificateFactory`     | The use of a certificate made to be slow                         |
+| `WorkCheckingCertificateFactory`     | The reading and the use of certificates made to be slow          |
 | `WorkCheckingCertificate`            | The search for the certificates that a signature names           |
 | `WorkCheckingProcessExecutor`        | The judgement of certificate chains and the writing of reports   |
 | `WorkCheckingDiagnosticData`         | The search in the lists of what no signature needs, for reports  |
@@ -799,10 +815,14 @@ DSS sorts the attributes of a signature for each look at one of them, and reads 
 compare the attributes that carry them. And it compares each reference to a certificate or to revocation
 data that a signature holds with everything it has of that kind. A number is slow by its length alone:
 DSS writes serial numbers and the numbers of revocation lists in decimal, so one above 2048 bytes is
-refused at once. `DocumentWork.checkBeforeReading` therefore looks at each object as the document or a
-download brings it, before DSS does, and an `Asn1WorkEstimate` says how long those steps would take.
-DSS would also validate a signature in a file of its own, for which nothing reckons how long its parts
-take together, so `validatorFor` refuses everything that is no PDF.
+refused at once. An identifier can have 4096 bytes and is slow for the same reason: BouncyCastle writes
+out those of all extensions and attributes while it reads them, and DSS again for its reports.
+`DocumentWork.checkBeforeReading` therefore looks at each object as the document, a download or the
+timestamp server brings it, before DSS does, and an `Asn1WorkEstimate` says how long those steps would
+take. As reading a certificate is such a step itself, `WorkCheckingCertificateFactory` first asks for the
+time that the slowest certificates of that size take. DSS would also validate a signature in a file of
+its own, for which nothing reckons how long its parts take together, so `validatorFor` refuses everything
+that is no PDF.
 
 Objects that are harmless by themselves can still take long together. For each signature and at each
 timestamp of a PDF, DSS compares everything that came before with one another, and it looks for what
@@ -827,7 +847,8 @@ one, which reads certificates through the `WorkCheckingCertificateFactory`, and 
 BouncyCastle and Java. Each app calls `LimitedKeyConverter.installAtStart()` at the top of its `main`,
 before anything touches DSS, PDFBox or a token: an exchange of the provider later would leave Java
 without one for a moment. That call also sets size limits for the keys read outside an operation, such
-as those of a trusted list.
+as those of a trusted list, and has BouncyCastle go on reading timestamps whose server wrote a signing
+time into them that is more than a minute away from the time they state, which it refuses from 1.87 on.
 
 That provider also reads the parameters of RSASSA-PSS signatures through `LimitedPssParameters`, which
 refuses a salt of more than 1024 bytes. BouncyCastle would make room for two salts of the length the

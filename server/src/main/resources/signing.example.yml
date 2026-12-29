@@ -142,7 +142,7 @@ global:
     #   # Replaces the day on which the validation policy's dates were last updated, as the policy
     #   # names it, which applies when this is omitted. Written as YYYY-MM-DD, as every date here
     #   # must be (any other form fails startup).
-    #   policyUpdateDate: "2026-02-01"
+    #   policyUpdateDate: "2026-11-01"
     #   # Per-algorithm expiration overrides (algorithm name -> YYYY-MM-DD). For an algorithm
     #   # dated by key size, such as RSA or ECDSA, "NAME:KEY_SIZE" sets one key-size entry; a bare
     #   # name only moves its dates earlier.

@@ -612,9 +612,9 @@ class DssServiceFactory(
 	 * Both serve this one verifier, so the [budget] of the loader is that of one operation.
 	 *
 	 * It replaces the source the no-argument [CommonCertificateVerifier] constructor installs, which
-	 * also follows `file`, `ftp` and `ldap` URLs and waits on a server without any time limit. The
-	 * URLs it follows come from the certificates in the document, so from whoever made it, and DSS
-	 * follows them before it knows whether a chain is trusted. Restricting [DefaultAIASource] to
+	 * also reaches internal addresses, waits up to two minutes for each of any number of URLs and does
+	 * not know [proxy]. The URLs it follows come from the certificates in the document, so from whoever
+	 * made it, and DSS follows them before it knows whether a chain is trusted. Restricting [DefaultAIASource] to
 	 * `http` and `https` skips the other URLs quietly; [AiaDataLoader] refuses them as well.
 	 */
 	private fun buildAiaSource(

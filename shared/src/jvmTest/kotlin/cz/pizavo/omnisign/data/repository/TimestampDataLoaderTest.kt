@@ -18,23 +18,28 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldNotBeInstanceOf
 import io.mockk.mockk
+import org.bouncycastle.asn1.DERUTF8String
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Verifies that a timestamp request which fails names its server without the credentials in the server's URL,
  * wherever the exception shows it: in its message, in the message of a cause and so in the stack trace a server
  * logs. [TspErrorDetector] still tells from it whose failure it was and whether the server was reached. The
  * exception of a server whose URL holds none is the one DSS raised. The request itself goes to the whole URL.
+ * A reply made to be slow to read ends the operation.
  *
  * The timestamp server is an HTTP server on the loopback interface, which refuses every request, those to `/reply`
- * with a timestamp reply and those to `/busy` because it has no time for an hour, or a port of that interface on
- * which nothing listens.
+ * with a timestamp reply and those to `/busy` because it has no time for an hour, except those to `/accents`, or a
+ * port of that interface on which nothing listens.
  */
 class TimestampDataLoaderTest : FunSpec({
 
 	val asked = CopyOnWriteArrayList<String>()
+	val accents = DERUTF8String("a" + "\u0301".repeat(1_000)).encoded
 	val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
 		createContext("/") { exchange ->
 			asked += "${exchange.requestURI}"
@@ -51,6 +56,10 @@ class TimestampDataLoaderTest : FunSpec({
 			exchange.responseHeaders.set("Retry-After", "3600")
 			exchange.sendResponseHeaders(503, -1)
 			exchange.close()
+		}
+		createContext("/accents") { exchange ->
+			exchange.sendResponseHeaders(200, accents.size.toLong())
+			exchange.responseBody.use { it.write(accents) }
 		}
 		start()
 	}
@@ -129,6 +138,22 @@ class TimestampDataLoaderTest : FunSpec({
 
 		listOf("http://$refusing/reply", "http://$refusing/reply?key=token").forEach { url ->
 			loader.post(url, ByteArray(32)).decodeToString() shouldBe "reply"
+		}
+	}
+
+	test("a reply that takes longer to read than the document may ends the operation") {
+		val url = "http://$refusing/accents"
+		val source = DssServiceFactory(mockk()).buildTspSource(TimestampServerConfig(url = url))
+
+		/** What [ask] gives with [left] before the time is used up. */
+		fun <T> with(left: Duration, ask: () -> T): T =
+			DocumentWork(DocumentWorkLimits(left), WorkClock()).run(ask)
+
+		with(left = 11.milliseconds) {
+			TimestampDataLoader(ProxyLoginGuard()).post(url, ByteArray(32))
+		} shouldBe accents
+		shouldThrow<DocumentTooCostlyError> {
+			with(left = 10.milliseconds) { source.getTimeStampResponse(DigestAlgorithm.SHA256, ByteArray(32)) }
 		}
 	}
 

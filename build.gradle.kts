@@ -792,7 +792,7 @@ tasks.register("generateIcons") {
  * `server/src/test/resources/e2e/`, whose certificate the server's TLS connector test serves.
  *
  * Every key is RSA-4096, signed with SHA-256. A smaller key would age out of DSS's validation policy
- * much sooner (DSS 6.5.1 accepts 2048-bit RSA only until 2027-01-01), and from then on every test that
+ * much sooner (DSS 6.5.2 accepts 2048-bit RSA only until 2029-01-01), and from then on every test that
  * validates, extends or renews a fixture-signed document would fail on the fixture rather than on the
  * code. RSA-4096 only postpones that: the same policy accepts RSA keys of 3000 bits or more only until
  * 2035-01-01, while the CA, dated from 2016, and the leaves, dated from the day before the run, last

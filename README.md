@@ -14,7 +14,7 @@
 
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org/)
 [![Compose Multiplatform](https://img.shields.io/badge/Compose_Multiplatform-1.12.2-4285F4?logo=jetpackcompose&logoColor=white)](https://github.com/JetBrains/compose-multiplatform)
-[![EU DSS](https://img.shields.io/badge/EU_DSS-6.5.1-003399?logo=europeanunion&logoColor=white)](https://ec.europa.eu/digital-building-blocks/DSS/webapp-demo/doc/dss-documentation.html)
+[![EU DSS](https://img.shields.io/badge/EU_DSS-6.5.2-003399?logo=europeanunion&logoColor=white)](https://ec.europa.eu/digital-building-blocks/DSS/webapp-demo/doc/dss-documentation.html)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE.md)
 [![Docs](https://img.shields.io/badge/Docs-GitHub_Pages-brightgreen?logo=docusaurus&logoColor=white)](https://pizavo.github.io/omnisign/)
 
@@ -239,7 +239,7 @@ The project uses **[Kotest 6](https://kotest.io/)** (FunSpec style),
 
 | Library                                                                                                 | Purpose                                                        |
 |---------------------------------------------------------------------------------------------------------|----------------------------------------------------------------|
-| [EU DSS 6.5.1](https://ec.europa.eu/digital-building-blocks/DSS/webapp-demo/doc/dss-documentation.html) | PAdES signing, validation, timestamping, trusted list handling |
+| [EU DSS 6.5.2](https://ec.europa.eu/digital-building-blocks/DSS/webapp-demo/doc/dss-documentation.html) | PAdES signing, validation, timestamping, trusted list handling |
 | [Kotlin Multiplatform](https://kotlinlang.org/docs/multiplatform.html)                                  | Shared business logic across JVM, Wasm, and future targets     |
 | [Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform)                             | Shared declarative UI for desktop and web                      |
 | [Ktor](https://ktor.io/)                                                                                | HTTP server                                                    |

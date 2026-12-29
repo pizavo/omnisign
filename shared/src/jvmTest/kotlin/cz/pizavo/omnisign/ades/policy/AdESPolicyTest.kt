@@ -52,6 +52,8 @@ import kotlin.time.Instant
 class AdESPolicyTest : FunSpec({
 	
 	val policy = AdESPolicy()
+	val dates = DefaultPolicyDates()
+	val rsaExpiry = dates.expiryOf2048Bits().toString()
 	
 	fun signatureSuite(loaded: EtsiValidationPolicy) =
 		loaded.getSignatureCryptographicConstraint(Context.SIGNATURE)
@@ -313,7 +315,7 @@ class AdESPolicyTest : FunSpec({
 	
 	test("without overrides DSS dates RSA and ECDSA keys by their size") {
 		expiry(SignatureAlgorithm.RSA_SHA256, 1024) shouldBe "2019-10-01"
-		expiry(SignatureAlgorithm.RSA_SHA256, 2048) shouldBe "2027-01-01"
+		expiry(SignatureAlgorithm.RSA_SHA256, 2048) shouldBe "2029-01-01"
 		expiry(SignatureAlgorithm.RSA_SHA256, 3072) shouldBe "2035-01-01"
 		expiry(SignatureAlgorithm.ECDSA_SHA256, 224) shouldBe "2021-10-01"
 		expiry(SignatureAlgorithm.ECDSA_SHA256, 256).shouldBeNull()
@@ -349,7 +351,7 @@ class AdESPolicyTest : FunSpec({
 		val overrides = mapOf("RSA:2048" to "2030-12-31")
 		
 		expiry(SignatureAlgorithm.RSA_SHA256, 1024, overrides) shouldBe "2019-10-01"
-		expiry(SignatureAlgorithm.RSA_SHA256, 2000, overrides) shouldBe "2027-01-01"
+		expiry(SignatureAlgorithm.RSA_SHA256, 2000, overrides) shouldBe rsaExpiry
 		expiry(SignatureAlgorithm.RSA_SHA256, 2048, overrides) shouldBe "2030-12-31"
 	}
 	
@@ -357,7 +359,7 @@ class AdESPolicyTest : FunSpec({
 		val overrides = mapOf("RSA" to "2030-12-31")
 		
 		expiry(SignatureAlgorithm.RSA_SHA256, 1024, overrides) shouldBe "2019-10-01"
-		expiry(SignatureAlgorithm.RSA_SHA256, 2048, overrides) shouldBe "2027-01-01"
+		expiry(SignatureAlgorithm.RSA_SHA256, 2048, overrides) shouldBe rsaExpiry
 		expiry(SignatureAlgorithm.RSA_SHA256, 3072, overrides) shouldBe "2030-12-31"
 	}
 	
@@ -395,14 +397,14 @@ class AdESPolicyTest : FunSpec({
 		)
 		
 		expiry(SignatureAlgorithm.RSA_SHA256, 1024, overrides) shouldBe "2019-10-01"
-		expiry(SignatureAlgorithm.RSA_SHA256, 2048, overrides) shouldBe "2027-01-01"
+		expiry(SignatureAlgorithm.RSA_SHA256, 2048, overrides) shouldBe rsaExpiry
 		expiryEntries(overrides).none { it.value?.contains(':') == true || (it.size ?: 1) < 1 } shouldBe true
 	}
 	
 	test("an override without a key size whose date is not in the form YYYY-MM-DD caps nothing") {
 		val overrides = mapOf("RSA" to "31.12.2026")
 		
-		expiry(SignatureAlgorithm.RSA_SHA256, 2048, overrides) shouldBe "2027-01-01"
+		expiry(SignatureAlgorithm.RSA_SHA256, 2048, overrides) shouldBe rsaExpiry
 		expiry(SignatureAlgorithm.RSA_SHA256, 3072, overrides) shouldBe "2035-01-01"
 	}
 	
@@ -431,7 +433,8 @@ class AdESPolicyTest : FunSpec({
 	}
 	
 	test("an override for RSA leaves RSASSA-PSS keys alone") {
-		expiry(SignatureAlgorithm.RSA_SSA_PSS_SHA256_MGF1, 2048, mapOf("RSA" to "2026-06-01")) shouldBe "2027-01-01"
+		expiry(SignatureAlgorithm.RSA_SSA_PSS_SHA256_MGF1, 2048, mapOf("RSA" to "2026-06-01")) shouldBe
+			dates.expiryOf2048Bits("RSASSA-PSS").toString()
 	}
 	
 	test("a date is written in the date format the policy names, and one written in that format is passed over") {
@@ -451,11 +454,11 @@ class AdESPolicyTest : FunSpec({
 			return expiryIn(signatureSuite(loaded).shouldNotBeNull(), SignatureAlgorithm.RSA_SHA256, 2048)
 		}
 
-		slashedExpiry(emptyMap()) shouldBe "2027-01-01"
+		slashedExpiry(emptyMap()) shouldBe rsaExpiry
 		slashedExpiry(mapOf("RSA" to "2026-06-01")) shouldBe "2026-06-01"
 		slashedExpiry(mapOf("RSA:1900" to "2030-12-31")) shouldBe "2030-12-31"
-		slashedExpiry(mapOf("RSA" to "2026/06/01")) shouldBe "2027-01-01"
-		slashedExpiry(mapOf("RSA:1900" to "2030/12/31")) shouldBe "2027-01-01"
+		slashedExpiry(mapOf("RSA" to "2026/06/01")) shouldBe rsaExpiry
+		slashedExpiry(mapOf("RSA:1900" to "2030/12/31")) shouldBe rsaExpiry
 		loadSlashed(AlgorithmConstraintsConfig(expirationDateOverrides = mapOf("MD2" to "2035-06-01")))
 			.cryptographic?.algoExpirationDate?.algos.orEmpty().single { it.value == "MD2" }.date shouldBe "2035/06/01"
 		val updated = signatureSuite(loadSlashed(AlgorithmConstraintsConfig(policyUpdateDate = "2030-01-01")))
@@ -478,7 +481,7 @@ class AdESPolicyTest : FunSpec({
 			val expirations = (policy.load(file, constraints) as EtsiValidationPolicy)
 				.cryptographic?.algoExpirationDate.shouldNotBeNull()
 
-			expirations.updateDate shouldBe "2026-02-01"
+			expirations.updateDate shouldBe dates.updateDate.toString()
 			expirations.algos.filter { it.value == "RSA" }.map { it.date } shouldBe
 				(policy.load(file, null) as EtsiValidationPolicy).cryptographic?.algoExpirationDate.shouldNotBeNull()
 					.algos.filter { it.value == "RSA" }.map { it.date }
@@ -523,7 +526,7 @@ class AdESPolicyTest : FunSpec({
 		digestExpiry(DigestAlgorithm.SHA1, emptyMap()) shouldBe "2012-08-01"
 		for (date in listOf("2027", "31.12.2027", "2027-02-30", "2027/12/31")) {
 			digestExpiry(DigestAlgorithm.SHA1, mapOf("SHA1" to date)) shouldBe "2012-08-01"
-			expiry(SignatureAlgorithm.RSA_SHA256, 2048, mapOf("RSA:1900" to date)) shouldBe "2027-01-01"
+			expiry(SignatureAlgorithm.RSA_SHA256, 2048, mapOf("RSA:1900" to date)) shouldBe rsaExpiry
 			expiryEntries(mapOf("MD2" to date)).none { it.value == "MD2" } shouldBe true
 			expiryEntries(mapOf("RSA:4096" to date)).none { it.size == 4096 } shouldBe true
 		}
@@ -532,7 +535,7 @@ class AdESPolicyTest : FunSpec({
 	test("an update date that is not in the form YYYY-MM-DD leaves the date the policy holds") {
 		val loaded =
 			policy.load(null, AlgorithmConstraintsConfig(policyUpdateDate = "1.1.2030")) as EtsiValidationPolicy
-		loaded.cryptographic?.algoExpirationDate?.updateDate shouldBe "2026-02-01"
+		loaded.cryptographic?.algoExpirationDate?.updateDate shouldBe dates.updateDate.toString()
 	}
 
 	/** Run [block] and return the warnings [AdESPolicy] logged meanwhile. */
@@ -589,17 +592,17 @@ class AdESPolicyTest : FunSpec({
 			"<Cryptographic Level=\"FAIL\"><AlgoExpirationDate Level=\"FAIL\" Format=\"yyyy-MM-dd\">" +
 			"<Algo Date=\"2040-06-30\" Size=\"1900\">RSA</Algo></AlgoExpirationDate></Cryptographic>"
 		val file = tempfile(suffix = ".xml").apply { writeText(xml.replace(section, dated)) }
-		fun rsaExpiry(suite: CryptographicSuite?): String? =
+		fun rsaExpiryIn(suite: CryptographicSuite?): String? =
 			expiryIn(suite.shouldNotBeNull(), SignatureAlgorithm.RSA_SHA256, 2048)
 
-		rsaExpiry(policy.cryptographicSuite(policyFile = file, context = Context.SIGNATURE)) shouldBe "2027-01-01"
-		rsaExpiry(policy.cryptographicSuite(policyFile = file, context = Context.TIMESTAMP)) shouldBe "2040-06-30"
-		rsaExpiry(policy.cryptographicSuite(policyFile = file)) shouldBe "2040-06-30"
+		rsaExpiryIn(policy.cryptographicSuite(policyFile = file, context = Context.SIGNATURE)) shouldBe rsaExpiry
+		rsaExpiryIn(policy.cryptographicSuite(policyFile = file, context = Context.TIMESTAMP)) shouldBe "2040-06-30"
+		rsaExpiryIn(policy.cryptographicSuite(policyFile = file)) shouldBe "2040-06-30"
 	}
 
 	/** The expiration table a policy file gives a section of its own in [policyFileWithOwnTables]. */
 	val ownTable = """<AlgoExpirationDate Level="INFORM" Format="dd.MM.yyyy" UpdateDate="01.02.2020">
-		<Algo Date="01.08.2021">SHA1</Algo><Algo Date="01.03.2029" Size="1900">RSA</Algo></AlgoExpirationDate>"""
+		<Algo Date="01.08.2021">SHA1</Algo><Algo Date="01.03.2040" Size="1900">RSA</Algo></AlgoExpirationDate>"""
 
 	/**
 	 * A policy file that holds the default ETSI policy, in which each context the default leaves to the main
@@ -637,15 +640,15 @@ class AdESPolicyTest : FunSpec({
 			expirationLevel = AlgorithmConstraintLevel.WARN,
 			expirationLevelAfterUpdate = AlgorithmConstraintLevel.FAIL,
 			policyUpdateDate = "2026-11-12",
-			expirationDateOverrides = mapOf("SHA1" to "2020-05-31", "RSA" to "2027-06-15"),
+			expirationDateOverrides = mapOf("SHA1" to "2020-05-31", "RSA" to "2039-06-15"),
 		)
 
 		val loaded = policy.load(file, constraints) as EtsiValidationPolicy
 
 		suitesOf(loaded).map(::expiryRules) shouldBe
-			List(13) { listOf(Level.WARN, Level.FAIL, "2026-11-12", "2020-05-31", "2027-06-15") }
+			List(13) { listOf(Level.WARN, Level.FAIL, "2026-11-12", "2020-05-31", "2039-06-15") }
 		expiryRules(signatureSuite(policy.load(null, constraints) as EtsiValidationPolicy)) shouldBe
-			listOf(Level.WARN, Level.FAIL, "2026-11-12", "2020-05-31", "2027-01-01")
+			listOf(Level.WARN, Level.FAIL, "2026-11-12", "2020-05-31", rsaExpiry)
 	}
 
 	test("a section with an expiration table of its own keeps what the constraints leave unset") {
@@ -653,11 +656,11 @@ class AdESPolicyTest : FunSpec({
 
 		listOf(
 			AlgorithmConstraintsConfig() to
-				listOf(Level.INFORM, Level.INFORM, "2020-02-01", "2021-08-01", "2029-03-01"),
+				listOf(Level.INFORM, Level.INFORM, "2020-02-01", "2021-08-01", "2040-03-01"),
 			AlgorithmConstraintsConfig(expirationLevelAfterUpdate = AlgorithmConstraintLevel.WARN) to
-				listOf(Level.INFORM, Level.WARN, "2020-02-01", "2021-08-01", "2029-03-01"),
+				listOf(Level.INFORM, Level.WARN, "2020-02-01", "2021-08-01", "2040-03-01"),
 			AlgorithmConstraintsConfig(expirationDateOverrides = mapOf("SHA1" to "2030-01-01")) to
-				listOf(Level.INFORM, Level.INFORM, "2020-02-01", "2030-01-01", "2029-03-01"),
+				listOf(Level.INFORM, Level.INFORM, "2020-02-01", "2030-01-01", "2040-03-01"),
 		).forEach { (constraints, expected) ->
 			val loaded = policy.load(file, constraints) as EtsiValidationPolicy
 

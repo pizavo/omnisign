@@ -17,6 +17,7 @@ import org.bouncycastle.jcajce.util.BCJcaJceHelper
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.bouncycastle.util.CollectionStore
 import eu.europa.esig.dss.spi.DSSSecurityProvider
+import java.io.InputStream
 import java.security.Provider
 import java.security.Security
 import java.security.cert.CertificateException
@@ -70,6 +71,23 @@ class WorkCheckingCertificateFactoryTest : FunSpec({
 				shouldThrow<DocumentTooCostlyError> {
 					DocumentWork(DocumentWorkLimits(10.milliseconds), WorkClock()).run { read(prepared) }
 				}
+			}
+		}
+	}
+
+	test("what could take longer to read than the document may is not read at all") {
+		val factory = WorkCheckingCertificateFactory()
+		listOf<(InputStream) -> Any>(
+			factory::engineGenerateCertificate, factory::engineGenerateCertificates,
+		).forEach { read ->
+			val input = ByteArray(1_000_000).inputStream()
+
+			shouldThrow<DocumentTooCostlyError> {
+				DocumentWork(DocumentWorkLimits(2.seconds), WorkClock()).run { read(input) }
+			}
+			input.available() shouldBe 1_000_000
+			shouldThrow<CertificateException> {
+				DocumentWork(DocumentWorkLimits(3.seconds), WorkClock()).run { read(input) }
 			}
 		}
 	}

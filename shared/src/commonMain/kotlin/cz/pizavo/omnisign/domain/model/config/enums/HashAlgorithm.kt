@@ -77,7 +77,7 @@ enum class HashAlgorithm {
 	 * A `null` value means the algorithm has no defined expiration date and is
 	 * considered valid indefinitely under current ETSI guidance.
 	 *
-	 * Source: `AlgoExpirationDate` block in `dss-policy-jaxb` `constraint.xml` (DSS 6.5.1), which
+	 * Source: `AlgoExpirationDate` block in `dss-policy-jaxb` `constraint.xml` (DSS 6.5.2), which
 	 * `AlgorithmPolicySnapshotTest` compares these dates against on every build.
 	 */
 	val expirationDate: LocalDate?

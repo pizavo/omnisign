@@ -72,6 +72,11 @@ class RevocationDataLoaderTest : FunSpec({
 			exchange.sendResponseHeaders(200, crl.size.toLong())
 			exchange.responseBody.use { it.write(crl) }
 		}
+		createContext("/large.crl") { exchange ->
+			val piece = ByteArray(1_000_000) { ' '.code.toByte() }
+			exchange.sendResponseHeaders(200, LARGE_BYTES.toLong())
+			exchange.responseBody.use { body -> repeat(LARGE_BYTES / piece.size) { body.write(piece) } }
+		}
 		createContext("/accents") { exchange ->
 			val answer = DERUTF8String("a" + "\u0301".repeat(1_000)).encoded
 			exchange.sendResponseHeaders(200, answer.size.toLong())
@@ -124,6 +129,12 @@ class RevocationDataLoaderTest : FunSpec({
 			"extension" to factory.buildExtendCertificateVerifier(config, anchors).verifier,
 			"validation" to factory.buildValidationCertificateVerifier(config, anchors).verifier,
 		)
+	}
+
+	test("an answer larger than the 20 MB DSS itself takes in is read to its end") {
+		val whole = RevocationDataLoader(TIMEOUT_MILLIS).get("$base/large.crl")
+
+		whole.size shouldBe LARGE_BYTES
 	}
 
 	test("connecting gets at most five seconds of a longer timeout, and all of a shorter one") {
@@ -412,6 +423,9 @@ class RevocationDataLoaderTest : FunSpec({
 	companion object {
 		/** The address every server of the spec listens on. */
 		private const val LOOPBACK = "127.0.0.1"
+
+		/** The size of an answer that DSS's own response handler would give up on. */
+		private const val LARGE_BYTES = 21_000_000
 
 		/** What the message of a request says that was not sent. */
 		private const val SKIPPED = "accepted no connection earlier"

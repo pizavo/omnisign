@@ -748,7 +748,9 @@ class TrustedSourceRegistry(
 	 * TLS chains anchor in national eIDAS roots absent from a trimmed `cacerts`
 	 * (JetBrains Runtime on the desktop) still download; full path validation is
 	 * preserved. It goes through [proxyConfig], or without one through the proxy the JVM names
-	 * ([DssServiceFactory.applyProxy]).
+	 * ([DssServiceFactory.applyProxy]). It reads a file only for a list the user keeps in one, so that no list
+	 * of the EU LOTL, whose addresses come from the network, is read from this machine. A download of more than
+	 * 20 MB fails, as DSS takes no more, and the copy stays in use.
 	 *
 	 * Used for the retained job's cache-gated loader, and, with expiration forced
 	 * to zero, for the loader a [forceRefreshAll] hard refresh downloads with
@@ -764,6 +766,8 @@ class TrustedSourceRegistry(
 					DssServiceFactory.applyTimeout(this, fetchTimeoutMillis)
 					DssServiceFactory.applyProxy(this, proxy)
 					DssServiceFactory.configureTlTransportTrust(this)
+					acceptedProtocols =
+						if (entry.readsLocalFile) DOWNLOAD_PROTOCOLS + Protocol.FILE else DOWNLOAD_PROTOCOLS
 				}
 			)
 		}
@@ -920,6 +924,9 @@ class TrustedSourceRegistry(
 		 * always read again.
 		 */
 		private const val FORCE_REFRESH_EXPIRATION_MS = 0L
+
+		/** The protocols a trusted list is downloaded over. */
+		private val DOWNLOAD_PROTOCOLS = listOf(Protocol.HTTP, Protocol.HTTPS, Protocol.LDAP, Protocol.FTP)
 
 		/**
 		 * Whether [FileCacheDataLoader] reads the list at [address] from the local file system

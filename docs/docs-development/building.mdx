@@ -297,11 +297,11 @@ the classpath, merging the translations in the additions file; see
 in `server/src/test/resources/e2e/` for the signer, whose certificate the server's TLS connector test
 serves.
 Every key is RSA-4096 because a smaller one would age out of DSS's validation policy much sooner:
-DSS 6.5.1 accepts 2048-bit RSA only until 1 January 2027, after which every test signing with such a
+DSS 6.5.2 accepts 2048-bit RSA only until 1 January 2029, after which every test signing with such a
 fixture would fail on the fixture rather than on the code. RSA-4096 only postpones that. The same
 policy accepts RSA keys of 3000 bits or more until 1 January 2035, while the certificates last until
 the 2120s, so before 2035, or sooner if the policy moves again, the task and the tests that sign with
-the fixtures have to change to an algorithm the policy still accepts: DSS 6.5.1 sets no end date for
+the fixtures have to change to an algorithm the policy still accepts: DSS 6.5.2 sets no end date for
 RSASSA-PSS with 3000 bits or more, nor for ECDSA with 256 bits or more. Commit the six key stores
 after every run. The task uses the `keytool` of the JDK running Gradle.
 

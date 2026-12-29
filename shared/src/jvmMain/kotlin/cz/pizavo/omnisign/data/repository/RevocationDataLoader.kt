@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.data.repository
 
 import eu.europa.esig.dss.model.http.ResponseEnvelope
 import eu.europa.esig.dss.service.http.commons.CommonsHttpClientResponseHandler
+import eu.europa.esig.dss.spi.client.http.Protocol
 import eu.europa.esig.dss.spi.exception.DSSExternalResourceException
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.apache.hc.client5.http.ConnectTimeoutException
@@ -39,6 +40,9 @@ private val logger = KotlinLogging.logger {}
  * - holds `ldap` and `ftp` URLs to the timeouts too. DSS sets none for them, so a server that
  *   accepted the connection and never answered would hold up the operation for good.
  *
+ * It takes every address DSS can read ([READ_PROTOCOLS]), as the certificate or the trusted list that names it
+ * decides where its revocation data lies.
+ *
  * What all requests of an operation may take together, and which of them are answered from memory, is up to
  * [budget]. It gives up on a request that is running when the time is over, wherever that request then waits: for
  * headers that come a byte at a time, for the body of a refusal, or in the pause before another try.
@@ -68,6 +72,7 @@ class RevocationDataLoader(
 	private var abort: () -> Unit = {}
 
 	init {
+		acceptedProtocols = READ_PROTOCOLS
 		httpClientResponseHandler = BudgetedResponseHandler()
 		DssServiceFactory.applyTimeout(this, timeoutMillis)
 		timeoutConnection = minOf(timeoutMillis, MAX_CONNECT_TIMEOUT_MILLIS)
@@ -190,6 +195,9 @@ class RevocationDataLoader(
 		 * there does so in a fraction of it, and the rest leaves time for a lost packet to be sent again.
 		 */
 		const val MAX_CONNECT_TIMEOUT_MILLIS = 5_000
+
+		/** The protocols of the addresses revocation data is read from. */
+		private val READ_PROTOCOLS = listOf(Protocol.HTTP, Protocol.HTTPS, Protocol.LDAP, Protocol.FTP, Protocol.FILE)
 
 		/** The scheme, host and port at the start of an LDAP URL, which need not be a valid URI after them. */
 		private val LDAP_SERVER = Regex("^[^:/]+://[^/?]*")

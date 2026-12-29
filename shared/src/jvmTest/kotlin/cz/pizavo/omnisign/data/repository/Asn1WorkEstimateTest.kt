@@ -27,6 +27,8 @@ import org.bouncycastle.asn1.esf.OcspResponsesID
 import org.bouncycastle.asn1.ocsp.ResponderID
 import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers
 import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.asn1.x509.GeneralName
+import org.bouncycastle.asn1.x509.GeneralNames
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.Duration.Companion.milliseconds
@@ -66,6 +68,7 @@ class Asn1WorkEstimateTest : FunSpec({
 		time(DERUTF8String("Nguye\u0302\u0303n Thi\u0323 Minh Khai")) shouldBe Duration.ZERO
 		time(DERUTF8String("Příliš žluťoučký kůň ".repeat(1_000))) shouldBe Duration.ZERO
 		time(DERUTF8String("株式会社".repeat(1_000))) shouldBe Duration.ZERO
+		time(ASN1ObjectIdentifier("2.25.329800735698586629295641978511506172918")) shouldBe Duration.ZERO
 	}
 
 	test("the time for accents grows with the square of how many follow one another") {
@@ -90,6 +93,27 @@ class Asn1WorkEstimateTest : FunSpec({
 		listOf("a", "é", " ", "株", "\uFF9D", "\uFFA0").forEach {
 			withClue(it) { time(accents(1_000, accent = it)) shouldBe Duration.ZERO }
 		}
+	}
+
+	test("the time for an identifier grows with the square of its length") {
+		time(CostlyDocuments.identifierOf(32)) shouldBe Duration.ZERO
+		time(CostlyDocuments.identifierOf(33)) shouldBe 8.712.microseconds
+		time(CostlyDocuments.identifierOf(1_000)) shouldBe 8.milliseconds
+		time(CostlyDocuments.identifierOf(2_000)) shouldBe 32.milliseconds
+	}
+
+	test("the longest identifiers in use, those of certificate templates, count for next to nothing") {
+		val template = "1.3.6.1.4.1.311.21.8" + ".16777215".repeat(5) + ".255" + ".16777215".repeat(2)
+
+		time(ASN1ObjectIdentifier(template)) shouldBe 12.168.microseconds
+	}
+
+	test("each identifier counts by itself, also one among the alternative names of a certificate") {
+		val identifier = CostlyDocuments.identifierOf(1_000)
+
+		time(DERSequence(arrayOf<ASN1Encodable>(identifier, sequence(identifier)))) shouldBe 16.milliseconds
+		time(GeneralNames(GeneralName(GeneralName.registeredID, identifier))) shouldBe 8.milliseconds
+		time(DERTaggedObject(false, 7, identifier)) shouldBe Duration.ZERO
 	}
 
 	test("the time for things that an identifier tells apart grows with the cube of their number") {

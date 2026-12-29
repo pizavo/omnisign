@@ -190,21 +190,43 @@ class LimitedKeyConverterTest : FunSpec({
 		provider.getKeyInfoConverter(PKCSObjectIdentifiers.rsaEncryption).shouldBeInstanceOf<LimitedKeyConverter>()
 	}
 
-	test("an app that starts limits the sizes BouncyCastle accepts, unless a limit was set, and what its keys are") {
-		val names = listOf("rsa", "dsa", "dh").map { "org.bouncycastle.$it.max_size" }
+	val sizes = listOf("rsa", "dsa", "dh").map { "org.bouncycastle.$it.max_size" }
+	val signingTime = "org.bouncycastle.tsp.allow_inconsistent_signing_time"
+
+	/** Run [block] while neither [sizes] nor [signingTime] is set. */
+	fun withoutSettings(block: () -> Unit) {
+		val names = sizes + signingTime
 		val earlier = names.associateWith { System.getProperty(it) }
 		try {
 			names.forEach(System::clearProperty)
-			System.setProperty(names.last(), "4096")
+			block()
+		} finally {
+			earlier.forEach { (name, value) ->
+				if (value == null) System.clearProperty(name) else System.setProperty(name, value)
+			}
+		}
+	}
+
+	test("an app that starts limits the sizes BouncyCastle accepts, unless a limit was set, and what its keys are") {
+		withoutSettings {
+			System.setProperty(sizes.last(), "4096")
 			val provider = BouncyCastleProvider()
 
 			LimitedKeyConverter.installAtStart()
 
-			names.map(System::getProperty) shouldBe listOf("8192", "8192", "4096")
+			sizes.map(System::getProperty) shouldBe listOf("8192", "8192", "4096")
 			provider.getKeyInfoConverter(PKCSObjectIdentifiers.rsaEncryption).shouldBeInstanceOf<LimitedKeyConverter>()
-		} finally {
-			earlier.forEach { (name, value) ->
-				if (value == null) System.clearProperty(name) else System.setProperty(name, value)
+		}
+	}
+
+	test("an app that starts has timestamps read whatever their signing time, unless that was decided otherwise") {
+		listOf(null to "true", "false" to "false").forEach { (set, kept) ->
+			withoutSettings {
+				set?.let { System.setProperty(signingTime, it) }
+
+				LimitedKeyConverter.installAtStart()
+
+				System.getProperty(signingTime) shouldBe kept
 			}
 		}
 	}

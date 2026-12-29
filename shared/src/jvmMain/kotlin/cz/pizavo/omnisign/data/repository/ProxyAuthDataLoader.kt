@@ -42,7 +42,12 @@ import kotlin.time.Duration.Companion.seconds
  *
  * A server cannot hold up an operation with an answer that only asks for more requests: the loader makes
  * a pause of at most [LONGEST_RETRY_PAUSE] before a second try ([ShortRetryStrategy]), and never one
- * longer than its own timeout, and follows at most [MAX_REDIRECTS] redirects.
+ * longer than its own timeout, and follows at most [MAX_REDIRECTS] redirects. DSS's own limit on the time of a
+ * whole request is off. DSS keeps it with threads that every loader would start for itself and never end, and it
+ * would cut off a long download within the limits OmniSign sets.
+ *
+ * It downloads over `http` and `https` alone, as DSS's loader does by default. One that also reads `ldap`,
+ * `ftp` or `file` URLs names them in [setAcceptedProtocols].
  *
  * Every DSS loader [DssServiceFactory] and [TrustedSourceRegistry] build is one, with the content
  * type of the request it sends: [OCSP_REQUEST] for OCSP, [TIMESTAMP_QUERY] for a timestamp server,
@@ -74,6 +79,18 @@ open class ProxyAuthDataLoader(
 
 	init {
 		targetPreferredAuthSchemes = SERVER_AUTH_SCHEMES
+		timeoutRequest = 0
+	}
+
+	/**
+	 * Download [url], even when its scheme, `http` or `https`, is written in capital letters or a blank stands
+	 * before or after it, as in certificates and configurations. DSS takes only an address that begins with the
+	 * scheme in small letters.
+	 */
+	override fun get(url: String): ByteArray {
+		val address = url.trim { it <= ' ' }
+		val scheme = HTTP_SCHEME.find(address)?.value ?: return super.get(url)
+		return super.get(scheme.lowercase() + address.removePrefix(scheme))
 	}
 
 	override fun getHttpClientBuilder(url: String): HttpClientBuilder {
@@ -142,6 +159,9 @@ open class ProxyAuthDataLoader(
 		 * request of its own, so one address in a document could send a loader to as many others.
 		 */
 		private const val MAX_REDIRECTS = 5
+
+		/** The start of an `http` or `https` URL, however it is written. */
+		private val HTTP_SCHEME = Regex("^https?://", RegexOption.IGNORE_CASE)
 
 		/** The login these proxy settings give their proxy, or `null` without a username and a password. */
 		private fun ProxyProperties.login(): ProxyLogin? {

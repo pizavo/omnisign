@@ -113,7 +113,7 @@ class CostlyDocumentsTest : FunSpec({
 		Triple("OCSP answers", costly.ocspAnswers(30), "SignatureValidationContext.getAllCertificateSources"),
 		Triple("signatures", costly.signatures(2), "AbstractPDFSignatureService.getRevisions"),
 		Triple("large keys", costly.certificatesFor(listOf(CostlyKeys().rsa())), "CertificateToken.<init>"),
-		Triple("an issuer's name in another order", costly.reorderedIssuer(40), "X500Name.equals"),
+		Triple("an issuer's name in another order", costly.reorderedIssuer(2), "X500Name.equals"),
 		Triple(
 			"references to other certificates", costly.certificateReferences(3, 2),
 			"SignerIdentifier.isRelatedToCertificate",
@@ -133,6 +133,7 @@ class CostlyDocumentsTest : FunSpec({
 	val refusedBeforehand = listOf(
 		Triple("a name of accents", costly.holderNamed("a" + "\u0301".repeat(10_000)), operations.keys),
 		Triple("a certificate with many extensions", costly.extensions(500), operations.keys),
+		Triple("a certificate with long identifiers", costly.longIdentifiers(10), operations.keys),
 		Triple("a serial number longer than any key", costly.serialNumber(2_049), operations.keys),
 		Triple("a signature with many references", costly.certificateReferences(500, 1), operations.keys),
 		Triple("references without a digest, one in each list", costly.ocspReferences(500, 2), operations.keys),

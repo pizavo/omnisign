@@ -45,13 +45,13 @@ class AlgorithmExpirationChecker {
 	
 	companion object {
 		/**
-		 * The `UpdateDate` of the default ETSI validation policy bundled with DSS 6.5.1, used when
+		 * The `UpdateDate` of the default ETSI validation policy bundled with DSS 6.5.2, used when
 		 * [AlgorithmConstraintsConfig.policyUpdateDate] is null.
 		 *
 		 * DSS moves this date when it revises its cryptographic schedule, so it is a snapshot that
 		 * `AlgorithmPolicySnapshotTest` compares against the DSS policy on every build.
 		 */
-		val DEFAULT_UPDATE_DATE: LocalDate = LocalDate(2026, 2, 1)
+		val DEFAULT_UPDATE_DATE: LocalDate = LocalDate(2026, 11, 1)
 	}
 	
 	/**

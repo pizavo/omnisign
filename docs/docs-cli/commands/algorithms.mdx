@@ -39,7 +39,7 @@ at the end.
 | `RIPEMD160` | Legacy, 160-bit output. **Expired** since 2014-08-01; see below.       |
 
 `WHIRLPOOL` and `RIPEMD160` expired, under ETSI TS 119 312 as the default validation policy of
-DSS 6.5.1 encodes it, before that policy was last updated. The default expiration level, `FAIL`,
+DSS 6.5.2 encodes it, before that policy was last updated. The default expiration level, `FAIL`,
 therefore refuses to sign or timestamp with either, and `algorithms hash list` marks both
 `❌ EXPIRED`. Use them only where a verifier needs them, after moving the date of the one you need with
 an [expiration date override](../configuration/overview#expiration-date-overrides).
@@ -114,7 +114,7 @@ The ETSI rules for signatures do not list EdDSA, so validators that go by them, 
 RSA or an EC key for a signature that has to be accepted.
 
 The key has an expiration date of its own, by its type and size. Under the default validation policy it
-is 2027-01-01 for an RSA or DSA key of 1900 to 2999 bits, which covers the common 2048-bit ones: they
+is 2029-01-01 for an RSA or DSA key of 1900 to 2999 bits, which covers the common 2048-bit ones: they
 sign with a warning from that date on. Shorter keys of these types, and EC keys below 256 bits, have
 expired and are refused.
 [Expiration date overrides](../configuration/overview#expiration-date-overrides) says how to change the
