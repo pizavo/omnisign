@@ -462,10 +462,15 @@ class CostlyDocuments {
 	fun holderNamed(name: String): ByteArray = withRevocationMaterial(listOf(holder(name)))
 
 	/** A signed document whose signer's certificate has [count] extensions that nobody knows. */
-	fun extensions(count: Int): ByteArray {
-		val unknown = List(count) {
-			Extension(ASN1ObjectIdentifier("1.3.6.1.4.1.99999.2.$it"), false, byteArrayOf(5, 0))
-		}
+	fun extensions(count: Int): ByteArray =
+		extensions(List(count) { ASN1ObjectIdentifier("1.3.6.1.4.1.99999.2.$it") })
+
+	/** A signed document whose signer's certificate has [count] extensions with the longest identifiers there are. */
+	fun longIdentifiers(count: Int): ByteArray = extensions(List(count) { identifierOf(4_096, it) })
+
+	/** A signed document whose signer's certificate has an extension for each of [identifiers]. */
+	private fun extensions(identifiers: List<ASN1ObjectIdentifier>): ByteArray {
+		val unknown = identifiers.map { Extension(it, false, byteArrayOf(5, 0)) }
 		val leaf = certificate(
 			X500Name("CN=signer"), signerKey.info(), X500Name("CN=authority"), authorityKey, extensions = unknown,
 		)
@@ -765,6 +770,11 @@ class CostlyDocuments {
 	}
 
 	companion object {
+		/** An identifier of [bytes] bytes, all for one number, which ends with [last], at most 127. */
+		fun identifierOf(bytes: Int, last: Int = 0): ASN1ObjectIdentifier = ASN1ObjectIdentifier.fromContents(
+			ByteArray(bytes) { if (it == bytes - 1) last.toByte() else 0xFF.toByte() }
+		)
+
 		/** A name of [parts] parts. */
 		fun nameOf(parts: Int) = X500Name(Array(parts) { RDN(BCStyle.CN, DERUTF8String("part $it")) })
 

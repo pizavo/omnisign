@@ -14,7 +14,7 @@ import kotlin.time.DurationUnit
  * About how long the steps take that DSS makes with one ASN.1 object, such as a certificate, a revocation list or
  * a signature, and that need far more time than its size suggests while they call nothing back.
  *
- * There are six kinds of them:
+ * There are seven kinds of them:
  * - Java brings the accents that follow one another in a name into a fixed order, for which it compares each with
  *   those before it.
  * - Things that an identifier tells apart, such as the extensions of a certificate or the attributes of a signature,
@@ -28,10 +28,12 @@ import kotlin.time.DurationUnit
  *   had as much of it as references. How a document spreads them over attributes and lists makes no difference.
  * - DSS writes some numbers in decimal, such as the serial number of a certificate or the number of a revocation
  *   list, and that takes the longer for each digit the more of them there are.
+ * - An identifier is written in decimal too, by BouncyCastle for each extension and attribute that it reads and by
+ *   DSS for its reports. It can have 4096 bytes.
  *
  * An honest object has two or three accents in a row, a dozen extensions, a timestamp, names with less than ten
- * parts, a reference or two and serial numbers of 20 bytes. So few count for nothing here, while a number that no
- * honest object needs counts as if it took for ever.
+ * parts, a reference or two, identifiers of up to 20 bytes and serial numbers of 20 bytes. So few count for nothing
+ * here, while a number that no honest object needs counts as if it took for ever.
  * An object that is not well-formed is estimated up to the place where that shows, since nothing reads it further.
  *
  * @param encoded The object, in DER or BER.
@@ -111,6 +113,7 @@ class Asn1WorkEstimate(private val encoded: ByteArray, private val maxJoins: Int
 		}
 		val until = element.until ?: return null
 		if (until - element.from > MAX_NUMBER_BYTES && isNumber(element, parent)) nanoseconds = Double.POSITIVE_INFINITY
+		if (element.tag in IDENTIFIERS) addIdentifier(until - element.from)
 		if (element.tag == TEXT) addAccents(String(encoded, element.from, until - element.from, Charsets.UTF_8))
 		if (element.tag == OCTETS && parent != OCTETS_IN_PIECES && depth > 0 && holdsObject(element, until)) {
 			walk(element.from, until, depth - 1, OCTETS)
@@ -123,6 +126,11 @@ class Asn1WorkEstimate(private val encoded: ByteArray, private val maxJoins: Int
 		if (maxJoins == 0) return
 		runCatching { ASN1OctetString.getInstance(encoded.copyOfRange(from, until)).octets }
 			.onSuccess { nanoseconds += Asn1WorkEstimate(it, maxJoins - 1).time.toDouble(DurationUnit.NANOSECONDS) }
+	}
+
+	/** Add up what an identifier of [bytes] takes. */
+	private fun addIdentifier(bytes: Int) {
+		if (bytes > ORDINARY) nanoseconds += NANOSECONDS_PER_IDENTIFIER_BYTE * bytes.toDouble().pow(2)
 	}
 
 	/** Add up what the accents in [text] take. */
@@ -211,6 +219,9 @@ class Asn1WorkEstimate(private val encoded: ByteArray, private val maxJoins: Int
 		private const val SET = 0x31
 		private const val UNKNOWN_LENGTH = 0x80
 
+		/** The tags of an identifier: its usual one, and that of one among the alternative names of a certificate. */
+		private val IDENTIFIERS = listOf(IDENTIFIER, 0x88)
+
 		/** The tags of the least and the most times that a certificate allows or excludes a name. */
 		private val LIMITS_OF_NAMES = 0x80..0x81
 
@@ -236,7 +247,7 @@ class Asn1WorkEstimate(private val encoded: ByteArray, private val maxJoins: Int
 		/** The attributes that carry timestamps. */
 		private val ATTRIBUTES_OF_TIMESTAMPS = CAdESUtils.getTimestampOids().toSet()
 
-		/** The most accents in a row, and the most members of a list, that count for nothing. */
+		/** The most accents in a row, members of a list and bytes of an identifier that count for nothing. */
 		private const val ORDINARY = 32
 
 		/** About how long it takes to compare one accent with one before it, in all the places that do so. */
@@ -244,6 +255,9 @@ class Asn1WorkEstimate(private val encoded: ByteArray, private val maxJoins: Int
 
 		/** About how long it takes to look at one member of a list, in all the places that do so. */
 		private const val NANOSECONDS_PER_MEMBER = 10.0
+
+		/** About how long each byte of an identifier takes for each byte it has, in all the places that write it. */
+		private const val NANOSECONDS_PER_IDENTIFIER_BYTE = 8.0
 
 		/** About how long it takes to read one byte of a timestamp for each comparison with another. */
 		private const val NANOSECONDS_PER_BYTE = 12.0
