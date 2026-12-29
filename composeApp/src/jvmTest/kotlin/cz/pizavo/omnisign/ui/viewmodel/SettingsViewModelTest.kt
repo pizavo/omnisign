@@ -7,6 +7,7 @@ import cz.pizavo.omnisign.domain.model.config.*
 import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
+import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.TrustStoreError
@@ -21,6 +22,7 @@ import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.domain.model.trust.TrustedListLoadProgress
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.port.ConfigArchivePort
+import cz.pizavo.omnisign.domain.port.PolicyAlgorithmDatesPort
 import cz.pizavo.omnisign.domain.port.RenewalRunRecordStore
 import cz.pizavo.omnisign.domain.port.SchedulerPort
 import cz.pizavo.omnisign.domain.port.TrustedListRefreshPort
@@ -57,6 +59,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.*
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.LocalDate
 import kotlin.coroutines.CoroutineContext
 import kotlin.io.path.Path
 import kotlin.io.path.absolutePathString
@@ -595,6 +598,65 @@ class SettingsViewModelTest : FunSpec({
             vm.state.value.algorithmConstraints shouldBe constraints
             vm.state.value.followValidationPolicy shouldBe true
             vm.hasChanges.value shouldBe true
+        }
+    }
+
+    test("a save writes a date chosen for an algorithm beside the other settings, and one chosen meanwhile stays") {
+        runTest(testDispatcher) {
+            val constraints = AlgorithmConstraintsConfig(
+                expirationLevel = AlgorithmConstraintLevel.WARN,
+                expirationDateOverrides = mapOf("MD5" to "2030-12-31"),
+            )
+            val stored = baseConfig.copy(
+                global = baseGlobal.copy(validation = ValidationConfig(algorithmConstraints = constraints)),
+            )
+            coEvery { configRepository.loadConfig() } returns stored.right()
+            val saved = slot<AppConfig>()
+            val written = CompletableDeferred<OperationResult<Unit>>()
+            coEvery { configRepository.saveConfig(capture(saved)) } coAnswers { written.await() }
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, credentialStore = credentialStore, ioDispatcher = testDispatcher,
+            )
+            vm.load()
+            advanceUntilIdle()
+            val rsa = ExpiringAlgorithm("RSA", 1900, LocalDate(2027, 1, 1))
+            val sha = ExpiringAlgorithm("SHA224", null, LocalDate(2027, 1, 1))
+
+            vm.updateState { it.withAlgorithmDate(rsa, LocalDate(2030, 1, 1)) }
+            vm.save()
+            advanceUntilIdle()
+            vm.updateState { it.withAlgorithmDate(sha, LocalDate(2031, 1, 1)) }
+            written.complete(Unit.right())
+            advanceUntilIdle()
+
+            val wanted = constraints.copy(
+                expirationDateOverrides = mapOf("MD5" to "2030-12-31", "RSA:1900" to "2030-01-01"),
+            )
+            saved.captured.global.validation.algorithmConstraints shouldBe wanted
+            vm.state.value.algorithmConstraints shouldBe wanted
+            vm.state.value.chosenAlgorithmDates shouldBe mapOf(sha.key to LocalDate(2031, 1, 1))
+            vm.hasChanges.value shouldBe true
+
+            vm.updateState { it.withAlgorithmDate(sha, sha.date) }
+            advanceUntilIdle()
+            vm.hasChanges.value shouldBe false
+        }
+    }
+
+    test("the algorithms a policy lets expire are read through the port, and not at all without one") {
+        runTest(testDispatcher) {
+            val algorithms = listOf(ExpiringAlgorithm("RSA", 1900, LocalDate(2027, 1, 1)))
+            val port = mockk<PolicyAlgorithmDatesPort>()
+            every { port.expiringAlgorithms(ValidationPolicyType.CUSTOM_FILE, "/etc/policy.xml") } returns
+                algorithms.right()
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, ioDispatcher = testDispatcher, policyAlgorithmDates = port,
+            )
+
+            vm.readExpiringAlgorithms.shouldNotBeNull()(ValidationPolicyType.CUSTOM_FILE, "/etc/policy.xml") shouldBe
+                algorithms.right()
+            SettingsViewModel(getConfig, setGlobalConfig, ioDispatcher = testDispatcher).readExpiringAlgorithms
+                .shouldBeNull()
         }
     }
 

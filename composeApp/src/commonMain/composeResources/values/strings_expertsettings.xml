@@ -1,0 +1,10 @@
+<resources>
+	<string name="expertsettings_locked">These settings are locked, as a wrong value can do harm.</string>
+	<string name="expertsettings_turn_on">Turn on expert mode</string>
+	<string name="expertsettings_on">Expert mode is on until you close Settings.</string>
+	<string name="expertsettings_turn_off">Turn off</string>
+	<string name="expertsettings_question_title">Turn on expert mode?</string>
+	<string name="expertsettings_question_harm">Expert mode unlocks settings that can do harm. With a wrong value, OmniSign may trust what it should not, or no longer work as it should. Change them only if you know what they do.</string>
+	<string name="expertsettings_question_end">Expert mode ends when you close Settings.</string>
+	<string name="expertsettings_question_agree">I understand, turn it on</string>
+</resources>

@@ -11,6 +11,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
 import cz.pizavo.omnisign.domain.port.ConfigArchivePort
+import cz.pizavo.omnisign.domain.port.PolicyAlgorithmDatesPort
 import cz.pizavo.omnisign.domain.port.RenewalActivityProbe
 import cz.pizavo.omnisign.domain.port.RenewalRunRecordStore
 import cz.pizavo.omnisign.domain.port.SchedulerPort
@@ -170,6 +171,7 @@ fun IslandLayout(
 			trustStore = koin.getOrNull<TrustStore>(),
 			renewalRunRecordStore = koin.getOrNull<RenewalRunRecordStore>(),
 			renewalActivityProbe = koin.getOrNull<RenewalActivityProbe>(),
+			policyAlgorithmDates = koin.getOrNull<PolicyAlgorithmDatesPort>(),
 		)
 	}
 	val renewalStatusViewModel: RenewalStatusViewModel? = koinViewModelOrNull { koin ->
@@ -534,6 +536,7 @@ fun IslandLayout(
 						onStageTrustedCert = { bytes, type, source ->
 							settingsViewModel?.stageGlobalTrustedCert(bytes, type, source)
 						},
+						readExpiringAlgorithms = settingsViewModel?.readExpiringAlgorithms,
 						languageTag = languageTag,
 						dateFormat = dateFormat,
 						onLanguageChange = onLanguageChange,

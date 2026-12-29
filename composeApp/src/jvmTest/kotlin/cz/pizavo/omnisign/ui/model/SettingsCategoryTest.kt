@@ -19,7 +19,7 @@ import org.jetbrains.compose.resources.getString
 /**
  * Unit tests for [SettingsCategory] enum, focusing on the Appearance group
  * added for the Linux native-title-bar toggle, the Network group that holds the proxy, and the
- * Validation group, which offers no setting for expired algorithms.
+ * Validation group, whose entry for expiring algorithms stands below the policy it is about.
  */
 @OptIn(ExperimentalTestApi::class)
 class SettingsCategoryTest : FunSpec({
@@ -68,9 +68,10 @@ class SettingsCategoryTest : FunSpec({
 		}
 	}
 
-	test("Validation holds the policy, the trusted certificates and the trusted lists alone") {
+	test("Validation holds the policy, what the user changes about its dates, and what is trusted beside it") {
 		SettingsCategory.Validation.children shouldBe listOf(
 			SettingsCategory.ValidationPolicy,
+			SettingsCategory.AlgorithmExpiry,
 			SettingsCategory.TrustedCertificates,
 			SettingsCategory.CustomTrustedLists,
 		)

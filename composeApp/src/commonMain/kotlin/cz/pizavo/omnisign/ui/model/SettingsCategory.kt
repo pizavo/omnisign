@@ -47,6 +47,9 @@ enum class SettingsCategory(
     /** Validation policy and trust source settings. */
     ValidationPolicy(parent = Validation),
 
+    /** Until when the algorithms are accepted that the validation policy lets expire (desktop only). */
+    AlgorithmExpiry(parent = Validation),
+
     /** Directly trusted CA and TSA certificates for the global scope. */
     TrustedCertificates(parent = Validation),
 
@@ -110,6 +113,7 @@ enum class SettingsCategory(
         Proxy -> stringResource(Res.string.settingscat_proxy)
         Validation -> stringResource(Res.string.settingscat_validation)
         ValidationPolicy -> stringResource(Res.string.settingscat_validation_policy)
+        AlgorithmExpiry -> stringResource(Res.string.settingscat_algorithm_expiry)
         TrustedCertificates -> stringResource(Res.string.settingscat_trusted_certificates)
         CustomTrustedLists -> stringResource(Res.string.settingscat_custom_trusted_lists)
         Archiving -> stringResource(Res.string.settingscat_archiving)
@@ -147,6 +151,7 @@ enum class SettingsCategory(
         Proxy -> stringResource(Res.string.settingscat_proxy_desc)
         Validation -> stringResource(Res.string.settingscat_validation_desc)
         ValidationPolicy -> stringResource(Res.string.settingscat_validation_policy_desc)
+        AlgorithmExpiry -> stringResource(Res.string.settingscat_algorithm_expiry_desc)
         TrustedCertificates -> stringResource(Res.string.settingscat_trusted_certificates_desc)
         CustomTrustedLists -> stringResource(Res.string.settingscat_custom_trusted_lists_desc)
         Archiving -> stringResource(Res.string.settingscat_archiving_desc)

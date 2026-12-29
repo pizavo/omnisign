@@ -11,6 +11,7 @@ import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.ui.platform.isBlankOrAbsoluteFilePath
+import kotlinx.datetime.LocalDate
 
 /**
  * Mutable-friendly UI state for the global configuration edit dialog.
@@ -54,10 +55,12 @@ import cz.pizavo.omnisign.ui.platform.isBlankOrAbsoluteFilePath
  * @property useEuLotl Whether to use the EU List of Trusted Lists.
  * @property alertIfNotEuLotl Whether the validation UI flags signatures not anchored on the EU LOTL.
  * @property algorithmConstraints The stored levels and dates for expired algorithms, as the configuration held them
- *   when the dialog loaded it. The form only names what they change about the validation policy
- *   ([differencesFromPolicy]).
+ *   when the dialog loaded it. What the next save makes of them is [pendingAlgorithmConstraints].
  * @property followValidationPolicy Whether the next save removes the levels and dates in [algorithmConstraints], so
  *   that the validation policy's own apply. Off until the user asks for it, so that no other save does.
+ * @property chosenAlgorithmDates The dates the user has chosen for single algorithms since the configuration was
+ *   loaded or saved, by the entry of the validation policy each one is for, and `null` for the policy's own date. The
+ *   next save writes them over the stored ones, also over those [followValidationPolicy] leaves.
  * @property customTrustedLists Registered external trusted list sources.
  * @property trustedCertificates Global-scope directly-trusted certificates currently in the
  *   app-managed trust store (the baseline loaded when the dialog opened). The form lists them all,
@@ -148,6 +151,7 @@ data class GlobalConfigEditState(
 	val alertIfNotEuLotl: Boolean = false,
 	val algorithmConstraints: AlgorithmConstraintsConfig = DEFAULTS.validation.algorithmConstraints,
 	val followValidationPolicy: Boolean = false,
+	val chosenAlgorithmDates: Map<AlgorithmDateKey, LocalDate?> = emptyMap(),
 	val customTrustedLists: List<CustomTrustedListConfig> = emptyList(),
 	val trustedCertificates: List<TrustedCertificate> = emptyList(),
 	val pendingTrustedCertAdds: List<PendingTrustedCert> = emptyList(),
@@ -371,6 +375,9 @@ data class GlobalConfigEditState(
 	/**
 	 * Compare only the persistable content fields of two states, ignoring
 	 * transient UI properties like [saving], [error], and [tlAddError].
+	 *
+	 * The levels and dates for expired algorithms are compared as a save leaves them, so a date that was
+	 * changed and then changed back is no change.
 	 */
 	fun contentEquals(other: GlobalConfigEditState): Boolean =
 		defaultHashAlgorithm == other.defaultHashAlgorithm &&
@@ -395,7 +402,7 @@ data class GlobalConfigEditState(
 				allowExpiredCertificate == other.allowExpiredCertificate &&
 				useEuLotl == other.useEuLotl &&
 				alertIfNotEuLotl == other.alertIfNotEuLotl &&
-				followValidationPolicy == other.followValidationPolicy &&
+				pendingAlgorithmConstraints == other.pendingAlgorithmConstraints &&
 				customTrustedLists == other.customTrustedLists &&
 				pendingTrustedCertAdds == other.pendingTrustedCertAdds &&
 				pendingTrustedCertRemovals == other.pendingTrustedCertRemovals &&
@@ -418,7 +425,8 @@ data class GlobalConfigEditState(
 	 *
 	 * Everything the dialog does not edit is kept from [base], so a save does not erase what the
 	 * CLI or an import set there: the trusted certificate references, and the algorithm expiration
-	 * levels and dates, which only [followValidationPolicy] removes ([savedAlgorithmConstraints]).
+	 * levels and dates, of which only [followValidationPolicy] and [chosenAlgorithmDates] change any
+	 * ([savedAlgorithmConstraints]).
 	 *
 	 * A default signature level the two timestamp checkboxes cannot express, B-T, is kept the same
 	 * way: it shows as the signature timestamp ticked, as B-LT does, and is kept unless the boxes are
@@ -467,10 +475,12 @@ data class GlobalConfigEditState(
 
 	/**
 	 * The levels and dates for expired algorithms that a save writes where the configuration holds [stored]: those
-	 * themselves, or, with [followValidationPolicy], none, so that the validation policy's own apply.
+	 * themselves, or, with [followValidationPolicy], none, so that the validation policy's own apply, and in either
+	 * case the [chosenAlgorithmDates] over them. Everything else [stored] holds is kept, and a date keeps the spelling
+	 * its key has there.
 	 */
-	fun savedAlgorithmConstraints(stored: AlgorithmConstraintsConfig): AlgorithmConstraintsConfig =
-		if (followValidationPolicy) {
+	fun savedAlgorithmConstraints(stored: AlgorithmConstraintsConfig): AlgorithmConstraintsConfig {
+		val kept = if (followValidationPolicy) {
 			stored.copy(
 				expirationLevel = null,
 				expirationLevelAfterUpdate = null,
@@ -479,6 +489,63 @@ data class GlobalConfigEditState(
 		} else {
 			stored
 		}
+		val (replaced, others) = kept.expirationDateOverrides.entries
+			.partition { AlgorithmDateKey.parse(it.key) in chosenAlgorithmDates }
+		val chosen = chosenAlgorithmDates.mapNotNull { (key, date) ->
+			val text = replaced.firstOrNull { AlgorithmDateKey.parse(it.key) == key }?.key ?: key.text
+			date?.let { text to it.toString() }
+		}
+		return kept.copy(expirationDateOverrides = others.associate { it.toPair() } + chosen)
+	}
+
+	/** The levels and dates for expired algorithms as the next save leaves them, going by those that were loaded. */
+	val pendingAlgorithmConstraints: AlgorithmConstraintsConfig
+		get() = savedAlgorithmConstraints(algorithmConstraints)
+
+	/**
+	 * This form with [date] chosen for [algorithm]. The date the validation policy gives it is not written into the
+	 * settings: the algorithm follows the policy again instead ([followingValidationPolicyFor]).
+	 */
+	fun withAlgorithmDate(algorithm: ExpiringAlgorithm, date: LocalDate): GlobalConfigEditState =
+		if (date == algorithm.date) {
+			followingValidationPolicyFor(algorithm)
+		} else {
+			copy(chosenAlgorithmDates = chosenAlgorithmDates + (algorithm.key to date))
+		}
+
+	/**
+	 * This form with [algorithm] following the validation policy again, whichever one that is by then: the date the
+	 * settings hold for it, stored or chosen since, is removed with the next save. Everything else stays.
+	 */
+	fun followingValidationPolicyFor(algorithm: ExpiringAlgorithm): GlobalConfigEditState =
+		copy(chosenAlgorithmDates = chosenAlgorithmDates + (algorithm.key to null))
+
+	/**
+	 * This form with every algorithm following the validation policy: the levels and dates that are stored are removed
+	 * with the next save, and those chosen so far are dropped. A date chosen after that is saved again.
+	 */
+	fun followingValidationPolicy(): GlobalConfigEditState =
+		copy(followValidationPolicy = true, chosenAlgorithmDates = emptyMap())
+
+	/**
+	 * This form after a save of [saved], the form as it was when the save started: it holds the levels and dates for
+	 * expired algorithms the save left, and of what the user asked for only what they changed while it ran.
+	 *
+	 * A request to follow the validation policy made meanwhile shows in the dates the save wrote that are no longer
+	 * chosen, also where [saved] held such a request already. It takes back the dates the save wrote, so those chosen
+	 * since are then kept whether the save wrote them too or not.
+	 */
+	fun withAlgorithmConstraintsSavedAs(saved: GlobalConfigEditState): GlobalConfigEditState {
+		val follow = followValidationPolicy &&
+			(!saved.followValidationPolicy || saved.chosenAlgorithmDates.keys.any { it !in chosenAlgorithmDates })
+		return copy(
+			algorithmConstraints = saved.pendingAlgorithmConstraints,
+			followValidationPolicy = follow,
+			chosenAlgorithmDates = chosenAlgorithmDates.filter { (key, date) ->
+				follow || key !in saved.chosenAlgorithmDates || date != saved.chosenAlgorithmDates[key]
+			},
+		)
+	}
 
 	companion object {
 

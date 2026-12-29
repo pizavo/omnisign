@@ -7,9 +7,11 @@ import arrow.core.flatMap
 import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.domain.model.config.ExpiringAlgorithm
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
+import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.localizableText
@@ -19,6 +21,7 @@ import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.port.ConfigArchivePort
+import cz.pizavo.omnisign.domain.port.PolicyAlgorithmDatesPort
 import cz.pizavo.omnisign.domain.port.RenewalActivityProbe
 import cz.pizavo.omnisign.domain.port.RenewalRunRecordStore
 import cz.pizavo.omnisign.domain.port.SchedulerPort
@@ -90,6 +93,8 @@ import kotlin.time.Instant
  * @param renewalActivityProbe Optional probe telling whether a renewal run is executing right now, so
  *   that a run marker left in the record can be reported as interrupted rather than as still in
  *   progress. `null` on targets that never run batch renewal (web).
+ * @param policyAlgorithmDates Optional reader of the algorithms a validation policy lets expire, behind
+ *   [readExpiringAlgorithms]. `null` on targets without a DSS backend (web).
  */
 class SettingsViewModel(
     private val getConfigUseCase: GetConfigUseCase,
@@ -105,6 +110,7 @@ class SettingsViewModel(
     private val trustStore: TrustStore? = null,
     private val renewalRunRecordStore: RenewalRunRecordStore? = null,
     private val renewalActivityProbe: RenewalActivityProbe? = null,
+    private val policyAlgorithmDates: PolicyAlgorithmDatesPort? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(blankEditState())
@@ -505,7 +511,6 @@ class SettingsViewModel(
         val passwordStored = if (saved.storesTimestampPassword) passwordKept else saved.keepsStoredPassword
         val savedServer = saved.savedTimestampServer
         val proxyPasswordKept = credentialStore != null && saved.proxy.storesPassword
-        val savedConstraints = saved.savedAlgorithmConstraints(saved.algorithmConstraints)
         val baseline = saved.copy(
             saving = false,
             error = error,
@@ -516,14 +521,13 @@ class SettingsViewModel(
             hasStoredPassword = passwordStored,
             loadedTimestampServer = savedServer,
             proxy = saved.proxy.savedAs(saved.proxy, proxyPasswordKept),
-            algorithmConstraints = savedConstraints,
-            followValidationPolicy = false,
             trustedCertificates = newBaseline,
             trustedCertsReadError = certsReadError,
             pendingTrustedCertAdds = emptyList(),
             pendingTrustedCertRemovals = emptySet(),
             trustedCertAddError = null,
-        ).let { if (passwordKept) it.copy(timestampPassword = Sensitive("")) else it }
+        ).withAlgorithmConstraintsSavedAs(saved)
+            .let { if (passwordKept) it.copy(timestampPassword = Sensitive("")) else it }
         val stillOpen = updateStateWithin(session) { live ->
             live.copy(
                 saving = false,
@@ -535,14 +539,12 @@ class SettingsViewModel(
                 hasStoredPassword = passwordStored,
                 loadedTimestampServer = savedServer,
                 proxy = live.proxy.savedAs(saved.proxy, proxyPasswordKept),
-                algorithmConstraints = savedConstraints,
-                followValidationPolicy = live.followValidationPolicy && !saved.followValidationPolicy,
                 trustedCertificates = newBaseline,
                 trustedCertsReadError = certsReadError,
                 pendingTrustedCertAdds = live.pendingTrustedCertAdds - saved.pendingTrustedCertAdds.toSet(),
                 pendingTrustedCertRemovals = live.pendingTrustedCertRemovals - saved.pendingTrustedCertRemovals,
                 trustedCertAddError = null,
-            ).let {
+            ).withAlgorithmConstraintsSavedAs(saved).let {
                 if (passwordKept && it.timestampUsername == saved.timestampUsername) {
                     it.copy(
                         timestampPassword = it.timestampPassword.takeUnless { password ->
@@ -810,6 +812,15 @@ class SettingsViewModel(
      * export of the server's configuration, as the dialog hides the import there.
      */
     val canBackup: Boolean get() = configArchive != null
+
+    /**
+     * Reads the algorithms that the validation policy of a type and, for a custom one, a path lets expire,
+     * on the [ioDispatcher] as it reads a file: `null` where no policy can be read, as on the web.
+     */
+    val readExpiringAlgorithms: (suspend (ValidationPolicyType, String) -> OperationResult<List<ExpiringAlgorithm>>)? =
+        policyAlgorithmDates?.let { dates ->
+            { type, path -> withContext(ioDispatcher) { dates.expiringAlgorithms(type, path) } }
+        }
 
     /**
      * Build the full-configuration export archive — a ZIP of the configuration plus the trusted

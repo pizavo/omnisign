@@ -15,6 +15,8 @@
 	<string name="settingscat_validation_desc">Configure document validation policy and trust sources.</string>
 	<string name="settingscat_validation_policy">Policy &amp; Trust</string>
 	<string name="settingscat_validation_policy_desc">Validation policy source, certificate revocation checking, and EU List of Trusted Lists integration.</string>
+	<string name="settingscat_algorithm_expiry">Algorithm Expiry</string>
+	<string name="settingscat_algorithm_expiry_desc">Until when OmniSign accepts algorithms that are going to expire.</string>
 	<string name="settingscat_trusted_certificates">Trusted Certificates</string>
 	<string name="settingscat_trusted_certificates_desc">Directly trusted CA and TSA certificates for the global scope, backed by the app-managed trust store and wired into DSS alongside any ETSI trusted lists without requiring an XML document. Additions and removals are staged and committed when you save. Profile-specific certificates are managed in the profile editor; the Trusted Certificates side panel shows a read-only overview.</string>
 	<string name="settingscat_custom_trusted_lists">Trusted Lists</string>

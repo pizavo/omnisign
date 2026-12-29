@@ -15,6 +15,8 @@
 	<string name="settingscat_validation_desc">Nakonfigurujte politiku validácie dokumentov a zdroje dôvery.</string>
 	<string name="settingscat_validation_policy">Politika a dôvera</string>
 	<string name="settingscat_validation_policy_desc">Zdroj politiky validácie, kontrola zrušenia certifikátov a integrácia so zoznamom dôveryhodných zoznamov EÚ (LOTL).</string>
+	<string name="settingscat_algorithm_expiry">Platnosť algoritmov</string>
+	<string name="settingscat_algorithm_expiry_desc">Dokedy OmniSign prijíma algoritmy, ktorým má vypršať platnosť.</string>
 	<string name="settingscat_trusted_certificates">Dôveryhodné certifikáty</string>
 	<string name="settingscat_trusted_certificates_desc">Priamo dôveryhodné certifikáty CA a TSA pre globálny rozsah, podporované úložiskom dôvery spravovaným aplikáciou a zapojené do DSS popri akýchkoľvek dôveryhodných zoznamoch ETSI bez potreby dokumentu XML. Pridania a odstránenia sa pripravia a potvrdia pri uložení. Certifikáty špecifické pre profil sa spravujú v editore profilu; bočný panel Dôveryhodné certifikáty zobrazuje prehľad iba na čítanie.</string>
 	<string name="settingscat_custom_trusted_lists">Dôveryhodné zoznamy</string>

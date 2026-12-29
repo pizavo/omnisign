@@ -1,0 +1,10 @@
+<resources>
+	<string name="expertsettings_locked">Tieto nastavenia sú zamknuté, pretože nesprávna hodnota môže spôsobiť škodu.</string>
+	<string name="expertsettings_turn_on">Zapnúť expertný režim</string>
+	<string name="expertsettings_on">Expertný režim je zapnutý, kým nezatvoríte Nastavenia.</string>
+	<string name="expertsettings_turn_off">Vypnúť</string>
+	<string name="expertsettings_question_title">Zapnúť expertný režim?</string>
+	<string name="expertsettings_question_harm">Expertný režim odomkne nastavenia, ktoré môžu spôsobiť škodu. S nesprávnou hodnotou môže OmniSign dôverovať niečomu, čomu by nemal, alebo prestať fungovať, ako má. Meňte ich, len ak viete, čo robia.</string>
+	<string name="expertsettings_question_end">Expertný režim sa skončí, len čo zatvoríte Nastavenia.</string>
+	<string name="expertsettings_question_agree">Rozumiem, zapnúť</string>
+</resources>

@@ -478,7 +478,9 @@ class GlobalConfigEditStateTest : FunSpec({
 	}
 
 	test("choosing to follow the validation policy is a change to save") {
-		val state = GlobalConfigEditState()
+		val state = GlobalConfigEditState(
+			algorithmConstraints = AlgorithmConstraintsConfig(expirationLevel = AlgorithmConstraintLevel.WARN),
+		)
 
 		state.contentEquals(state.copy(followValidationPolicy = true)) shouldBe false
 	}

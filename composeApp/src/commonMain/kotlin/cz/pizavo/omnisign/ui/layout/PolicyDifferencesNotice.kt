@@ -10,19 +10,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import cz.pizavo.omnisign.domain.model.text.shownInReport
-import cz.pizavo.omnisign.domain.model.value.formatDate
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.lumo.components.Button
 import cz.pizavo.omnisign.lumo.components.ButtonVariant
 import cz.pizavo.omnisign.lumo.components.Icon
 import cz.pizavo.omnisign.lumo.components.Text
 import cz.pizavo.omnisign.ui.model.PolicyDifference
-import cz.pizavo.omnisign.ui.platform.LocalAppDateFormat
-import cz.pizavo.omnisign.ui.platform.LocalAppLocale
-import kotlinx.datetime.LocalDate
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.atStartOfDayIn
 import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.icon_alert_warning
 import omnisign.composeapp.generated.resources.settings_policy_differences_accepted_until
@@ -34,7 +27,6 @@ import omnisign.composeapp.generated.resources.settings_policy_differences_befor
 import omnisign.composeapp.generated.resources.settings_policy_differences_expired_on
 import omnisign.composeapp.generated.resources.settings_policy_differences_follow
 import omnisign.composeapp.generated.resources.settings_policy_differences_follow_on_save
-import omnisign.composeapp.generated.resources.settings_policy_differences_key_size
 import omnisign.composeapp.generated.resources.settings_policy_differences_since_not_warned
 import omnisign.composeapp.generated.resources.settings_policy_differences_since_rejected
 import omnisign.composeapp.generated.resources.settings_policy_differences_since_warned
@@ -43,11 +35,12 @@ import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * A notice, below the choice of the validation policy, that names each way in which the stored settings
+ * A notice, below the choice of the validation policy, that names each way in which the settings
  * judge expired algorithms differently than the policy does, with a button to go back to the policy.
  * Shows nothing without such a difference.
  *
- * @param differences What the stored settings change about the policy.
+ * @param differences What the settings change about the policy: as a save leaves them, or, with [followOnSave], as
+ *   they are stored.
  * @param followOnSave Whether the user chose to follow the policy, which the next save does: the notice then says so
  *   in place of the button.
  * @param onFollow Called when the user chooses to follow the policy.
@@ -111,20 +104,10 @@ private fun PolicyDifference.text(): String = when (this) {
 /** The line that says until when this algorithm is accepted, or since when it has been expired. */
 @Composable
 private fun PolicyDifference.OwnDate.text(): String {
-	val name = shownInReport(algorithm)
-	val subject = keySize?.let { stringResource(Res.string.settings_policy_differences_key_size, name, it) } ?: name
 	val line = when {
 		passed -> Res.string.settings_policy_differences_expired_on
 		onlyShortens -> Res.string.settings_policy_differences_accepted_until_latest
 		else -> Res.string.settings_policy_differences_accepted_until
 	}
-	return stringResource(line, subject, date.shown())
+	return stringResource(line, algorithmText(algorithm, keySize), date.shown())
 }
-
-/** This day in the date format and the language of the app, whatever time zone the user is in. */
-@Composable
-private fun LocalDate.shown(): String = atStartOfDayIn(TimeZone.UTC).formatDate(
-	timeZone = TimeZone.UTC,
-	dateFormat = LocalAppDateFormat.current,
-	language = LocalAppLocale.current,
-)

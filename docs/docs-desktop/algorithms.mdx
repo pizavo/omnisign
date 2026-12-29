@@ -53,7 +53,8 @@ apply to it.
 Some algorithms are considered expired under the DSS default ETSI validation policy
 (ETSI TS 119 312). OmniSign refuses to sign with an algorithm that had expired when the policy was last
 updated, and signs with a warning when it has expired since: see
-[Expired algorithms](guides/settings.mdx#expired-algorithms).
+[Expired algorithms](guides/settings.mdx#expired-algorithms). You can also
+[accept a single algorithm longer](#accepting-one-algorithm-longer).
 An algorithm expires at 00:00 UTC of its expiration date.
 
 | Algorithm   | Expiration date |
@@ -76,6 +77,27 @@ The signing key has an expiration date too, by its type and size:
 With the default settings a 2048-bit RSA key therefore signs with a warning from 2027-01-01 on, and a
 key that expired before the policy was last updated is refused. A key on a token that lists its
 certificates without a PIN is judged before the app asks for the PIN.
+
+### Accepting one algorithm longer
+
+You can accept a single algorithm for longer than the validation policy does, without changing anything
+about the others: turn on the [expert mode](guides/settings.mdx#expert-mode) under **Settings →
+Validation → Algorithm Expiry** and choose a later date for it.
+
+Take an RSA key of 2048 bits, which the entry *RSA, from 1900 bits* is for. After the date in the policy
+OmniSign goes on signing with it, and signatures made with it still validate, but both give a warning. A
+later date takes that warning away until the day you chose. It matters more once a new version of
+OmniSign brings a newer policy that counts the algorithm among those that had already expired: without a
+date of your own the key is then rejected, and with one it is accepted until your date.
+
+To give up a date of your own, click **Follow the validation policy** below the algorithm and then
+**Save**. The algorithm follows the validation policy again, also when an update of OmniSign brings a
+newer one.
+
+Only OmniSign knows about your date. Other programs go by their own rules, so after the date in the
+validation policy they may reject signatures, timestamps and certificates with the algorithm, although
+OmniSign still shows them as valid. That includes documents you sign yourself, so sign with a longer key
+or another algorithm when others have to accept your signature.
 
 ## Encryption algorithms
 
