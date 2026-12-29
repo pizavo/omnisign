@@ -520,7 +520,7 @@ class DssWarningSanitizerTest : FunSpec({
 		)
 	}
 
-	test("a proof-of-existence detail DSS 6.5.1 does not produce is kept as DSS words it, not reported as stale") {
+	test("a proof-of-existence detail DSS 6.5.2 does not produce is kept as DSS words it, not reported as stale") {
 		val unknownEntry = "Revocation data is missing for one or more POE(s). [C-BBBB2222: Revocation data is pending!]"
 		val result = sanitizer.sanitize(
 			listOf(
@@ -560,7 +560,7 @@ class DssWarningSanitizerTest : FunSpec({
 		)?.first shouldBe WarningCategory.REVOCATION_NOT_FOUND
 	}
 	
-	test("a CRL that could not be retrieved, as DSS 6.5.1 words it, is classified as REVOCATION_NOT_FOUND") {
+	test("a CRL that could not be retrieved, as DSS 6.5.2 words it, is classified as REVOCATION_NOT_FOUND") {
 		sanitizer.classify(
 			"CRL DSS Exception: Unable to retrieve CRL for certificate with Id 'C-4F2A9C' " +
 					"from URL 'http://crl.example.com/ca.crl'. Reason : Read timed out"

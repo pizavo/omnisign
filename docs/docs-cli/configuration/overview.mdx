@@ -253,7 +253,7 @@ were last updated. Two levels say what happens to an algorithm once its date has
 accepts it with a warning, `INFORM` with a note in the validation report alone, and `IGNORE` without a
 word.
 
-Take an RSA key of 2048 bits, which expires on 2027-01-01 under the default policy. From that day on
+Take an RSA key of 2048 bits, which expires on 2029-01-01 under the default policy. From that day on
 `sign` still signs with it, and `validate` accepts what is signed with it, both with a warning. With
 `--algo-expiration-level-after-update FAIL` both refuse it. Once a new version of OmniSign brings a
 policy that was updated after that day, the key is rejected, unless the new policy gives it a later
@@ -290,8 +290,8 @@ own date for that algorithm, and a warning in the log says so. A date in any oth
   or later than the policy's.
 - The policy dates RSA, RSASSA-PSS, DSA, ECDSA and PLAIN-ECDSA by key size. Each of its entries
   covers keys of at least that size, and a key stays acceptable until the latest date among the
-  entries that cover it. In the default policy of DSS 6.5.1, a 2048-bit RSA key is acceptable until
-  2027-01-01, the date of the 1900-bit entry, and a 3072-bit key until 2035-01-01, that of the
+  entries that cover it. In the default policy of DSS 6.5.2, a 2048-bit RSA key is acceptable until
+  2029-01-01, the date of the 1900-bit entry, and a 3072-bit key until 2035-01-01, that of the
   3000-bit entry. `ALGORITHM:KEY_SIZE=DATE`, such as `RSA:1900=2030-12-31`, changes the entry for
   that key size, or adds one when the policy has none.
 - `ALGORITHM=DATE` for an algorithm dated by key size, such as `RSA=2030-12-31`, gives its date to
@@ -313,7 +313,7 @@ omnisign config set \
 dates. For a date on or before the policy update date `--algo-expiration-level` says what happens then,
 and for a later one `--algo-expiration-level-after-update`: `FAIL` refuses to sign, with an error that
 names the type and size of the key and its date, `WARN` signs with a warning, and `INFORM` and `IGNORE`
-say nothing. With the default settings a 2048-bit RSA key signs with a warning from 2027-01-01 on, and a
+say nothing. With the default settings a 2048-bit RSA key signs with a warning from 2029-01-01 on, and a
 1024-bit one is refused. The key on a token that lists its certificates without a PIN is judged before
 the PIN is asked for. This check goes by the dates of the default policy with your overrides, and does
 not read the file `--validation-policy-file` names.

@@ -465,9 +465,9 @@ The skipped documents are reported as errors, not as skips. They are retried in 
 At B-LTA, a re-timestamp is only worth keeping if it moves the document's deadline later. A timestamp
 server whose certificate expires within the renewal buffer, or whose signing key or algorithms stop
 being acceptable within it, issues timestamps that are due for renewal the moment they are made. Under
-the default policy of DSS 6.5.1 this includes any server that signs with a 2048-bit RSA key: such keys
-are accepted until 1 January 2027, so with the default 90-day buffer their timestamps have been due on
-issue since 3 October 2026.
+the default policy of DSS 6.5.2 this includes, from 3 October 2028 on, any server that signs with a
+2048-bit RSA key: such keys are accepted until 1 January 2029, so with the default 90-day buffer their
+timestamps are then due on issue.
 
 Renewing a document through such a server again would add a timestamp that ages out no later than the
 one it covers, so every run would grow the file and gain nothing. Each renewed document is therefore
@@ -475,8 +475,8 @@ assessed again before it replaces the original, and a re-timestamp whose new dea
 the document's current one is refused:
 
 ```
-[ERROR] /archive/a.pdf — the new timestamp would be due for renewal by 2027-01-01T00:00:00Z, no later
-        than the document's current deadline (2027-01-01T00:00:00Z): the timestamps from the timestamp
+[ERROR] /archive/a.pdf — the new timestamp would be due for renewal by 2029-01-01T00:00:00Z, no later
+        than the document's current deadline (2029-01-01T00:00:00Z): the timestamps from the timestamp
         server https://tsa.example.com rely on an algorithm or key size that stops being acceptable
         within the 90-day renewal buffer, so renewing through it cannot extend the protection; the
         original was left unchanged

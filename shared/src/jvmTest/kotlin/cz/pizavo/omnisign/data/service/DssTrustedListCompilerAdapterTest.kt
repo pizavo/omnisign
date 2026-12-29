@@ -11,6 +11,7 @@ import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import eu.europa.esig.dss.service.http.commons.CommonsDataLoader
 import eu.europa.esig.dss.service.http.commons.FileCacheDataLoader
+import eu.europa.esig.dss.spi.client.http.Protocol
 import eu.europa.esig.dss.spi.DSSUtils
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
@@ -103,7 +104,8 @@ class DssTrustedListCompilerAdapterTest : FunSpec({
 		val source = adapter.compileTo(draft("Corp", certificatePath("corp.der")), target.absolutePath)
 			.shouldBeRight()
 
-		val loader = FileCacheDataLoader(CommonsDataLoader()).apply { setFileCacheDirectory(tempdir()) }
+		val reader = CommonsDataLoader().apply { acceptedProtocols = listOf(Protocol.FILE) }
+		val loader = FileCacheDataLoader(reader).apply { setFileCacheDirectory(tempdir()) }
 		DSSUtils.toByteArray(loader.getDocument(source, true)) shouldBe target.readBytes()
 	}
 

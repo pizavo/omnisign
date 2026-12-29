@@ -73,7 +73,7 @@ global:
     # algorithmConstraints:
     #   expirationLevel: FAIL           # FAIL | WARN | INFORM | IGNORE
     #   expirationLevelAfterUpdate: WARN
-    #   policyUpdateDate: "2026-02-01"
+    #   policyUpdateDate: "2026-11-01"
     #   expirationDateOverrides: { SHA512: "2035-01-01", "RSA:1900": "2030-12-31" }
 
   # customPkcs11Libraries:              # only when the server signs with a PKCS#11 token
@@ -197,7 +197,7 @@ place, for validation and for this check: leave it out unless you keep a list of
 Under `FAIL` a sign request is refused with
 `422 EXPIRED_ALGORITHM` or `422 EXPIRED_KEY`, whose message names the date; under `WARN` it is signed,
 and the `X-OmniSign-Result` header carries a warning; under `INFORM` and `IGNORE` it is signed
-without one. With the default settings a 2048-bit RSA key signs with a warning from 2027-01-01 on.
+without one. With the default settings a 2048-bit RSA key signs with a warning from 2029-01-01 on.
 This check goes by the dates of the default policy with your overrides, and does not read a custom
 policy file.
 

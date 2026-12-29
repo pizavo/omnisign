@@ -315,7 +315,7 @@ class AdESPolicyTest : FunSpec({
 	
 	test("without overrides DSS dates RSA and ECDSA keys by their size") {
 		expiry(SignatureAlgorithm.RSA_SHA256, 1024) shouldBe "2019-10-01"
-		expiry(SignatureAlgorithm.RSA_SHA256, 2048) shouldBe "2027-01-01"
+		expiry(SignatureAlgorithm.RSA_SHA256, 2048) shouldBe "2029-01-01"
 		expiry(SignatureAlgorithm.RSA_SHA256, 3072) shouldBe "2035-01-01"
 		expiry(SignatureAlgorithm.ECDSA_SHA256, 224) shouldBe "2021-10-01"
 		expiry(SignatureAlgorithm.ECDSA_SHA256, 256).shouldBeNull()

@@ -152,7 +152,7 @@ The published POMs inherit their licence from the Apache parent POM; the shipped
 - `commons-io:commons-io:2.22.0` — cli, desktop, server
 - `commons-logging:commons-logging:1.4.0` — cli, desktop, server
 - `org.apache.commons:commons-collections4:4.6.0` — cli, desktop, server
-- `org.apache.commons:commons-lang3:3.21.0` — cli, desktop, server
+- `org.apache.commons:commons-lang3:3.22.0` — cli, desktop, server
 
 </details>
 
@@ -688,7 +688,7 @@ Ships in: cli, server, desktop.
 
 <details><summary>1 artifact(s)</summary>
 
-- `org.yaml:snakeyaml:2.6` — cli, desktop, server
+- `org.yaml:snakeyaml:2.7` — cli, desktop, server
 
 </details>
 
@@ -904,7 +904,7 @@ Licensed separately from the rest of veraPDF: this module is an Adobe XMP deriva
 
 <details><summary>1 artifact(s)</summary>
 
-- `org.verapdf:verapdf-xmp-core-jakarta:1.30.3` — cli, desktop, server
+- `org.verapdf:verapdf-xmp-core-jakarta:1.30.4` — cli, desktop, server
 
 </details>
 
@@ -938,9 +938,9 @@ Ships in: cli, server, desktop.
 
 <details><summary>3 artifact(s)</summary>
 
-- `org.bouncycastle:bcpkix-jdk18on:1.86` — cli, desktop, server
-- `org.bouncycastle:bcprov-jdk18on:1.86` — cli, desktop, server
-- `org.bouncycastle:bcutil-jdk18on:1.86` — cli, desktop, server
+- `org.bouncycastle:bcpkix-jdk18on:1.87` — cli, desktop, server
+- `org.bouncycastle:bcprov-jdk18on:1.87` — cli, desktop, server
+- `org.bouncycastle:bcutil-jdk18on:1.87` — cli, desktop, server
 
 </details>
 
@@ -999,48 +999,48 @@ The published POM names only "GNU Lesser General Public License"; the version an
 
 <details><summary>42 artifact(s)</summary>
 
-- `eu.europa.ec.joinup.sd-dss:dss-alert:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-cades:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-cms-object:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-cms:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-common-remote-dto:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-crl-parser-stream:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-crl-parser:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-detailed-report-jaxb:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-diagnostic-jaxb:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-document:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-enumerations:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-i18n:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-jaxb-common:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-jaxb-parsers:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-json-common:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-model:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-pades-pdfbox:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-pades:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-pdfa:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-policy-crypto-json:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-policy-crypto-xml:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-policy-jaxb:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-service:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-simple-certificate-report-jaxb:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-simple-report-jaxb:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-spi:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-timestamp-dto:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-timestamp-remote:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-token:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-tsl-validation:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-utils-apache-commons:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-utils:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-validation-job:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-validation:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-xades:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-xml-common:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:dss-xml-utils:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:specs-trusted-list-v211:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:specs-trusted-list:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:specs-validation-report:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:specs-xades:6.5.1` — cli, desktop, server
-- `eu.europa.ec.joinup.sd-dss:specs-xmldsig:6.5.1` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-alert:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-cades:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-cms-object:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-cms:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-common-remote-dto:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-crl-parser-stream:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-crl-parser:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-detailed-report-jaxb:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-diagnostic-jaxb:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-document:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-enumerations:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-i18n:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-jaxb-common:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-jaxb-parsers:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-json-common:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-model:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-pades-pdfbox:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-pades:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-pdfa:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-policy-crypto-json:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-policy-crypto-xml:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-policy-jaxb:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-service:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-simple-certificate-report-jaxb:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-simple-report-jaxb:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-spi:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-timestamp-dto:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-timestamp-remote:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-token:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-tsl-validation:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-utils-apache-commons:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-utils:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-validation-job:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-validation:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-xades:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-xml-common:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:dss-xml-utils:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:specs-trusted-list-v211:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:specs-trusted-list:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:specs-validation-report:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:specs-xades:6.5.2` — cli, desktop, server
+- `eu.europa.ec.joinup.sd-dss:specs-xmldsig:6.5.2` — cli, desktop, server
 
 </details>
 
@@ -1124,7 +1124,7 @@ Ships in: cli, server, desktop.
 
 <details><summary>1 artifact(s)</summary>
 
-- `com.sanctionco.jmail:jmail:2.1.0` — cli, desktop, server
+- `com.sanctionco.jmail:jmail:2.2.2` — cli, desktop, server
 
 </details>
 
@@ -1136,7 +1136,7 @@ Ships in: cli, server, desktop.
 
 <details><summary>1 artifact(s)</summary>
 
-- `com.github.erosb:json-sKema:0.32.0` — cli, desktop, server
+- `com.github.erosb:json-sKema:0.33.0` — cli, desktop, server
 
 </details>
 
@@ -1194,12 +1194,12 @@ Reached transitively through dss-pdfa.
 
 <details><summary>6 artifact(s)</summary>
 
-- `org.verapdf:core-jakarta:1.30.3` — cli, desktop, server
-- `org.verapdf:feature-reporting-jakarta:1.30.3` — cli, desktop, server
-- `org.verapdf:metadata-fixer-jakarta:1.30.3` — cli, desktop, server
-- `org.verapdf:parser:1.30.3` — cli, desktop, server
-- `org.verapdf:pdf-model:1.30.3` — cli, desktop, server
-- `org.verapdf:validation-model-jakarta:1.30.3` — cli, desktop, server
+- `org.verapdf:core-jakarta:1.30.4` — cli, desktop, server
+- `org.verapdf:feature-reporting-jakarta:1.30.4` — cli, desktop, server
+- `org.verapdf:metadata-fixer-jakarta:1.30.4` — cli, desktop, server
+- `org.verapdf:parser:1.30.4` — cli, desktop, server
+- `org.verapdf:pdf-model:1.30.4` — cli, desktop, server
+- `org.verapdf:validation-model-jakarta:1.30.4` — cli, desktop, server
 
 </details>
 
@@ -1797,7 +1797,7 @@ This product includes software developed at
 The Apache Software Foundation (https://www.apache.org/).
 ```
 
-### org.apache.commons:commons-lang3:3.21.0
+### org.apache.commons:commons-lang3:3.22.0
 
 ```text
 Apache Commons Lang

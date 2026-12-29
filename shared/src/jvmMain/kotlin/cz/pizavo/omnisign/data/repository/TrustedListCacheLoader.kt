@@ -156,7 +156,10 @@ internal class TrustedListCacheLoader(
 		DSSExternalResourceException("What was downloaded was not stored", failure)
 
 	companion object {
-		/** The most bytes a trusted list can have. The largest of the EU's have a few million. */
+		/**
+		 * The most bytes a trusted list can have. The largest of the EU's have a few million. DSS takes in no more
+		 * than 20 MB over `http`, so this counts for a list from any other address and for one in a local file.
+		 */
 		internal const val MAX_LIST_BYTES = 64 * 1024 * 1024
 
 		/** The name of a trusted list's root element (ETSI TS 119 612). */

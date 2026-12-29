@@ -17,8 +17,8 @@ import io.kotest.matchers.shouldBe
  * The pre-signing [AlgorithmExpirationChecker] runs on every platform, the browser included, so it
  * cannot read the DSS policy and works from copies of it instead:
  * [AlgorithmExpirationChecker.DEFAULT_UPDATE_DATE], [HashAlgorithm.expirationDate], and the severity
- * levels of [AlgorithmConstraintsConfig.DEFAULT]. DSS revises that schedule between releases — 6.5.1
- * moved the `UpdateDate` from 2024-10-13 to 2026-02-01 — and a stale copy makes the pre-signing check
+ * levels of [AlgorithmConstraintsConfig.DEFAULT]. DSS revises that schedule between releases — 6.5.2
+ * moved the `UpdateDate` from 2026-02-01 to 2026-11-01 — and a stale copy makes the pre-signing check
  * disagree with the validation DSS performs on the very same signature. These tests therefore fail on
  * such an upgrade by design; the fix is to refresh the snapshot, not to relax the test.
  */
