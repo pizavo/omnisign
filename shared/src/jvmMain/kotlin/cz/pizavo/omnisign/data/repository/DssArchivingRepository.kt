@@ -19,6 +19,7 @@ import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
 import cz.pizavo.omnisign.domain.model.result.*
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.shownInReport
+import cz.pizavo.omnisign.domain.model.text.shownUrl
 import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.port.RenewalCheckCache
@@ -45,7 +46,6 @@ import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
 import eu.europa.esig.dss.pades.signature.PAdESService
 import eu.europa.esig.dss.pades.validation.PDFDocumentValidator
-import eu.europa.esig.dss.pdf.IPdfObjFactory
 import eu.europa.esig.dss.policy.EtsiValidationPolicyFactory
 import eu.europa.esig.dss.spi.DSSASN1Utils
 import eu.europa.esig.dss.spi.DSSUtils
@@ -179,6 +179,11 @@ class DssArchivingRepository(
 	 * does, a warning says so, and the certificates of the server are kept ([RenewalCheckCache.keepUntrustedServer]),
 	 * by which later checks know its timestamps ([passedOverInCheck]).
 	 *
+	 * The document timestamps that do not verify are always passed over, with a warning
+	 * ([TimestampHidingPdfObjectFactory]), and none of them verifies in the extended document
+	 * ([TimestampHidingPdfObjectFactory.readyToExtend]). When the extension itself added one, the timestamp server
+	 * failed, and the extended document is not returned.
+	 *
 	 * A renewal keeps an extended document only when its step brought what it was for. So before the timestamp server
 	 * is asked for anything, the extension to B-LTA is tried in memory ([rehearse]) and judged by the rule that decides
 	 * about the real one ([Extension.refusalFor]). What the certificate of the timestamp server itself needs only shows
@@ -235,7 +240,7 @@ class DssArchivingRepository(
 
 			/** What is known of the servers of the document timestamps in [bytes]. */
 			fun timestampTrustIn(bytes: ByteArray): TimestampTrust = if (tlWarnings.isEmpty()) {
-				readTimestampTrust(bytes, verifier, downloads, pdfObjectFactory())
+				readTimestampTrust(bytes, verifier, downloads, pdfObjectFactory(verifier))
 			} else {
 				TimestampTrust.UNKNOWN
 			}
@@ -243,8 +248,10 @@ class DssArchivingRepository(
 			val untrusted = timestampTrustIn(parameters.inputBytes).ifReplaceableBy(tsConfig.url, verifier, downloads)
 				.passedOverWith(parameters.lostSignatures)
 			val hidden = untrusted.ids()
-			service.setPdfObjFactory(SignatureHidingPdfObjectFactory(pdfObjectFactory(hidden)))
-			val signatures = readHeldSignatures(parameters.inputBytes, verifier, pdfObjectFactory(hidden))
+			val reading = pdfObjectFactory(verifier, hidden)
+			service.setPdfObjFactory(SignatureHidingPdfObjectFactory(reading))
+			val signatures = readHeldSignatures(parameters.inputBytes, verifier, reading)
+			val brokenTimestamps = reading.broken
 			val broken = signatures.brokenIds() + parameters.lostSignatures
 			val before = signatures.associate { it.id to it.level }
 			val held = signatures.filterNot { it.isBroken }.associate { it.id to it.level }
@@ -258,8 +265,8 @@ class DssArchivingRepository(
 			val renewalReason =
 				parameters.renewalReason.takeIf { parameters.targetLevel == SignatureLevel.PADES_BASELINE_LTA }
 			val needsTimestamp = signatures.any { it.level == SignatureLevel.PADES_BASELINE_B }
+			val document = InMemoryDocument(reading.readyToExtend(parameters.inputBytes), parameters.inputName)
 			if (renewalReason != null) {
-				val document = InMemoryDocument(parameters.inputBytes, parameters.inputName)
 				val trial = rehearse(document, resolvedConfig, anchors, broken, hidden, before).extension
 				trial.refusalFor(renewalReason)?.let { return it.left() }
 				if (!trial.keepsDocument()) return ArchivingError.breaksWhenChanged().left()
@@ -275,8 +282,7 @@ class DssArchivingRepository(
 			}
 			val logSession = logCapture.start()
 			try {
-				val extendedDocument =
-					service.extendDocument(InMemoryDocument(parameters.inputBytes, parameters.inputName), extendParams)
+				val extendedDocument = service.extendDocument(document, extendParams)
 
 				val warnings = statusAlert.drain() + logSession.stop()
 
@@ -286,12 +292,14 @@ class DssArchivingRepository(
 				if (!documentInputErrorDetector.keepsAll(parameters.inputBytes, outputBytes)) {
 					return ArchivingError.breaksWhenChanged().left()
 				}
-				val added =
-					timestampTrustIn(outputBytes).untrusted.addedTo(parameters.inputBytes, pdfObjectFactory())
+				val achieved = readPadesLevel(outputBytes, verifier, reading, broken)
+				if ((reading.broken - brokenTimestamps).isNotEmpty()) {
+					return ArchivingError.timestampNotVerified(shownUrl(tsConfig.url)).left()
+				}
+				val reached = achieved ?: readLevelOfAdditions(outputBytes, verifier, reading, broken)
+				val added = timestampTrustIn(outputBytes).untrusted
+					.addedTo(parameters.inputBytes, dssServiceFactory.buildPdfObjectFactory())
 				keepServer(tsConfig.url, added)
-				val achieved = readPadesLevel(outputBytes, verifier, pdfObjectFactory(hidden), broken)
-				val reached = achieved
-					?: readLevelOfAdditions(outputBytes, verifier, pdfObjectFactory(hidden), broken)
 				if (parameters.targetLevel == SignatureLevel.PADES_BASELINE_T &&
 					losesLongTermData(held, outputBytes, verifier, hidden)
 				) {
@@ -308,6 +316,7 @@ class DssArchivingRepository(
 					broken,
 					hidden,
 					before,
+					brokenTimestamps,
 				)
 				if (renewalReason != null && needsTimestamp) {
 					renewalCheckCache.keepDoubtedServer(
@@ -385,6 +394,8 @@ class DssArchivingRepository(
 	 *   for them alone counts for nothing.
 	 * @param hidden The DSS identifiers of the document timestamps the extension passed over ([UntrustedTimestamp]).
 	 * @param before The level each signature was at before, by its DSS identifier.
+	 * @param brokenTimestamps The DSS identifiers of the document timestamps that do not verify, to warn of. DSS saw
+	 *   none of them ([TimestampHidingPdfObjectFactory]), so it says nothing of them.
 	 */
 	private inner class Extension(
 		private val input: ByteArray,
@@ -397,6 +408,7 @@ class DssArchivingRepository(
 		private val broken: Set<String>,
 		private val hidden: Set<String>,
 		private val before: Map<String, SignatureLevel>,
+		private val brokenTimestamps: Set<String> = emptySet(),
 	) {
 		/** Whether the document is to have revocation data now. */
 		val needsRevocationData = targetLevel >= SignatureLevel.PADES_BASELINE_LT
@@ -422,7 +434,7 @@ class DssArchivingRepository(
 		val refused: Map<String, Set<String>> = finished?.let { refusedAnswers(it, verifier, anchors) }.orEmpty()
 
 		/** The certificates in the document, which is read again for them only when one is asked for. */
-		private val held by lazy { certificatesIn(output, pdfObjectFactory()) }
+		private val held by lazy { certificatesIn(output, pdfObjectFactory(verifier)) }
 
 		/** The certificates that the document uses, or `null` when it was not read. */
 		private val used: Set<String>? = finished?.usedCertificates?.mapTo(mutableSetOf()) { it.id }
@@ -445,7 +457,7 @@ class DssArchivingRepository(
 		/** The level each signature counts at in renewal now ([renewalLevels]). */
 		val levels: Map<SignatureWrapper, SignatureLevel> by lazy {
 			renewalLevels(finished?.signatures.orEmpty()) {
-				readLevelsOfAdditions(output, verifier, pdfObjectFactory(hidden))
+				readLevelsOfAdditions(output, verifier, pdfObjectFactory(verifier, hidden))
 			}
 		}
 
@@ -589,11 +601,10 @@ class DssArchivingRepository(
 			return warningSanitizer.sanitize(
 				warnings,
 				suppressedCategories = if (needsRevocationData) emptySet() else TIMESTAMP_SUPPRESSED_CATEGORIES,
-				findings = if (unusable.isEmpty()) {
-					emptyMap()
-				} else {
-					mapOf(DssWarningSanitizer.WarningCategory.REVOCATION_AFTER_CERTIFICATE_EXPIRY to unusable)
-				},
+				findings = mapOf(
+					DssWarningSanitizer.WarningCategory.REVOCATION_AFTER_CERTIFICATE_EXPIRY to unusable,
+					DssWarningSanitizer.WarningCategory.TIMESTAMP_BROKEN to brokenTimestamps,
+				).filterValues { it.isNotEmpty() },
 				ownWarnings = ownWarnings,
 				embeddedFor = finished?.let { certificatesWithUsableRevocation(it, refused) }.orEmpty(),
 				notRevoked = finished?.let { certificatesNotRevoked(it, refused, foundGood) }.orEmpty(),
@@ -628,7 +639,7 @@ class DssArchivingRepository(
 	): Boolean {
 		val withLongTermData = held.filterValues { it >= SignatureLevel.PADES_BASELINE_LT }.keys
 		if (withLongTermData.isEmpty()) return false
-		val holds = readLevelsOfAdditions(extended, verifier, pdfObjectFactory(hidden))
+		val holds = readLevelsOfAdditions(extended, verifier, pdfObjectFactory(verifier, hidden))
 		return withLongTermData.any { id -> holds[id].let { it == null || it < SignatureLevel.PADES_BASELINE_LT } }
 	}
 
@@ -660,6 +671,13 @@ class DssArchivingRepository(
 	 * server, and no longer counts once another server is configured. Neither is one on a file with a timestamp of
 	 * which nobody can tell yet who trusts its server ([TimestampTrust.isSettled]), as it may have to be passed over
 	 * tomorrow. While the anchors that are missing may be the ones that say so, none is passed over.
+	 *
+	 * Those that do not verify are passed over in every check ([TimestampHidingPdfObjectFactory]), even when their
+	 * servers are trusted. That changes only with the file, so a verdict without them can be cached. But a verdict
+	 * without one that lacks the certificate of its server ([TimestampHidingPdfObjectFactory.unattributed]) is not, as
+	 * that timestamp counts as soon as the user trusts the certificate. While a trusted list that failed to load may
+	 * hold the certificate, a file that only such a timestamp could save fails the assessment, rather than being given
+	 * up.
 	 *
 	 * Nor is any when the document could not be archived without them, because nothing would be left to save, nothing
 	 * else that counts would prove one of the signatures left, or the configured server could not replace them
@@ -730,7 +748,8 @@ class DssArchivingRepository(
 			val cacheable =
 				resolved != null && inspection.tlWarnings.isEmpty() && algorithmDates.fingerprint != null
 			val document = FileDocument(file)
-			val everything = validatorOf(document, inspection.verifier)
+			val reading = pdfObjectFactory(inspection.verifier)
+			val everything = validatorOf(document, inspection.verifier, reading)
 			val timestampTrust = if (passesOver && resolved != null && inspection.tlWarnings.isEmpty()) {
 				val downloads = searchDownloads(resolved)
 				everything.timestampTrust(inspection.verifier, downloads)
@@ -739,8 +758,11 @@ class DssArchivingRepository(
 				TimestampTrust.UNKNOWN
 			}
 			val hidden = passedOverInCheck(timestampTrust.untrusted, resolved)
-			val validator =
-				if (hidden.isEmpty()) everything else validatorOf(document, inspection.verifier, hidden)
+			val validator = if (hidden.isEmpty()) {
+				everything
+			} else {
+				validatorOf(document, inspection.verifier, pdfObjectFactory(inspection.verifier, hidden))
+			}
 			val diagnosticData = validator.validateDocument().diagnosticData
 			val signatures = diagnosticData.signatures
 
@@ -769,7 +791,7 @@ class DssArchivingRepository(
 			val refreshed by lazy {
 				resolved?.let {
 					withNewRevocationData(
-						document, it, anchors.orEmpty(), now, broken.idsOf { true }, passedOver,
+						document, reading, it, anchors.orEmpty(), now, broken.idsOf { true }, passedOver,
 						before = levels.mapKeys { (signature) -> signature.id },
 					)
 				}
@@ -817,7 +839,7 @@ class DssArchivingRepository(
 			val withoutProof = barred + unproven
 			val lost = givenUp + withoutProof + untrusted
 			val settled = cacheable && timestampTrust.isSettled && timestampTrust.untrusted.isEmpty() &&
-				withoutProof.isEmpty() && untrusted.isEmpty() && givenUp.all {
+				reading.unattributed.isEmpty() && withoutProof.isEmpty() && untrusted.isEmpty() && givenUp.all {
 					levels.getValue(it) == SignatureLevel.PADES_BASELINE_B ||
 						refreshed?.answered?.contains(it.id) ?: false
 				}
@@ -826,6 +848,16 @@ class DssArchivingRepository(
 				(barring.containsAll(kept) || isExtensionDue(kept) && kept.any(::isUnproven))
 			if (needsPassedOver) {
 				return assessRenewal(filePath, renewalBufferDays, resolvedConfig, passesOver = false)
+			}
+			val mayLackServer =
+				reading.unattributed.isNotEmpty() && (resolved == null || inspection.tlWarnings.isNotEmpty())
+			if (mayLackServer && sound.isNotEmpty() && barring.containsAll(kept)) {
+				renewalCheckCache.remove(filePath)
+				val reasons = listOf(
+					"$filePath holds a timestamp without the certificate of its server, which may be in a trusted " +
+						"list that could not be loaded.",
+				) + inspection.tlWarnings.map { it.english() }
+				return ArchivingError.renewalStatusUndeterminable(details = reasons.joinToString(" ")).left()
 			}
 			val belowLt = kept.filter { levels.getValue(it) < SignatureLevel.PADES_BASELINE_LT }
 			val unsealed = kept.filter { levels.getValue(it) == SignatureLevel.PADES_BASELINE_LT }
@@ -990,6 +1022,7 @@ class DssArchivingRepository(
 	 * the document. It is reported, so that a renewal can go on without it, and what the document lacks for it alone
 	 * does not count.
 	 *
+	 * @param reading The PDF object factory that [document] has been read with.
 	 * @param resolved The configuration whose revocation sources and trusted lists the extension uses.
 	 * @param anchors The certificates the [TrustStore] holds for the profile of [resolved].
 	 * @param broken The DSS identifiers of the signatures that do not verify, which an extension passes over.
@@ -999,6 +1032,7 @@ class DssArchivingRepository(
 	@Suppress("TooGenericExceptionCaught")
 	private fun withNewRevocationData(
 		document: DSSDocument,
+		reading: TimestampHidingPdfObjectFactory,
 		resolved: ResolvedConfig,
 		anchors: List<ResolvedTrustAnchor>,
 		now: Instant,
@@ -1006,7 +1040,10 @@ class DssArchivingRepository(
 		hidden: Set<String>,
 		before: Map<String, SignatureLevel>,
 	): RefreshedSignatures? = try {
-		val trial = rehearse(document, resolved, anchors, broken, hidden, before, goesOnUnproven = true)
+		val ready = reading.readyToExtend(document.openStream().use { it.readAllBytes() })
+		val trial = rehearse(
+			InMemoryDocument(ready, document.name), resolved, anchors, broken, hidden, before, goesOnUnproven = true,
+		)
 		val refused = trial.extension.refused
 		trial.extension.finished?.signatures?.let { signatures ->
 			val levels = trial.extension.levels
@@ -1050,7 +1087,7 @@ class DssArchivingRepository(
 	 *   DSS refuse the document for one.
 	 */
 	private fun rehearse(
-		document: DSSDocument,
+		document: InMemoryDocument,
 		resolved: ResolvedConfig,
 		anchors: List<ResolvedTrustAnchor>,
 		passedOver: Set<String>,
@@ -1066,7 +1103,7 @@ class DssArchivingRepository(
 		val collector = if (goesOnUnproven) verifier.collectUnproven() else null
 		val inquiry = RevocationInquiry(verifier)
 		val service = PAdESService(verifier).apply {
-			setPdfObjFactory(SignatureHidingPdfObjectFactory(pdfObjectFactory(hidden)))
+			setPdfObjFactory(SignatureHidingPdfObjectFactory(pdfObjectFactory(verifier, hidden)))
 			setTspSource(RevocationRefreshingTspSource(standIn.source, downloads))
 		}
 		val target = SignatureLevel.PADES_BASELINE_LTA
@@ -1074,17 +1111,16 @@ class DssArchivingRepository(
 			setSignatureLevel(target.toDss())
 			passOver(passedOver)
 		}
-		val input = document.openStream().use { it.readAllBytes() }
 		val logSession = logCapture.start()
 		val (extended, warnings) = try {
-			service.extendDocument(InMemoryDocument(input, document.name), parameters).openStream()
-				.use { it.readAllBytes() } to statusAlert.drain() + logSession.stop()
+			service.extendDocument(document, parameters).openStream().use { it.readAllBytes() } to
+				statusAlert.drain() + logSession.stop()
 		} finally {
 			logSession.stop()
 		}
 		val unproven = collector?.signatures.orEmpty()
 		val extension = Extension(
-			input, extended, target, verifier, trusted, warnings, ownWarnings = emptyList(),
+			document.bytes, extended, target, verifier, trusted, warnings, ownWarnings = emptyList(),
 			passedOver + unproven, hidden, before,
 		)
 		return Rehearsal(extension, verifier, inquiry, unproven)
@@ -1948,6 +1984,7 @@ class DssArchivingRepository(
 	 * inspection with the store's error, which the extension the dialog offers would fail with too. The
 	 * document timestamps whose servers nobody trusts count as in the renewal check ([passedOverInCheck]), and
 	 * all of them do when that extension passes none over ([ifReplaceableBy], [TimestampTrust.passedOverWith]).
+	 * Those that do not verify never do.
 	 *
 	 * An input without a PDF header, one with something else before that header, or a PDF too damaged to open, fails
 	 * with [ArchivingError.MalformedDocument], and a PDF that does not open without its password, or without the
@@ -1990,7 +2027,7 @@ class DssArchivingRepository(
 			val (verifier, tlWarnings) = levelInspection(resolved, anchors)
 			val timestampTrust = if (resolved != null && tlWarnings.isEmpty()) {
 				val downloads = searchDownloads(resolved)
-				readTimestampTrust(inputBytes, verifier, downloads, pdfObjectFactory())
+				readTimestampTrust(inputBytes, verifier, downloads, pdfObjectFactory(verifier))
 					.ifReplaceableBy(resolved.timestampServer?.url, verifier, downloads)
 			} else {
 				TimestampTrust.UNKNOWN
@@ -2027,7 +2064,7 @@ class DssArchivingRepository(
 		val hasDocumentTimestamp = Loader.loadPDF(inputBytes).use { pdf ->
 			pdf.signatureDictionaries.any { sig -> sig.subFilter == PADES_TIMESTAMP_SUBFILTER }
 		}
-		val signatures = readHeldSignatures(inputBytes, verifier, pdfObjectFactory(hidden))
+		val signatures = readHeldSignatures(inputBytes, verifier, pdfObjectFactory(verifier, hidden))
 		val level =
 			signatures.filterNot { it.isBroken }.ifEmpty { signatures }.mapNotNull { it.baselineLevel }.minOrNull()
 		val containsLtData = level != null && level >= SignatureLevel.PADES_BASELINE_LT
@@ -2067,7 +2104,7 @@ class DssArchivingRepository(
 			val data = diagnosticDataOf(pdfBytes, verifier, hidden)
 			val refused = refusedAnswers(data, verifier, anchors)
 			val levels = renewalLevels(data.signatures) {
-				readLevelsOfAdditions(pdfBytes, verifier, pdfObjectFactory(hidden))
+				readLevelsOfAdditions(pdfBytes, verifier, pdfObjectFactory(verifier, hidden))
 			}
 			levels.all { (signature, level) ->
 				isBroken(signature) || hasUsableSigningCertificateRevocation(signature, refused, level)
@@ -2321,27 +2358,35 @@ class DssArchivingRepository(
 		pdfBytes: ByteArray,
 		verifier: CertificateVerifier,
 		hidden: Set<String>,
-	): DiagnosticData = validatorOf(InMemoryDocument(pdfBytes), verifier, hidden).validateDocument().diagnosticData
+	): DiagnosticData =
+		validatorOf(InMemoryDocument(pdfBytes), verifier, pdfObjectFactory(verifier, hidden))
+			.validateDocument().diagnosticData
 
-	/** The validator of [document] under [verifier] for [diagnosticDataOf], without the [hidden] timestamps. */
+	/** The validator of [document] under [verifier] for [diagnosticDataOf], which reads it with [reading]. */
 	private fun validatorOf(
 		document: DSSDocument,
 		verifier: CertificateVerifier,
-		hidden: Set<String> = emptySet(),
+		reading: TimestampHidingPdfObjectFactory,
 	): PDFDocumentValidator = PDFDocumentValidator(document).apply {
 		setCertificateVerifier(verifier)
-		setPdfObjFactory(pdfObjectFactory(hidden))
+		setPdfObjFactory(reading)
 		setTokenExtractionStrategy(TokenExtractionStrategy.EXTRACT_CERTIFICATES_ONLY)
 		setProcessExecutor(WorkCheckingProcessExecutor())
 	}
 
 	/**
-	 * The PDF object factory to read a document with. With one of [hidden] DSS identifiers, a document timestamp is
-	 * passed over ([TimestampHidingPdfObjectFactory]).
+	 * The PDF object factory to read a document with. The document timestamps that do not verify are passed over, and
+	 * so are those with one of the [hidden] DSS identifiers.
+	 *
+	 * @param verifier The verifier of the operation, for every certificate that its configuration trusts.
 	 */
-	private fun pdfObjectFactory(hidden: Set<String> = emptySet()): IPdfObjFactory =
-		dssServiceFactory.buildPdfObjectFactory()
-			.let { if (hidden.isEmpty()) it else TimestampHidingPdfObjectFactory(it, hidden) }
+	private fun pdfObjectFactory(
+		verifier: CertificateVerifier,
+		hidden: Set<String> = emptySet(),
+	): TimestampHidingPdfObjectFactory =
+		TimestampHidingPdfObjectFactory(dssServiceFactory.buildPdfObjectFactory(), hidden) {
+			verifier.trustedCertSources.certificates
+		}
 
 	/**
 	 * Whether any signature in [inputBytes] embeds a signature timestamp — the unsigned attribute
@@ -2367,7 +2412,7 @@ class DssArchivingRepository(
 		try {
 			val validator = PDFDocumentValidator(InMemoryDocument(inputBytes)).apply {
 				setCertificateVerifier(verifier)
-				setPdfObjFactory(pdfObjectFactory())
+				setPdfObjFactory(pdfObjectFactory(verifier))
 			}
 			validator.signatures.any { it.signatureTimestamps.isNotEmpty() }
 		} catch (e: Exception) {

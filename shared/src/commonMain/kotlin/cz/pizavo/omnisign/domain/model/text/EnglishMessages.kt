@@ -283,6 +283,9 @@ internal object EnglishMessages {
 				"Please verify the timestamp server URL and try again."
 		MessageKey.TIMESTAMP_NO_TOKEN ->
 			"Timestamp server (%1\$s) failed to produce a timestamp token"
+		MessageKey.TIMESTAMP_NOT_VERIFIED ->
+			"Timestamp server (%1\$s) returned a timestamp that does not verify, so the document was left as it " +
+				"was. The server is probably set up wrongly. Tell its operator, or use another timestamp server."
 		MessageKey.TIMESTAMP_REJECTED ->
 			"Timestamp server (%1\$s) rejected the request: %2\$s"
 		MessageKey.TIMESTAMP_HASH_REJECTED ->
@@ -608,8 +611,9 @@ internal object EnglishMessages {
 			"The document already holds a signature that nobody can verify, because its signing certificate is " +
 				"missing. Validation does not accept such a signature."
 		MessageKey.WARNING_TIMESTAMP_BROKEN ->
-			"Verification failed for %1\$s in this document: a timestamp signature does not verify, or " +
-				"the data a timestamp covers was changed or is missing. Such a timestamp proves nothing."
+			"Verification failed for %1\$s in this document: a timestamp signature does not verify, the " +
+				"certificate of the server that made it is missing, or the data a timestamp covers was changed " +
+				"or is missing. Such a timestamp proves nothing."
 		MessageKey.WARNING_TIMESTAMP_UNTRUSTED ->
 			"Proof-of-existence could not be established for %1\$s because the issuing TSA " +
 				"is not in the trusted list."

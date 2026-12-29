@@ -33,8 +33,8 @@ import java.util.concurrent.atomic.AtomicLong
  * offline. Close it (it is [AutoCloseable]) to stop the server.
  *
  * It can be started to support only some message imprint algorithms, refusing a request digested
- * with another one with the RFC 3161 failure `badAlg`, and to send a refusal with an HTTP error
- * status, as some public timestamp servers do.
+ * with another one with the RFC 3161 failure `badAlg`, to send a refusal with an HTTP error
+ * status, as some public timestamp servers do, and to leave its certificates out of its timestamps.
  */
 class LocalTestTsa private constructor(
 	private val server: HttpServer,
@@ -62,6 +62,8 @@ class LocalTestTsa private constructor(
 		 *   digested with another one with `badAlg`, as BouncyCastle's response generator does.
 		 * @param refusalHttpStatus The HTTP status a refusal is sent with. A timestamp server such as
 		 *   the Portuguese Cartão de Cidadão one sends 400 where most send 200.
+		 * @param bringsCertificates Whether a timestamp comes with the certificates of the TSA, which every
+		 *   request of DSS asks for.
 		 */
 		fun start(
 			p12Bytes: ByteArray,
@@ -69,6 +71,7 @@ class LocalTestTsa private constructor(
 			genTime: () -> Date = { Date() },
 			acceptedDigests: Set<ASN1ObjectIdentifier> = TSPAlgorithms.ALLOWED.filterIsInstance<ASN1ObjectIdentifier>().toSet(),
 			refusalHttpStatus: Int = 200,
+			bringsCertificates: Boolean = true,
 		): LocalTestTsa {
 			Security.addProvider(BouncyCastleProvider())
 			val keyStore = KeyStore.getInstance("PKCS12")
@@ -84,7 +87,7 @@ class LocalTestTsa private constructor(
 				JcaSimpleSignerInfoGeneratorBuilder().setProvider("BC").build("SHA256withRSA", key, tsaCert),
 				sha256,
 				ASN1ObjectIdentifier("1.3.6.1.4.1.99999.1"),
-			).apply { addCertificates(JcaCertStore(chain)) }
+			).apply { if (bringsCertificates) addCertificates(JcaCertStore(chain)) }
 			val responseGenerator = TimeStampResponseGenerator(tokenGenerator, acceptedDigests)
 
 			val counter = AtomicLong()

@@ -607,6 +607,14 @@ way, but only until you trust the authority behind that certificate
 is left to preserve, the whole document is reported once as one that can no longer be preserved, and
 the job's log file names the signer whose certificate has expired.
 
+A document timestamp that does not verify, because it was copied from another document or changed for
+example, does not keep a document from being renewed, even when its server is trusted. Nor does one that
+came without the certificate of its server, unless the certificate was in the document before it or you
+trust it: then the timestamp counts. OmniSign renews the document as if the timestamp were not there and
+leaves it in the file, and the job's log file warns of it in the run that renews the document. When your
+timestamp server returns one that does not verify, the document stays as it was, and the log file has an
+error that names the server.
+
 A document timestamp by a server that nobody trusts, which anyone can add to a PDF, does not keep a
 document from being renewed. OmniSign passes it over when its server's certificate leads to no trusted
 certificate: it proves nothing, the signatures it covers are archived as if it were not there, and it

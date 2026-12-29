@@ -608,15 +608,17 @@ class DssWarningSanitizer {
 		},
 		
 		/**
-		 * A timestamp in the document fails verification: its signature does not verify, or the data
-		 * it covers was changed or cannot be found, so it proves nothing.
+		 * A timestamp in the document fails verification: its signature does not verify, the certificate
+		 * of its server is missing, or the data it covers was changed or cannot be found, so it proves
+		 * nothing.
 		 *
 		 * DSS raises it through `alertOnInvalidTimestamp` while it gathers the validation data, for
 		 * every timestamp it processes, with the detail `Signature is not intact!` whichever of those
-		 * checks failed. Reported in every operation, but neither revocation-related nor blocking: it
-		 * mostly concerns a timestamp already in the document, which neither signing nor augmenting
-		 * can mend. Declared after the revocation categories and before the other timestamp ones, so
-		 * that its summary leads the timestamp summaries.
+		 * checks failed. An extension finds the document timestamps among them itself, as it hides them
+		 * from DSS ([TimestampHidingPdfObjectFactory]). Reported in every operation, but neither
+		 * revocation-related nor blocking: it mostly concerns a timestamp already in the document, which
+		 * neither signing nor augmenting can mend. Declared after the revocation categories and before
+		 * the other timestamp ones, so that its summary leads the timestamp summaries.
 		 */
 		TIMESTAMP_BROKEN {
 			override fun toSummary(ids: Set<String>, nextUpdate: Instant?) =

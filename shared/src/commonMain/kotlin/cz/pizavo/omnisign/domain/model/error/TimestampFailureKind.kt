@@ -26,7 +26,8 @@ enum class TimestampFailureKind {
 
     /**
      * The server answered, but with something that is not a timestamp token: an error page from a
-     * reverse proxy, a truncated stream, or an endpoint that does not speak RFC 3161.
+     * reverse proxy, a truncated stream, or an endpoint that does not speak RFC 3161. So does one whose
+     * timestamp does not verify.
      */
     MALFORMED_RESPONSE,
 

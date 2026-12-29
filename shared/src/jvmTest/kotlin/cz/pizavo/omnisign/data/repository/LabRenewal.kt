@@ -78,6 +78,7 @@ class LabRenewal(
 	 * @param rival The server of another job, which renews the same document after this one.
 	 * @param kept The folder with what the runs leave, for a course that goes on where another ended.
 	 * @param remembersServers Whether the file with the timestamp servers can be written.
+	 * @param bringsCertificates Whether the timestamps of [server] come with its certificates.
 	 */
 	suspend fun of(
 		document: ByteArray,
@@ -89,9 +90,10 @@ class LabRenewal(
 		rival: TestPki.Leaf? = null,
 		kept: File = newFolder(),
 		remembersServers: Boolean = true,
+		bringsCertificates: Boolean = true,
 		follow: suspend Course.() -> Unit,
 	) {
-		LocalTestTsa.start(server.p12, lab.password).use { tsa ->
+		LocalTestTsa.start(server.p12, lab.password, bringsCertificates = bringsCertificates).use { tsa ->
 			val validation = ValidationConfig(
 				useEuLotl = false, allowExpiredCertificate = allowsExpired, checkRevocation = checksRevocation,
 				customTrustedLists = listOfNotNull(trustedList?.let { CustomTrustedListConfig("lab", it) }),
@@ -147,9 +149,13 @@ class LabRenewal(
 		fun distrust(vararg certificates: TestPki.Leaf) =
 			cache().keepUntrustedServer(tsa.url, certificates.map { it.certificate.encoded })
 
+		/** What the renewal check says of the file. */
+		suspend fun check(): OperationResult<RenewalAssessment> =
+			lab.archiving(*trusted, cache = cache(), config = configuration)
+				.needsArchivalRenewal(file.absolutePath, resolvedConfig = resolved)
+
 		/** What the renewal check finds that the file needs. */
-		suspend fun assess(): RenewalAssessment = lab.archiving(*trusted, cache = cache(), config = configuration)
-			.needsArchivalRenewal(file.absolutePath, resolvedConfig = resolved).shouldBeRight()
+		suspend fun assess(): RenewalAssessment = check().shouldBeRight()
 
 		/** What the dialog of an extension by hand is told of the file. */
 		suspend fun inspect(): DocumentTimestampInfo = lab.archiving(*trusted, cache = cache(), config = configuration)

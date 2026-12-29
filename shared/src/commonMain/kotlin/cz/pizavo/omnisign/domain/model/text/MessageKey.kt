@@ -323,6 +323,9 @@ enum class MessageKey {
 	/** The timestamp server produced no timestamp token and named no failure (arg: its URL). */
 	TIMESTAMP_NO_TOKEN,
 
+	/** The timestamp server answered with a timestamp that does not verify (arg: its URL). */
+	TIMESTAMP_NOT_VERIFIED,
+
 	/** The timestamp server refused the request (args: its URL, the RFC 3161 failures it named). */
 	TIMESTAMP_REJECTED,
 

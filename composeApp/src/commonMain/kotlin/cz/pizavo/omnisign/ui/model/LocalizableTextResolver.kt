@@ -110,6 +110,7 @@ internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.TIMESTAMP_SERVER_BUSY_UNTIL to Res.string.err_timestamp_server_busy_until,
 	MessageKey.TIMESTAMP_MALFORMED_RESPONSE to Res.string.err_timestamp_malformed_response,
 	MessageKey.TIMESTAMP_NO_TOKEN to Res.string.err_timestamp_no_token,
+	MessageKey.TIMESTAMP_NOT_VERIFIED to Res.string.err_timestamp_not_verified,
 	MessageKey.TIMESTAMP_REJECTED to Res.string.err_timestamp_rejected,
 	MessageKey.TIMESTAMP_HASH_REJECTED to Res.string.err_timestamp_hash_rejected,
 	MessageKey.TIMESTAMP_SHA256_REJECTED to Res.string.err_timestamp_sha256_rejected,

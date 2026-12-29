@@ -213,6 +213,16 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 			RevocationInfoError(LocalizableText.of(MessageKey.ARCHIVING_TIMESTAMP_SERVER_DOUBTED, server))
 
 		/**
+		 * The timestamp server at [url] answered with a timestamp that does not verify. It proves nothing, so the
+		 * document is not extended with it.
+		 */
+		fun timestampNotVerified(url: String): TimestampFailed =
+			TimestampFailed(
+				LocalizableText.of(MessageKey.TIMESTAMP_NOT_VERIFIED, url),
+				kind = TimestampFailureKind.MALFORMED_RESPONSE,
+			)
+
+		/**
 		 * The document was extended, but not to the level asked for or to an unknown one, as [text] says, and
 		 * the caller does not take it for that reason. [details] holds the other warnings of the extension.
 		 */

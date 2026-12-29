@@ -87,6 +87,7 @@
 	<string name="err_timestamp_server_busy_until">Server časových pečiatok (%1$s) je práve preťažený a časovú pečiatku nevydal. Žiada, aby ďalšia požiadavka neprišla skôr ako %2$s.</string>
 	<string name="err_timestamp_malformed_response">Server časových pečiatok (%1$s) vrátil poškodenú odpoveď. Server môže byť dočasne nedostupný alebo vracať chybovú stránku, prípadne adresa URL nemusí byť platným koncovým bodom RFC 3161. Overte adresu URL servera časových pečiatok a skúste to znova.</string>
 	<string name="err_timestamp_no_token">Server časových pečiatok (%1$s) nevytvoril token časovej pečiatky</string>
+	<string name="err_timestamp_not_verified">Server časových pečiatok (%1$s) vrátil časovú pečiatku, ktorú nemožno overiť, takže dokument zostal bez zmeny. Server je pravdepodobne zle nastavený. Upozornite jeho prevádzkovateľa, alebo použite iný server časových pečiatok.</string>
 	<string name="err_timestamp_rejected">Server časových pečiatok (%1$s) požiadavku odmietol: %2$s</string>
 	<string name="err_timestamp_hash_rejected">Server časových pečiatok (%1$s) požiadavku odmietol: %2$s. Server neprijíma %3$s, hašovací algoritmus nastavený pre server časových pečiatok; nastavte algoritmus, ktorý podporuje, napríklad SHA256.</string>
 	<string name="err_timestamp_sha256_rejected">Server časových pečiatok (%1$s) požiadavku odmietol: %2$s. Server neprijíma SHA256, hašovací algoritmus nastavený pre server časových pečiatok; nastavte iný algoritmus, ktorý podporuje.</string>

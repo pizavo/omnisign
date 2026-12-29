@@ -220,17 +220,60 @@ nothing. `TimestampHidingPdfObjectFactory` then leaves the untrusted ones out of
 document, and with them out of the levels, the diagnostic data, the times that prove a signature, and
 the deadline of a renewal.
 
-Only a timestamp that does harm is left out. A document that was archived while the server was trusted,
-or by another program, can hold the revocation data about it, with a timestamp by a trusted server above
-both. DSS then puts the signatures below at B-LTA, but it would not without the strange timestamp: an
-archive timestamp has to cover another timestamp or the data about its own server, so DSS would take the
-trusted one for the timestamp of the signature. The document would be archived again, or end in an error
-in each run while the data about the trusted server cannot be had. So `timestampTrust` leaves a timestamp
-in place when a later one verifies that counts, by a trusted server or by one of which nobody can tell
-yet, and every signature below has the data (`harmsNone`). Each has to have it by itself, as DSS judges a
-signature by the validation data that the document got after it and by what the signature brought: a
-revocation list in an attribute of one signature is none of another's. `haveDataAbout` asks DSS's own
-`SignatureValidationContext` for the data, as DSS does when it determines a level.
+The same factory always leaves out the document timestamps that do not verify, even when their servers
+are trusted: the byte range does not hold in the document, the imprint is not that of the bytes in it,
+or the certificate of the server did not sign the timestamp. DSS asks for none of this when it
+determines a level, so a timestamp copied from another document made a document look archived, and a
+renewal skipped it in every run. The byte range needs a check of its own because DSS compares a
+timestamp with no data at all when the range does not hold. None of this asks who is trusted, so it
+applies while a trusted list could not be loaded as well, and a verdict on such a document can be
+cached.
+
+A timestamp may come without the certificate of its server and only name it, by an issuer and a number
+that anybody can write. So it counts only when it verifies with a certificate that was in the document
+before it, in a signature, a timestamp, the validation data or an OCSP answer, or with one that the
+configuration trusts (`ServerCertificateSource`). Any other is left out like one that does not verify. A
+certificate that came into the document later does not make it count: an extension can bring one,
+together with new revocation data above the timestamp, which would then pass for sealed. So nothing that
+is added to a document changes which of its timestamps count. While no known certificate has the digest
+that the timestamp states, nobody can judge it (`unattributed`), and a verdict on such a document is not
+cached, as the user may trust that certificate later. A trusted list that could not be loaded may hold
+it as well, so the check ends with an error then, rather than giving up a document that only the
+timestamp could save.
+
+A byte range that does not hold does harm beyond its own timestamp. DSS finds the place of the validation
+data in a document by reading the document up to the end of each range. One that claims more than there was
+when it was made puts data that came later below the next timestamp, which then passes for an archive
+timestamp over that data. So when there is validation data above and below the newest timestamp left, the
+factory reads the document once more as that timestamp covers it, and takes out from below it what is not in
+there. If the document cannot be read like that, it takes out all of the data below, so that none passes
+for sealed. The range of a signature can do the same, which is why this does not go by the timestamps
+left out.
+
+Nor may a timestamp that was made for other data verify once the document is extended. Every extension
+begins with the same bytes, so somebody can have a timestamp made for a document and those. It would
+count in the extended document without the revocation data about its server, which the extension did not
+look for. So a document with a timestamp for other data is extended with a few random blanks at its end,
+with which none of these timestamps verifies (`readyToExtend`). Four tries are made at most, each
+beginning with another blank, so a timestamp that was made for one of them does not fit the others. When
+all fail, the extension ends with an error. Any other document is extended as it is.
+
+When an extension adds a timestamp that does not verify, the server is at fault. The document is not
+returned then, but an error with the key `TIMESTAMP_NOT_VERIFIED`, which a renewal counts towards the
+failures after which it stops calling the server.
+
+Of the timestamps that verify, only one that does harm is left out. A document that was archived while the
+server was trusted, or by another program, can hold the revocation data about it, with a timestamp by a
+trusted server above both. DSS then puts the signatures below at B-LTA, but it would not without the
+strange timestamp: an archive timestamp has to cover another timestamp or the data about its own server,
+so DSS would take the trusted one for the timestamp of the signature. The document would be archived
+again, or end in an error in each run while the data about the trusted server cannot be had. So
+`timestampTrust` leaves a timestamp in place when a later one verifies that counts, by a trusted server
+or by one of which nobody can tell yet, and every signature below has the data (`harmsNone`). Each has
+to have it by itself, as DSS judges a signature by the validation data that the document got after it
+and by what the signature brought: a revocation list in an attribute of one signature is none of
+another's. `haveDataAbout` asks DSS's own `SignatureValidationContext` for the data, as DSS does when it
+determines a level.
 
 `TrustSearch` takes the issuers from where DSS takes them: from the document, from the trusted
 certificates and, only for a certificate whose issuer neither holds, from the addresses it names. It goes
@@ -296,9 +339,9 @@ kept of a server is never dropped, so this holds also after it has moved to anot
 somebody trusts the one it had before.
 
 Which timestamp is the newest, and which ones an extension added, does not hang on what the document
-says of itself. Whoever made it can write any length for a timestamp in it, so a length counts only when
-it holds in the document, and only a timestamp that the original lacks counts as added (`addedTo`).
-Otherwise a stranger's timestamp could pass for one by the configured server.
+says of itself. Whoever made it can write any length for a timestamp in it, so one whose length does not
+hold in the document is left out before, and only a timestamp that the original lacks counts as added
+(`addedTo`). Otherwise a stranger's timestamp could pass for one by the configured server.
 
 Signing suppresses the two revocation alerts because they fire in the verifier's pre-extension check,
 before the PAdES extension embeds CRL/OCSP data — on a signing operation that reaches B-LT or B-LTA
@@ -1034,7 +1077,7 @@ The categories, and roughly what each means:
 | `REVOCATION_POE_MISSING` | Revocation data needed for proof-of-existence is absent |
 | `REVOCATION_POE_STALE` | Revocation data was collected, but every response predates the timestamp whose proof-of-existence it has to cover |
 | `FRESH_REVOCATION_MISSING` | Revocation data for the signing chain predates the signature's own timestamp, so none of it covers the moment of signing |
-| `TIMESTAMP_BROKEN` | A timestamp in the document fails verification: its signature does not verify, or the data it covers was changed or is missing |
+| `TIMESTAMP_BROKEN` | A timestamp in the document fails verification: its signature does not verify, the certificate of its server is missing, or the data it covers was changed or is missing |
 | `TIMESTAMP_UNTRUSTED` | The issuing TSA is not in any trusted list |
 | `CERTIFICATE_PARSE_ERROR` | Malformed ASN.1 extensions, typically in a third-party TSA certificate |
 | `TSP_FAILURE` | The timestamp server returned a `PKIFailureInfo` |

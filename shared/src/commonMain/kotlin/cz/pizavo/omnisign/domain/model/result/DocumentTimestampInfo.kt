@@ -28,10 +28,10 @@ import kotlinx.serialization.Serializable
  *   state it, or `null` when it could not be established (an unparseable document, one with no
  *   signature, or a signature outside the four baseline levels). Callers that display a level
  *   should prefer it over inferring one from the flags above, which describe structure rather
- *   than conformance. It leaves out the document timestamps whose servers' certificates lead to no
- *   trusted certificate, as an extension passes them over, except for the newest one when the
- *   authority of the configured server made it. The report counts them all, and may state a lower
- *   level for the signatures they cover.
+ *   than conformance. It leaves out the document timestamps that do not verify and those whose
+ *   servers' certificates lead to no trusted certificate, as an extension passes them over, except
+ *   for the newest one of the latter when the authority of the configured server made it. The report
+ *   counts them all, and may state another level for the signatures they cover.
  * @property ltMaterialUsable Whether the embedded long-term validation material can actually be
  *   used. Only meaningful when [containsLtData] is set, and deliberately kept apart from [level]:
  *   a level says what a document *carries*, and revocation data that was issued after the signing
