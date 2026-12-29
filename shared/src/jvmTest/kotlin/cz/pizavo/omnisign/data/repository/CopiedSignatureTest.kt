@@ -334,6 +334,9 @@ class CopiedSignatureTest : FunSpec({
 	}
 })
 
-/** What DSS says in this text to be wrong with signatures, without their identifiers. */
+/**
+ * What DSS says in this text to be wrong with signatures, without their identifiers. One in 256 of those has fewer
+ * digits than the others, as DSS leaves out the zeros in front.
+ */
 private fun String?.faults(): Set<String> =
-	Regex("""S-[0-9A-F]{64}: ([^;]+)!""").findAll(orEmpty()).map { it.groupValues[1] }.toSet()
+	Regex("""S-[0-9A-F]+: ([^;]+)!""").findAll(orEmpty()).map { it.groupValues[1] }.toSet()
