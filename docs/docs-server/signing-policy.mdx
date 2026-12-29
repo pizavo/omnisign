@@ -255,10 +255,11 @@ timestamp server is asked for anything.
 
 An extension also passes over the document timestamps in the uploaded document that do not verify, even
 when their servers are trusted. They may have been copied from another document, for example, or changed
-after they were made. They stay in the document, a warning with the key `WARNING_TIMESTAMP_BROKEN` says
-how many there are, and the level in the header does not count them. When the configured timestamp
-server returns such a timestamp, the request fails with `502 TIMESTAMP_FAILED`, and the message names
-the server.
+after they were made. One that came without the certificate of its server does not verify either, unless
+the certificate was in the document before it or OmniSign trusts it, as one under `trustedCertificates`.
+They stay in the document, a warning with the key `WARNING_TIMESTAMP_BROKEN` says how many there are,
+and the level in the header does not count them. When the configured timestamp server returns such a
+timestamp, the request fails with `502 TIMESTAMP_FAILED`, and the message names the server.
 
 Document timestamps whose servers' certificates lead to no trusted certificate are passed over as well.
 They prove nothing, and anyone can add one, so the signatures they cover are extended as if they were not

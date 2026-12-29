@@ -33,3 +33,11 @@ internal fun RevocationLab.brokenTimestamps(server: TestPki.Leaf, age: Int = 0):
 		"with another length" to { timestamped(it, genuine, alone = true).withClaimedLength(more = 1) },
 	)
 }
+
+/**
+ * [document] with a document timestamp that came without the certificate of its server, says that this is the one of
+ * [named], and was not signed with the key of that. It says that it was made [age] days ago.
+ */
+internal fun RevocationLab.withMisnamedTimestamp(document: ByteArray, named: TestPki.Leaf, age: Int = 0): ByteArray =
+	timestamped(document, timestampsBy(named.copy(privateKey = newKey().private), day(-age)), alone = true)
+		.withoutCertificates()

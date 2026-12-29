@@ -608,8 +608,9 @@ class DssWarningSanitizer {
 		},
 		
 		/**
-		 * A timestamp in the document fails verification: its signature does not verify, or the data
-		 * it covers was changed or cannot be found, so it proves nothing.
+		 * A timestamp in the document fails verification: its signature does not verify, the certificate
+		 * of its server is missing, or the data it covers was changed or cannot be found, so it proves
+		 * nothing.
 		 *
 		 * DSS raises it through `alertOnInvalidTimestamp` while it gathers the validation data, for
 		 * every timestamp it processes, with the detail `Signature is not intact!` whichever of those

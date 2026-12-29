@@ -102,8 +102,7 @@ internal fun readTimestampTrust(
 /**
  * What is known of the servers of the document timestamps that this validator finds in its document, with the
  * [verifier] and the [downloads] that [readTimestampTrust] describes. As there, the PDF object factory is to leave out
- * the timestamps that do not verify. One without the certificate of its server counts whatever is trusted, as nobody
- * can tell who made it.
+ * the timestamps that do not verify, so the certificate of the server is known for each of the others.
  */
 internal fun PDFDocumentValidator.timestampTrust(verifier: CertificateVerifier, downloads: AIASource): TimestampTrust {
 	val timestamps = documentTimestamps()
@@ -115,7 +114,7 @@ internal fun PDFDocumentValidator.timestampTrust(verifier: CertificateVerifier, 
 	var isCovered = false
 	for (revision in timestamps) {
 		val timestamp = revision.timestampToken
-		val server = timestamp.candidatesForSigningCertificate.theBestCandidate?.certificateToken ?: continue
+		val server = timestamp.candidatesForSigningCertificate.theBestCandidate.certificateToken
 		val finding = search.above(server)
 		isSettled = isSettled && finding != TrustSearch.Finding.Open
 		if (finding !is TrustSearch.Finding.Untrusted) {
@@ -198,7 +197,7 @@ private fun PDFDocumentValidator.documentTimestamps(): List<PdfDocTimestampRevis
 	revisions.filterIsInstance<PdfDocTimestampRevision>()
 
 /** The certificates in the signatures of the document, in its timestamps and in its validation data. */
-private fun PDFDocumentValidator.certificateSources(): List<CertificateSource> =
+internal fun PDFDocumentValidator.certificateSources(): List<CertificateSource> =
 	revisions.mapNotNull { revision ->
 		when (revision) {
 			is PdfDocTimestampRevision -> revision.timestampToken.certificateSource
@@ -206,7 +205,8 @@ private fun PDFDocumentValidator.certificateSources(): List<CertificateSource> =
 			else -> null
 		}
 	} + signatures.flatMap { signature ->
-		signature.signatureTimestamps.map { it.certificateSource } + signature.certificateSource
+		(signature.contentTimestamps + signature.signatureTimestamps).map { it.certificateSource } +
+			signature.certificateSource
 	}
 
 /**

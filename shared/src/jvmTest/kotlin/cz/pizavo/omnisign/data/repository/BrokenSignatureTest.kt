@@ -53,13 +53,8 @@ import io.mockk.mockkStatic
 import io.mockk.spyk
 import io.mockk.unmockkStatic
 import io.mockk.verify
-import org.apache.pdfbox.Loader
-import org.apache.pdfbox.cos.COSArray
-import org.apache.pdfbox.cos.COSDictionary
-import org.apache.pdfbox.cos.COSName
 import org.bouncycastle.cert.ocsp.CertificateStatus
 import org.bouncycastle.cms.CMSSignedData
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Date
 import kotlin.time.Duration.Companion.minutes
@@ -171,16 +166,6 @@ class BrokenSignatureTest : FunSpec({
 		"was changed itself" to { scene.plainPdf().signedBy(first).withChangedSignature() },
 		"is broken and no PAdES one" to { pdfSignedAsPkcs7(first, scene.signerCa, scene.plainPdf()).changed() },
 	)
-
-	/** This document, which has no validation data, with an update that adds some, with [content] as its one [entry]. */
-	fun ByteArray.withValidationData(entry: String, content: ByteArray): ByteArray = Loader.loadPDF(this).use { pdf ->
-		val stream = pdf.document.createCOSStream()
-		stream.createOutputStream().use { it.write(content) }
-		val data = COSDictionary().apply { setItem(COSName.getPDFName(entry), COSArray().apply { add(stream) }) }
-		val catalog = pdf.documentCatalog.cosObject.apply { setItem(COSName.getPDFName("DSS"), data) }
-		listOf(stream, data, catalog).forEach { it.isNeedToBeUpdated = true }
-		ByteArrayOutputStream().also { pdf.saveIncremental(it) }.toByteArray()
-	}
 
 	/** What validation says of each signature of [document]. */
 	suspend fun validated(document: ByteArray): List<SignatureValidationResult> =

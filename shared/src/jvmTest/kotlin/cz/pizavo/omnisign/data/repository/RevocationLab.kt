@@ -221,6 +221,8 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 	 * one with [listed]. A certificate for [ocspSigning] needs no revocation data of its own with [noCheck].
 	 * With [issuerPath] it names that path as the one its issuer's certificate is published at. It is valid
 	 * [from] one day [until] another.
+	 *
+	 * @param serialNumber Its number, by which signatures and timestamps name it together with its issuer.
 	 */
 	fun certificate(
 		name: String,
@@ -236,11 +238,12 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 		from: Date = day(-300),
 		until: Date = day(300),
 		key: KeyPair = newKey(),
+		serialNumber: BigInteger = BigInteger.valueOf(System.nanoTime()),
 	): TestPki.Leaf {
 		val subject = X500Name("CN=$name")
 		val builder = JcaX509v3CertificateBuilder(
 			issuer?.let { JcaX509CertificateHolder(it.certificate).subject } ?: subject,
-			BigInteger.valueOf(System.nanoTime()),
+			serialNumber,
 			from,
 			until,
 			subject,
@@ -388,6 +391,27 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 				val value = token.sign(service.getDataToSign(unsigned, parameters), parameters.digestAlgorithm, key)
 				service.signDocument(unsigned, parameters, value).openStream().use { it.readBytes() }
 			}
+		}
+	}
+
+	/**
+	 * A blank document [signed] like that, whose signature signs a timestamp by [early] of the day before with the
+	 * document, as proof that this is older than the signature.
+	 */
+	fun signedAfterTimestamp(
+		signer: TestPki.Leaf,
+		early: TestPki.Leaf,
+		tsa: TestPki.Leaf? = null,
+		age: Int = 0,
+	): ByteArray {
+		val document = blankPdf()
+		val service = PAdESService(lenientVerifier()).apply {
+			setPdfObjFactory(PdfBoxNativeObjectFactory())
+			setTspSource(timestampsBy(early, day(-age - 1)))
+		}
+		return signed(signer, tsa, age, document) {
+			contentTimestampParameters.digestAlgorithm = digestAlgorithm
+			contentTimestamps = listOf(service.getContentTimestamp(InMemoryDocument(document), this))
 		}
 	}
 

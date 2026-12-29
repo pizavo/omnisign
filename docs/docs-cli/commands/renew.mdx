@@ -70,11 +70,13 @@ once a certificate missing in between can be downloaded, the next run archives t
 others. No signature is passed over for this while a trusted list could not be loaded, and a document
 with no other signature to renew is reported as an error that names the signer.
 
-A **document timestamp that does not verify** counts for nothing, even when its server is trusted. It may
-have been copied from another document, for example, or changed after it was made. The document is renewed
-as if that timestamp were not there. The timestamp stays in the file, and the run that renews the document
-warns of it once. When your own timestamp server returns one that does not verify, the file is left as it
-was, and the run reports an error that names the server.
+A **document timestamp that does not verify** counts for nothing, even when its server is trusted. It
+may have been copied from another document, for example, or changed after it was made. One that came
+without the certificate of its server does not verify either, unless the certificate was in the document
+before it or you trust it. The document is renewed as if that timestamp were not there. The timestamp
+stays in the file, and the run that renews the document warns of it once. When your own timestamp server
+returns one that does not verify, the file is left as it was, and the run reports an error that names
+the server.
 
 A **document timestamp by a server that nobody trusts** neither helps nor harms, though anyone can add
 one to a PDF. It proves nothing and sets no date, and the signatures it covers are archived as if it

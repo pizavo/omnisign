@@ -611,8 +611,9 @@ internal object EnglishMessages {
 			"The document already holds a signature that nobody can verify, because its signing certificate is " +
 				"missing. Validation does not accept such a signature."
 		MessageKey.WARNING_TIMESTAMP_BROKEN ->
-			"Verification failed for %1\$s in this document: a timestamp signature does not verify, or " +
-				"the data a timestamp covers was changed or is missing. Such a timestamp proves nothing."
+			"Verification failed for %1\$s in this document: a timestamp signature does not verify, the " +
+				"certificate of the server that made it is missing, or the data a timestamp covers was changed " +
+				"or is missing. Such a timestamp proves nothing."
 		MessageKey.WARNING_TIMESTAMP_UNTRUSTED ->
 			"Proof-of-existence could not be established for %1\$s because the issuing TSA " +
 				"is not in the trusted list."

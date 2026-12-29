@@ -1797,12 +1797,13 @@ components:
             could not be read back, the first one says so, names the levels and gives the reason, under
             the same keys as in `SigningResultMeta`. One with the key `WARNING_TIMESTAMP_PASSED_OVER`
             names the server of a document timestamp that the extension passed over, as the server's
-            certificate leads to no trusted certificate. One with the key `WARNING_TIMESTAMP_BROKEN` says
-            how many timestamps in the document do not verify, and the extension passed over the document
-            timestamps among them, too. `newLevel` counts none that was passed over. One with the key
-            `WARNING_TIMESTAMP_SERVER_UNTRUSTED` says that the certificate of the configured timestamp
-            server leads to no trusted certificate. `newLevel` does count the timestamps that the
-            extension added.
+            certificate leads to no trusted certificate. One with the key `WARNING_TIMESTAMP_BROKEN`
+            says how many timestamps in the document do not verify, or came without the certificate of
+            their server while it was not in the document before them and OmniSign does not trust it.
+            The extension passed over the document timestamps among them, too. `newLevel` counts none
+            that was passed over. One with the key `WARNING_TIMESTAMP_SERVER_UNTRUSTED` says that the
+            certificate of the configured timestamp server leads to no trusted certificate. `newLevel`
+            does count the timestamps that the extension added.
           items:
             $ref: '#/components/schemas/AnnotatedWarning'
         revocationDataMissing:
@@ -1844,15 +1845,17 @@ components:
         level:
           description: >
             The PAdES level the document is at, as an extension counts it; `null` when it could not be
-            established, as for a document without a signature. A document timestamp that does not verify
-            never counts. One whose server's certificate leads to no trusted certificate does not count
-            either, as an extension passes it over, so a validation may state a lower level. The newest
-            one in the document counts all the same when the authority of the configured timestamp server
-            made it. So does one that does no harm, as a timestamp by a trusted server covers it already
-            and the document holds the revocation data about its server for each signature below it. All
-            that verify do when a signature needs one, as its certificate has expired and no other
-            timestamp is from before that, or when a signature has no other one and nobody trusts the
-            configured timestamp server either. An extension passes none of these over then.
+            established, as for a document without a signature. A document timestamp that does not
+            verify never counts, nor does one that came without the certificate of its server while it
+            was not in the document before it and OmniSign does not trust it. One whose server's
+            certificate leads to no trusted certificate does not count either, as an extension passes it
+            over, so a validation may state a lower level. The newest one in the document counts all the
+            same when the authority of the configured timestamp server made it. So does one that does no
+            harm, as a timestamp by a trusted server covers it already and the document holds the
+            revocation data about its server for each signature below it. All that verify do when a
+            signature needs one, as its certificate has expired and no other timestamp is from before
+            that, or when a signature has no other one and nobody trusts the configured timestamp server
+            either. An extension passes none of these over then.
           oneOf:
             - $ref: '#/components/schemas/SignatureLevel'
             - type: 'null'
