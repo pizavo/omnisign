@@ -351,7 +351,7 @@ class TimestampHidingPdfObjectFactoryTest : FunSpec({
 		}
 	}
 
-	test("the data stays where DSS puts it when the document cannot be read as it was") {
+	test("no data counts as sealed when the document cannot be read as it was") {
 		val claiming = stamped(signed).withClaimedLength(more = 1_000_000)
 		val document = withData(stamped(claiming), lists)
 		var reads = 0
@@ -359,7 +359,7 @@ class TimestampHidingPdfObjectFactoryTest : FunSpec({
 			reading { if (reads++ == 1) throw DSSException("The document is not accessible") },
 		)
 
-		seen(document, factory).told() shouldBe listOf("2 lists", "timestamp", "2 lists", "signature")
+		seen(document, factory).told() shouldBe listOf("2 lists", "timestamp", "signature")
 		reads shouldBe 2
 	}
 

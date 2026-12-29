@@ -246,7 +246,9 @@ data in a document by reading the document up to the end of each range. One that
 when it was made puts data that came later below the next timestamp, which then passes for an archive
 timestamp over that data. So when there is validation data above and below the newest timestamp left, the
 factory reads the document once more as that timestamp covers it, and takes out from below it what is not in
-there. The range of a signature can do the same, which is why this does not go by the timestamps left out.
+there. If the document cannot be read like that, it takes out all of the data below, so that none passes
+for sealed. The range of a signature can do the same, which is why this does not go by the timestamps
+left out.
 
 Nor may a timestamp that was made for other data verify once the document is extended. Every extension
 begins with the same bytes, so somebody can have a timestamp made for a document and those. It would

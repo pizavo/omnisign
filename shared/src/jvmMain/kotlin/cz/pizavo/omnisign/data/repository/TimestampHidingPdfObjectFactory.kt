@@ -167,6 +167,9 @@ private fun PdfDocTimestampRevision.isForOtherData(): Boolean =
  * timestamp above it, which would then pass for an archive timestamp over that data. The newest timestamp among these
  * does cover what it says, so only the data that [readUpTo] finds in there belongs below it. It gives the revisions of
  * the document up to the end of a range. Without data above that timestamp, none came later.
+ *
+ * When the document cannot be read as that timestamp covers it, nobody can tell what was in there, and no data counts
+ * as sealed. An extension then adds one timestamp more at most, as no data stands above the new one.
  */
 private fun List<PdfRevision>.withoutLaterData(readUpTo: (ByteRange) -> List<PdfRevision>): List<PdfRevision> {
 	val newest = filterIsInstance<PdfDocTimestampRevision>().firstOrNull() ?: return this
@@ -176,7 +179,7 @@ private fun List<PdfRevision>.withoutLaterData(readUpTo: (ByteRange) -> List<Pdf
 	val held = try {
 		readUpTo(newest.byteRange).filterIsInstance<PdfDocDssRevision>().map { it.dssDictionary }
 	} catch (_: DSSException) {
-		return this
+		emptyList()
 	}
 	return above + below.filter { it !is PdfDocDssRevision || it.dssDictionary in held }
 }
