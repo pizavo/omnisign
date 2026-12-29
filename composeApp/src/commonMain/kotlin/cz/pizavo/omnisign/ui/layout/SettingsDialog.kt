@@ -25,7 +25,6 @@ import androidx.compose.ui.unit.dp
 import cz.pizavo.omnisign.domain.model.config.CustomPkcs11Library
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
-import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
@@ -44,6 +43,7 @@ import cz.pizavo.omnisign.ui.model.RegionChoice
 import cz.pizavo.omnisign.ui.model.RegionPreset
 import cz.pizavo.omnisign.ui.model.SettingsCategory
 import cz.pizavo.omnisign.ui.model.TrustedCertAddError
+import cz.pizavo.omnisign.ui.model.differencesFromPolicy
 import cz.pizavo.omnisign.ui.model.localized
 import cz.pizavo.omnisign.ui.model.resolve
 import cz.pizavo.omnisign.ui.platform.VerticalScrollableColumn
@@ -542,11 +542,6 @@ private fun SettingsContentPanel(
 				readOnly = readOnly,
 			)
 
-			SettingsCategory.AlgorithmConstraints -> AlgorithmConstraintsSection(
-				state = state,
-				onFieldChange = onFieldChange
-			)
-			
 			SettingsCategory.TrustedCertificates -> TrustedCertificatesSettingsSection(
 				state = state,
 				onFieldChange = onFieldChange,
@@ -1134,6 +1129,9 @@ private fun ProxySection(
 /**
  * Validation policy, revocation checking, and EU LOTL settings.
  *
+ * Below the choice of the policy the section names what the stored algorithm settings change about it,
+ * with a button to go back to the policy ([PolicyDifferencesNotice]).
+ *
  * Beneath them the trusted lists show when they were last refreshed, with a control to refresh them
  * now, and name the lists that refresh could not download though it refreshed their source, which
  * are then used from their last downloaded copies, and those it downloaded but could not use, with
@@ -1209,6 +1207,12 @@ private fun ValidationPolicySection(
 			},
 		)
 	}
+	
+	PolicyDifferencesNotice(
+		differences = state.algorithmConstraints.differencesFromPolicy(state.validationPolicyType),
+		followOnSave = state.followValidationPolicy,
+		onFollow = { onFieldChange { it.copy(followValidationPolicy = true) } },
+	)
 	
 	Spacer(modifier = Modifier.height(16.dp))
 	
@@ -1357,47 +1361,6 @@ private fun TrustedListRefreshWarning(text: String) {
 		)
 		Text(text = text, style = LumoTheme.typography.body2, color = LumoTheme.colors.warning)
 	}
-}
-
-/**
- * Algorithm constraint level selectors for validation.
- *
- * `IGNORE` is intentionally not offered here — it skips the expiration check silently, producing no
- * message — so the lightest selectable level is `INFORM`, which still surfaces an informational note
- * in the validation report. `IGNORE` remains valid in config files (CLI / server).
- */
-@Composable
-private fun AlgorithmConstraintsSection(
-	state: GlobalConfigEditState,
-	onFieldChange: ((GlobalConfigEditState) -> GlobalConfigEditState) -> Unit,
-) {
-	DropdownSelector(
-		selected = state.algoExpirationLevel,
-		options = AlgorithmConstraintLevel.entries.filter { it != AlgorithmConstraintLevel.IGNORE },
-		onSelect = { value ->
-			onFieldChange { it.copy(algoExpirationLevel = value ?: AlgorithmConstraintLevel.FAIL) }
-		},
-		label = { Text(text = stringResource(Res.string.settings_algo_expiration_level_label)) },
-		showNullOption = false,
-		itemLabel = { it.name },
-		modifier = Modifier.fillMaxWidth(),
-	)
-	
-	Spacer(modifier = Modifier.height(8.dp))
-	
-	DropdownSelector(
-		selected = state.algoExpirationLevelAfterUpdate,
-		options = AlgorithmConstraintLevel.entries.filter { it != AlgorithmConstraintLevel.IGNORE },
-		onSelect = { value ->
-			onFieldChange {
-				it.copy(algoExpirationLevelAfterUpdate = value ?: AlgorithmConstraintLevel.WARN)
-			}
-		},
-		label = { Text(text = stringResource(Res.string.settings_algo_expiration_level_after_label)) },
-		showNullOption = false,
-		itemLabel = { it.name },
-		modifier = Modifier.fillMaxWidth(),
-	)
 }
 
 /**

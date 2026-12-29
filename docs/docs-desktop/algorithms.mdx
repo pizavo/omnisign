@@ -44,15 +44,16 @@ as the Portuguese Cartão de Cidadão server does; OmniSign then says the server
 hash algorithm set for it, and setting SHA-256 for that server resolves it.
 
 Any algorithm in the table above can be set, and the same rules apply as to the signature's: a
-disabled algorithm cannot be chosen, and one that has expired, below, refuses the timestamp unless
-its expiration level is WARN, which shows a warning, or INFORM, which says nothing. OmniSign computes
-this hash itself, so the Windows Certificate Store's limits do not apply to it.
+disabled algorithm cannot be chosen, and with one that has expired, below, the timestamp is refused or
+gives a warning. OmniSign computes this hash itself, so the Windows Certificate Store's limits do not
+apply to it.
 
 ### ETSI expiration dates
 
 Some algorithms are considered expired under the DSS default ETSI validation policy
-(ETSI TS 119 312). Signing with an expired algorithm may trigger validation warnings or
-failures depending on the [algorithm constraint settings](guides/settings.mdx#algorithm-constraints).
+(ETSI TS 119 312). OmniSign refuses to sign with an algorithm that had expired when the policy was last
+updated, and signs with a warning when it has expired since: see
+[Expired algorithms](guides/settings.mdx#expired-algorithms).
 An algorithm expires at 00:00 UTC of its expiration date.
 
 | Algorithm   | Expiration date |
@@ -99,8 +100,8 @@ refused whether it is chosen or the key implies it.
 - **EdDSA** has an intrinsic hash algorithm that cannot be overridden — Ed25519 uses
   SHA-512, Ed448 uses SHAKE256. The hash algorithm selection is ignored when EdDSA is active,
   though the selected hash is still checked before the key is read. An Ed25519 key is refused
-  when SHA-512 is disabled, or when SHA-512 is past its expiration date and the expiration
-  severity is FAIL; under WARN it signs, with a warning.
+  when SHA-512 is disabled, or once SHA-512 has expired and is rejected; while an expired SHA-512
+  only gives a warning, the key signs with one.
 - The ETSI rules for signatures do not list **EdDSA**. Validators that go by them do not accept a
   signature with an Ed25519 or Ed448 key, and neither does OmniSign with the default validation
   policy, so signing with one gives a warning. There is none when your own validation policy file

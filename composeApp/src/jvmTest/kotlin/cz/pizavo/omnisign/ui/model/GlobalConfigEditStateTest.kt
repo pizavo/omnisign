@@ -26,9 +26,9 @@ import kotlin.time.Instant
 
 /**
  * Unit tests for [GlobalConfigEditState] computed properties and mapping, including what a save
- * keeps of the configuration it is applied to. A save leaves an algorithm expiration level the
- * configuration does not set unset until the dialog changes it, so that a custom validation policy
- * keeps its own, and it never writes a policy update date.
+ * keeps of the configuration it is applied to. A save keeps the levels and dates for expired algorithms
+ * as the configuration holds them, unless the user chose to follow the validation policy, and then
+ * removes just those.
  */
 class GlobalConfigEditStateTest : FunSpec({
 
@@ -443,19 +443,7 @@ class GlobalConfigEditStateTest : FunSpec({
 		validation.algorithmConstraints shouldBe base.validation.algorithmConstraints
 	}
 
-	test("appliedTo writes no policy update date when either level changes") {
-		val overrides = AlgorithmConstraintsConfig(expirationDateOverrides = mapOf("RIPEMD160" to "2030-01-01"))
-		val base = GlobalConfig(validation = ValidationConfig(algorithmConstraints = overrides))
-		val form = GlobalConfigEditState.from(base)
-
-		form.copy(algoExpirationLevel = AlgorithmConstraintLevel.WARN).appliedTo(base)
-			.validation.algorithmConstraints shouldBe overrides.copy(expirationLevel = AlgorithmConstraintLevel.WARN)
-		form.copy(algoExpirationLevelAfterUpdate = AlgorithmConstraintLevel.INFORM).appliedTo(base)
-			.validation.algorithmConstraints shouldBe
-			overrides.copy(expirationLevelAfterUpdate = AlgorithmConstraintLevel.INFORM)
-	}
-
-	test("appliedTo keeps the levels a configuration leaves unset unset while the dialog shows them as loaded") {
+	test("appliedTo leaves the levels and dates a configuration does not set unset") {
 		val base = GlobalConfig()
 
 		val constraints = GlobalConfigEditState.from(base).copy(checkRevocation = false)
@@ -464,37 +452,35 @@ class GlobalConfigEditStateTest : FunSpec({
 		constraints shouldBe AlgorithmConstraintsConfig()
 	}
 
-	test("appliedTo writes only the level the dialog changes, leaving the other unset") {
-		val base = GlobalConfig()
-
-		val changedLevel = GlobalConfigEditState.from(base)
-			.copy(algoExpirationLevel = AlgorithmConstraintLevel.WARN)
-			.appliedTo(base).validation.algorithmConstraints
-		val changedAfterUpdate = GlobalConfigEditState.from(base)
-			.copy(algoExpirationLevelAfterUpdate = AlgorithmConstraintLevel.FAIL)
-			.appliedTo(base).validation.algorithmConstraints
-
-		changedLevel.expirationLevel shouldBe AlgorithmConstraintLevel.WARN
-		changedLevel.expirationLevelAfterUpdate.shouldBeNull()
-		changedAfterUpdate.expirationLevel.shouldBeNull()
-		changedAfterUpdate.expirationLevelAfterUpdate shouldBe AlgorithmConstraintLevel.FAIL
-	}
-
-	test("appliedTo keeps a level the configuration sets when the dialog leaves it alone") {
+	test("appliedTo removes the levels and dates for expired algorithms, and nothing else, to follow the policy") {
 		val base = GlobalConfig(
+			disabledHashAlgorithms = setOf(HashAlgorithm.RIPEMD160),
 			validation = ValidationConfig(
+				policyType = ValidationPolicyType.CUSTOM_FILE,
+				customPolicyPath = "/etc/omnisign/policy.xml",
+				trustedCertificates = listOf(
+					TrustedCertificateRef(path = "certs/root.pem", type = TrustedCertificateType.CA),
+				),
 				algorithmConstraints = AlgorithmConstraintsConfig(
-					expirationLevel = AlgorithmConstraintLevel.FAIL,
-					expirationLevelAfterUpdate = AlgorithmConstraintLevel.WARN,
+					expirationLevel = AlgorithmConstraintLevel.WARN,
+					expirationLevelAfterUpdate = AlgorithmConstraintLevel.FAIL,
+					expirationDateOverrides = mapOf("RIPEMD160" to "2030-01-01", "RSA:1900" to "2030-12-31"),
 				),
 			),
 		)
+		val form = GlobalConfigEditState.from(base)
 
-		GlobalConfigEditState.from(base).copy(algoExpirationLevel = AlgorithmConstraintLevel.WARN)
-			.appliedTo(base).validation.algorithmConstraints shouldBe AlgorithmConstraintsConfig(
-				expirationLevel = AlgorithmConstraintLevel.WARN,
-				expirationLevelAfterUpdate = AlgorithmConstraintLevel.WARN,
-			)
+		form.algorithmConstraints shouldBe base.validation.algorithmConstraints
+		form.followValidationPolicy shouldBe false
+		form.copy(followValidationPolicy = true).appliedTo(base) shouldBe form.appliedTo(base).let {
+			it.copy(validation = it.validation.copy(algorithmConstraints = AlgorithmConstraintsConfig()))
+		}
+	}
+
+	test("choosing to follow the validation policy is a change to save") {
+		val state = GlobalConfigEditState()
+
+		state.contentEquals(state.copy(followValidationPolicy = true)) shouldBe false
 	}
 
 	test("the default state is the one a configuration that sets nothing loads into, so it saves the same") {

@@ -12,11 +12,9 @@
 	<string name="settingscat_ocsp_crl">OCSP &amp; CRL</string>
 	<string name="settingscat_ocsp_crl_desc">Connection timeouts for Online Certificate Status Protocol and Certificate Revocation List requests.</string>
 	<string name="settingscat_validation">Validation</string>
-	<string name="settingscat_validation_desc">Configure document validation policy, trust sources, and algorithm constraint handling.</string>
+	<string name="settingscat_validation_desc">Configure document validation policy and trust sources.</string>
 	<string name="settingscat_validation_policy">Policy &amp; Trust</string>
 	<string name="settingscat_validation_policy_desc">Validation policy source, certificate revocation checking, and EU List of Trusted Lists integration.</string>
-	<string name="settingscat_algorithm_constraints">Algorithm Constraints</string>
-	<string name="settingscat_algorithm_constraints_desc">Control how the validator reacts when a cryptographic algorithm has passed its expiration date.</string>
 	<string name="settingscat_trusted_certificates">Trusted Certificates</string>
 	<string name="settingscat_trusted_certificates_desc">Directly trusted CA and TSA certificates for the global scope, backed by the app-managed trust store and wired into DSS alongside any ETSI trusted lists without requiring an XML document. Additions and removals are staged and committed when you save. Profile-specific certificates are managed in the profile editor; the Trusted Certificates side panel shows a read-only overview.</string>
 	<string name="settingscat_custom_trusted_lists">Trusted Lists</string>

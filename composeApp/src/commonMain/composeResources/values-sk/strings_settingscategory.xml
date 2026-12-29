@@ -12,11 +12,9 @@
 	<string name="settingscat_ocsp_crl">OCSP a CRL</string>
 	<string name="settingscat_ocsp_crl_desc">Časové limity pripojenia pre požiadavky protokolu OCSP (Online Certificate Status Protocol) a zoznamu zrušených certifikátov (CRL).</string>
 	<string name="settingscat_validation">Validácia</string>
-	<string name="settingscat_validation_desc">Nakonfigurujte politiku validácie dokumentov, zdroje dôvery a spracovanie obmedzení algoritmov.</string>
+	<string name="settingscat_validation_desc">Nakonfigurujte politiku validácie dokumentov a zdroje dôvery.</string>
 	<string name="settingscat_validation_policy">Politika a dôvera</string>
 	<string name="settingscat_validation_policy_desc">Zdroj politiky validácie, kontrola zrušenia certifikátov a integrácia so zoznamom dôveryhodných zoznamov EÚ (LOTL).</string>
-	<string name="settingscat_algorithm_constraints">Obmedzenia algoritmov</string>
-	<string name="settingscat_algorithm_constraints_desc">Ovládajte, ako validátor reaguje, keď kryptografický algoritmus prekročí dátum skončenia platnosti.</string>
 	<string name="settingscat_trusted_certificates">Dôveryhodné certifikáty</string>
 	<string name="settingscat_trusted_certificates_desc">Priamo dôveryhodné certifikáty CA a TSA pre globálny rozsah, podporované úložiskom dôvery spravovaným aplikáciou a zapojené do DSS popri akýchkoľvek dôveryhodných zoznamoch ETSI bez potreby dokumentu XML. Pridania a odstránenia sa pripravia a potvrdia pri uložení. Certifikáty špecifické pre profil sa spravujú v editore profilu; bočný panel Dôveryhodné certifikáty zobrazuje prehľad iba na čítanie.</string>
 	<string name="settingscat_custom_trusted_lists">Dôveryhodné zoznamy</string>

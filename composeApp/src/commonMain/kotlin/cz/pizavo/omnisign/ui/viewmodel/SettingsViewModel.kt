@@ -455,9 +455,10 @@ class SettingsViewModel(
      * cannot be saved stays unsaved in the form too, and is the error unless the scheduler gave one.
      * Whether the job, once registered, stops running while the user is logged out is read again, as
      * [GlobalConfigEditState.schedulerNeedsLingering] tells. A request to switch the job on is done with
-     * once the job is no longer switched off, and stays in the form, unsaved, while it still is. When
-     * [session] has ended since, as [updateStateWithin] tells, the form, its baseline and [onSuccess] are
-     * left alone, as [save] tells.
+     * once the job is no longer switched off, and stays in the form, unsaved, while it still is. A
+     * request to follow the validation policy is done with too, and the form then holds the algorithm
+     * settings the save left. When [session] has ended since, as [updateStateWithin] tells, the form,
+     * its baseline and [onSuccess] are left alone, as [save] tells.
      */
     private suspend fun finishSave(saved: GlobalConfigEditState, session: Job?, onSuccess: () -> Unit) {
         val (schedulerError, schedulerStatus) = withContext(ioDispatcher) {
@@ -504,6 +505,7 @@ class SettingsViewModel(
         val passwordStored = if (saved.storesTimestampPassword) passwordKept else saved.keepsStoredPassword
         val savedServer = saved.savedTimestampServer
         val proxyPasswordKept = credentialStore != null && saved.proxy.storesPassword
+        val savedConstraints = saved.savedAlgorithmConstraints(saved.algorithmConstraints)
         val baseline = saved.copy(
             saving = false,
             error = error,
@@ -514,6 +516,8 @@ class SettingsViewModel(
             hasStoredPassword = passwordStored,
             loadedTimestampServer = savedServer,
             proxy = saved.proxy.savedAs(saved.proxy, proxyPasswordKept),
+            algorithmConstraints = savedConstraints,
+            followValidationPolicy = false,
             trustedCertificates = newBaseline,
             trustedCertsReadError = certsReadError,
             pendingTrustedCertAdds = emptyList(),
@@ -531,6 +535,8 @@ class SettingsViewModel(
                 hasStoredPassword = passwordStored,
                 loadedTimestampServer = savedServer,
                 proxy = live.proxy.savedAs(saved.proxy, proxyPasswordKept),
+                algorithmConstraints = savedConstraints,
+                followValidationPolicy = live.followValidationPolicy && !saved.followValidationPolicy,
                 trustedCertificates = newBaseline,
                 trustedCertsReadError = certsReadError,
                 pendingTrustedCertAdds = live.pendingTrustedCertAdds - saved.pendingTrustedCertAdds.toSet(),

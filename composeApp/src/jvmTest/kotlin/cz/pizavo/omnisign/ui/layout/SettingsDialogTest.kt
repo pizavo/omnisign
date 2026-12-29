@@ -23,8 +23,13 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.v2.runComposeUiTest
+import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
+import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
+import cz.pizavo.omnisign.domain.model.config.ValidationConfig
+import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
+import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
@@ -32,6 +37,7 @@ import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.domain.model.value.Sensitive
+import cz.pizavo.omnisign.domain.model.value.formatDate
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.ui.model.GlobalConfigEditState
 import cz.pizavo.omnisign.ui.model.PendingTrustedCert
@@ -47,7 +53,9 @@ import io.mockk.coEvery
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.datetime.TimeZone
 import omnisign.composeapp.generated.resources.Res
+import omnisign.composeapp.generated.resources.action_cancel
 import omnisign.composeapp.generated.resources.action_save
 import omnisign.composeapp.generated.resources.customtl_build_button
 import omnisign.composeapp.generated.resources.err_truststore_operation_failed
@@ -62,9 +70,19 @@ import omnisign.composeapp.generated.resources.settings_backup_import_descriptio
 import omnisign.composeapp.generated.resources.settings_error_proxy_password_not_stored
 import omnisign.composeapp.generated.resources.settings_error_proxy_password_not_stored_tsa_stored
 import omnisign.composeapp.generated.resources.settings_pkcs11_add_path_label
+import omnisign.composeapp.generated.resources.settings_policy_differences_accepted_until
+import omnisign.composeapp.generated.resources.settings_policy_differences_all_accepted
+import omnisign.composeapp.generated.resources.settings_policy_differences_all_rejected
+import omnisign.composeapp.generated.resources.settings_policy_differences_expired_on
+import omnisign.composeapp.generated.resources.settings_policy_differences_follow
+import omnisign.composeapp.generated.resources.settings_policy_differences_follow_on_save
+import omnisign.composeapp.generated.resources.settings_policy_differences_since_not_warned
+import omnisign.composeapp.generated.resources.settings_policy_differences_since_warned
+import omnisign.composeapp.generated.resources.settings_policy_differences_title
 import omnisign.composeapp.generated.resources.settings_proxy_bypass_label
 import omnisign.composeapp.generated.resources.settings_proxy_host_label
 import omnisign.composeapp.generated.resources.settings_proxy_port_label
+import omnisign.composeapp.generated.resources.settings_validation_check_revocation
 import omnisign.composeapp.generated.resources.settings_validation_custom_policy_path_label
 import omnisign.composeapp.generated.resources.settings_validation_refresh_tl_tooltip
 import omnisign.composeapp.generated.resources.settings_validation_tl_last_refreshed
@@ -103,6 +121,8 @@ import kotlin.time.Instant
  * staged removal of a certificate keeps the certificate as it was, so its staged addition in another role
  * is dropped too. While a certificate file is read, nothing can be saved, since the certificate would be left out.
  * The validation policies to choose from and the example paths in the empty fields are in the app's language.
+ * The dialog offers no level for expired algorithms. It names what the stored ones and the algorithms' own dates
+ * change about the chosen validation policy, and removes them only once the user chose to follow the policy and saved.
  */
 @OptIn(ExperimentalTestApi::class)
 class SettingsDialogTest : FunSpec({
@@ -476,6 +496,143 @@ class SettingsDialogTest : FunSpec({
 				Locale.setDefault(locale)
 			}
 		}
+	}
+
+	test("the dialog offers no category for expired algorithms, on the desktop and on the web") {
+		for (readOnly in listOf(false, true)) {
+			showSettings(SettingsCategory.ValidationPolicy, readOnly) {
+				onNodeWithText("Algorithm Constraints", ignoreCase = true).assertDoesNotExist()
+			}
+		}
+	}
+
+	test("the validation policy names what the stored settings change about it, and nothing when they change nothing") {
+		val title = getString(Res.string.settings_policy_differences_title)
+		val follow = getString(Res.string.settings_policy_differences_follow)
+		val since = getString(Res.string.settings_policy_differences_since_warned)
+		val policyEqual = AlgorithmConstraintsConfig(expirationLevelAfterUpdate = AlgorithmConstraintLevel.WARN)
+		val (ahead, passed) = listOf("2999-12-31", "2020-12-01").map {
+			Instant.parse("${it}T00:00:00Z")
+				.formatDate(TimeZone.UTC, language = Locale.getDefault().toLanguageTag())
+		}
+		val differing = mapOf(
+			AlgorithmConstraintsConfig(expirationDateOverrides = mapOf("RIPEMD160" to "2999-12-31")) to
+				getString(Res.string.settings_policy_differences_accepted_until, "RIPEMD160", ahead),
+			AlgorithmConstraintsConfig(expirationDateOverrides = mapOf("RIPEMD160" to "2020-12-01")) to
+				getString(Res.string.settings_policy_differences_expired_on, "RIPEMD160", passed),
+			AlgorithmConstraintsConfig(expirationLevel = AlgorithmConstraintLevel.WARN) to
+				getString(Res.string.settings_policy_differences_all_accepted),
+			AlgorithmConstraintsConfig(expirationLevelAfterUpdate = AlgorithmConstraintLevel.FAIL) to
+				getString(Res.string.settings_policy_differences_all_rejected),
+			AlgorithmConstraintsConfig(expirationLevelAfterUpdate = AlgorithmConstraintLevel.INFORM) to
+				getString(Res.string.settings_policy_differences_since_not_warned),
+		)
+
+		for ((constraints, line) in differing) {
+			val state = GlobalConfigEditState(algorithmConstraints = constraints)
+			showSettings(SettingsCategory.ValidationPolicy, readOnly = false, state = state) {
+				onNodeWithText(title).assertExists()
+				onNodeWithText(line).assertExists()
+				onNodeWithText(follow).assertExists()
+			}
+		}
+		for (constraints in listOf(AlgorithmConstraintsConfig(), policyEqual)) {
+			val state = GlobalConfigEditState(algorithmConstraints = constraints)
+			showSettings(SettingsCategory.ValidationPolicy, readOnly = false, state = state) {
+				onNodeWithText(title).assertDoesNotExist()
+				onNodeWithText(follow).assertDoesNotExist()
+			}
+		}
+		showSettings(
+			SettingsCategory.ValidationPolicy,
+			readOnly = false,
+			state = GlobalConfigEditState(
+				algorithmConstraints = policyEqual,
+				validationPolicyType = ValidationPolicyType.CUSTOM_FILE,
+			),
+		) {
+			onNodeWithText(title).assertExists()
+			onNodeWithText(since).assertExists()
+		}
+	}
+
+	/**
+	 * Show the settings of [stored] on the validation policy, run [steps] on them, and return what the dialog has saved
+	 * by then: one configuration for each click on Save.
+	 */
+	fun savedAfter(stored: GlobalConfig, steps: ComposeUiTest.() -> Unit): List<GlobalConfig> {
+		val saved = mutableListOf<GlobalConfig>()
+		val loaded = GlobalConfigEditState.from(stored)
+		runComposeUiTest {
+			setContent {
+				CompositionLocalProvider(LocalUriHandler provides uriHandler) {
+					LumoTheme {
+						var state by remember { mutableStateOf(loaded) }
+						var shown by remember { mutableStateOf(true) }
+						if (shown) {
+							SettingsDialog(
+								state = state,
+								hasChanges = !state.contentEquals(loaded),
+								onFieldChange = { transform -> state = transform(state) },
+								onSave = { saved += state.appliedTo(stored) },
+								onDismiss = { shown = false },
+								initialCategory = SettingsCategory.ValidationPolicy,
+							)
+						}
+					}
+				}
+			}
+			waitForIdle()
+			steps()
+			waitForIdle()
+		}
+		return saved
+	}
+
+	test("following the validation policy removes the stored levels and dates with the next save, and not before") {
+		val follow = getString(Res.string.settings_policy_differences_follow)
+		val onSave = getString(Res.string.settings_policy_differences_follow_on_save)
+		val save = getString(Res.string.action_save)
+		val cancel = getString(Res.string.action_cancel)
+		val revocation = getString(Res.string.settings_validation_check_revocation)
+		val stored = GlobalConfig(
+			disabledHashAlgorithms = setOf(HashAlgorithm.WHIRLPOOL),
+			validation = ValidationConfig(
+				policyType = ValidationPolicyType.DEFAULT_ETSI,
+				checkRevocation = true,
+				allowExpiredCertificate = false,
+				useEuLotl = true,
+				alertIfNotEuLotl = true,
+				algorithmConstraints = AlgorithmConstraintsConfig(
+					expirationLevel = AlgorithmConstraintLevel.WARN,
+					expirationLevelAfterUpdate = AlgorithmConstraintLevel.FAIL,
+					expirationDateOverrides = mapOf("RSA:1900" to "2999-12-31", "RIPEMD160" to "2020-12-01"),
+				),
+			),
+		)
+
+		savedAfter(stored) {
+			onNodeWithText(save).assertIsNotEnabled()
+			onNodeWithText(follow).performScrollTo().performClick()
+			waitForIdle()
+			onNodeWithText(follow).assertDoesNotExist()
+			onNodeWithText(onSave).assertExists()
+			onNodeWithText(save).assertIsEnabled().performClick()
+		} shouldBe listOf(
+			stored.copy(validation = stored.validation.copy(algorithmConstraints = AlgorithmConstraintsConfig())),
+		)
+		savedAfter(stored) {
+			onNodeWithText(follow).performScrollTo().performClick()
+			waitForIdle()
+			onNodeWithText(cancel).performClick()
+			waitForIdle()
+			onNodeWithText(revocation).assertDoesNotExist()
+		}.shouldBeEmpty()
+		savedAfter(stored) {
+			onAllNodes(isToggleable())[0].performScrollTo().performClick()
+			waitForIdle()
+			onNodeWithText(save).assertIsEnabled().performClick()
+		} shouldBe listOf(stored.copy(validation = stored.validation.copy(checkRevocation = false)))
 	}
 
 	test("switching the proxy on shows its fields, and what is typed into them becomes the proxy being edited") {

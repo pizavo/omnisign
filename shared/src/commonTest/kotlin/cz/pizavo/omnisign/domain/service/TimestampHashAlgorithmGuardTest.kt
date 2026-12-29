@@ -75,8 +75,7 @@ class TimestampHashAlgorithmGuardTest : FunSpec({
 			val refusal = guard.refusal(config(hash), warnings, today).shouldNotBeNull()
 			refusal.text shouldBe
 					LocalizableText.of(MessageKey.TIMESTAMP_ALGORITHM_EXPIRED, hash.name, hash.expirationDate.toString())
-			refusal.details shouldBe "Choose another hash algorithm for the timestamp server, or lower the algorithm " +
-					"expiration level to WARN to override."
+			refusal.details shouldBe "Choose another hash algorithm for the timestamp server."
 			warnings.shouldBeEmpty()
 		}
 	}

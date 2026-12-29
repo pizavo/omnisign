@@ -113,8 +113,7 @@ class DssSigningRepositoryExpiredKeyTest : FunSpec({
 
 		error shouldBe SigningError.ExpiredKey(
 			expired("RSA", 2048, "2027-01-01"),
-			"Sign with a certificate whose key is larger or of another type, or lower the algorithm expiration " +
-				"level to WARN to override.",
+			"Sign with a certificate whose key is larger or of another type.",
 		)
 		error.message shouldContain "RSA with 2048 bits, expired on 2027-01-01"
 		scene.tsa.requestedDigests shouldHaveSize requested

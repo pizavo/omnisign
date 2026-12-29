@@ -503,16 +503,14 @@ class SettingsViewModelTest : FunSpec({
         }
     }
 
-    test("save applies the dialog to the configuration as it is saved, keeping the expiry overrides the CLI set") {
+    test("save applies the dialog to the configuration as it is saved, keeping the algorithm settings the CLI set") {
         runTest(testDispatcher) {
+            val setMeanwhile = AlgorithmConstraintsConfig(
+                expirationLevel = AlgorithmConstraintLevel.WARN,
+                expirationDateOverrides = mapOf("RIPEMD160" to "2030-01-01"),
+            )
             val editedMeanwhile = baseConfig.copy(
-                global = baseGlobal.copy(
-                    validation = ValidationConfig(
-                        algorithmConstraints = AlgorithmConstraintsConfig(
-                            expirationDateOverrides = mapOf("RIPEMD160" to "2030-01-01"),
-                        ),
-                    ),
-                ),
+                global = baseGlobal.copy(validation = ValidationConfig(algorithmConstraints = setMeanwhile)),
             )
             coEvery { configRepository.loadConfig() } returnsMany listOf(baseConfig.right(), editedMeanwhile.right())
             val saved = slot<AppConfig>()
@@ -527,14 +525,76 @@ class SettingsViewModelTest : FunSpec({
             vm.load()
             advanceUntilIdle()
 
-            vm.updateState { it.copy(algoExpirationLevel = AlgorithmConstraintLevel.WARN) }
+            vm.updateState { it.copy(checkRevocation = false) }
             vm.save()
             advanceUntilIdle()
 
-            val constraints = saved.captured.global.validation.algorithmConstraints
-            constraints.expirationDateOverrides shouldBe mapOf("RIPEMD160" to "2030-01-01")
-            constraints.expirationLevel shouldBe AlgorithmConstraintLevel.WARN
-            constraints.policyUpdateDate shouldBe null
+            saved.captured.global.validation.checkRevocation shouldBe false
+            saved.captured.global.validation.algorithmConstraints shouldBe setMeanwhile
+        }
+    }
+
+    test("a save that follows the validation policy removes the algorithm settings and is done with the request") {
+        runTest(testDispatcher) {
+            val constraints = AlgorithmConstraintsConfig(
+                expirationLevel = AlgorithmConstraintLevel.WARN,
+                expirationLevelAfterUpdate = AlgorithmConstraintLevel.FAIL,
+                expirationDateOverrides = mapOf("RSA:1900" to "2030-12-31"),
+            )
+            val stored = baseConfig.copy(
+                global = baseGlobal.copy(validation = ValidationConfig(algorithmConstraints = constraints)),
+            )
+            coEvery { configRepository.loadConfig() } returns stored.right()
+            val saved = slot<AppConfig>()
+            coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, credentialStore = credentialStore, ioDispatcher = testDispatcher,
+            )
+            vm.load()
+            advanceUntilIdle()
+            vm.state.value.algorithmConstraints shouldBe constraints
+            vm.hasChanges.value shouldBe false
+
+            vm.updateState { it.copy(followValidationPolicy = true) }
+            advanceUntilIdle()
+            vm.hasChanges.value shouldBe true
+            vm.save()
+            advanceUntilIdle()
+
+            saved.captured.global.validation.algorithmConstraints shouldBe AlgorithmConstraintsConfig()
+            vm.state.value.algorithmConstraints shouldBe AlgorithmConstraintsConfig()
+            vm.state.value.followValidationPolicy shouldBe false
+            vm.hasChanges.value shouldBe false
+        }
+    }
+
+    test("a request to follow the validation policy made while a save runs stays in the form, unsaved") {
+        runTest(testDispatcher) {
+            val constraints = AlgorithmConstraintsConfig(expirationLevel = AlgorithmConstraintLevel.WARN)
+            val stored = baseConfig.copy(
+                global = baseGlobal.copy(validation = ValidationConfig(algorithmConstraints = constraints)),
+            )
+            coEvery { configRepository.loadConfig() } returns stored.right()
+            val saved = slot<AppConfig>()
+            val written = CompletableDeferred<OperationResult<Unit>>()
+            coEvery { configRepository.saveConfig(capture(saved)) } coAnswers { written.await() }
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, credentialStore = credentialStore, ioDispatcher = testDispatcher,
+            )
+            vm.load()
+            advanceUntilIdle()
+
+            vm.updateState { it.copy(checkRevocation = false) }
+            vm.save()
+            advanceUntilIdle()
+            vm.updateState { it.copy(followValidationPolicy = true) }
+            written.complete(Unit.right())
+            advanceUntilIdle()
+
+            saved.captured.global.validation.algorithmConstraints shouldBe constraints
+            vm.state.value.algorithmConstraints shouldBe constraints
+            vm.state.value.followValidationPolicy shouldBe true
+            vm.hasChanges.value shouldBe true
         }
     }
 

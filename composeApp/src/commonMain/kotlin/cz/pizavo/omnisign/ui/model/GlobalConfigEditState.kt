@@ -53,8 +53,11 @@ import cz.pizavo.omnisign.ui.platform.isBlankOrAbsoluteFilePath
  * @property allowExpiredCertificate Whether to allow signing with an expired signing certificate.
  * @property useEuLotl Whether to use the EU List of Trusted Lists.
  * @property alertIfNotEuLotl Whether the validation UI flags signatures not anchored on the EU LOTL.
- * @property algoExpirationLevel Severity when an algorithm expired before the policy update date.
- * @property algoExpirationLevelAfterUpdate Severity when an algorithm expired after the policy update date.
+ * @property algorithmConstraints The stored levels and dates for expired algorithms, as the configuration held them
+ *   when the dialog loaded it. The form only names what they change about the validation policy
+ *   ([differencesFromPolicy]).
+ * @property followValidationPolicy Whether the next save removes the levels and dates in [algorithmConstraints], so
+ *   that the validation policy's own apply. Off until the user asks for it, so that no other save does.
  * @property customTrustedLists Registered external trusted list sources.
  * @property trustedCertificates Global-scope directly-trusted certificates currently in the
  *   app-managed trust store (the baseline loaded when the dialog opened). The form lists them all,
@@ -143,8 +146,8 @@ data class GlobalConfigEditState(
 	val allowExpiredCertificate: Boolean = false,
 	val useEuLotl: Boolean = true,
 	val alertIfNotEuLotl: Boolean = false,
-	val algoExpirationLevel: AlgorithmConstraintLevel = AlgorithmConstraintLevel.FAIL,
-	val algoExpirationLevelAfterUpdate: AlgorithmConstraintLevel = AlgorithmConstraintLevel.WARN,
+	val algorithmConstraints: AlgorithmConstraintsConfig = DEFAULTS.validation.algorithmConstraints,
+	val followValidationPolicy: Boolean = false,
 	val customTrustedLists: List<CustomTrustedListConfig> = emptyList(),
 	val trustedCertificates: List<TrustedCertificate> = emptyList(),
 	val pendingTrustedCertAdds: List<PendingTrustedCert> = emptyList(),
@@ -392,8 +395,7 @@ data class GlobalConfigEditState(
 				allowExpiredCertificate == other.allowExpiredCertificate &&
 				useEuLotl == other.useEuLotl &&
 				alertIfNotEuLotl == other.alertIfNotEuLotl &&
-				algoExpirationLevel == other.algoExpirationLevel &&
-				algoExpirationLevelAfterUpdate == other.algoExpirationLevelAfterUpdate &&
+				followValidationPolicy == other.followValidationPolicy &&
 				customTrustedLists == other.customTrustedLists &&
 				pendingTrustedCertAdds == other.pendingTrustedCertAdds &&
 				pendingTrustedCertRemovals == other.pendingTrustedCertRemovals &&
@@ -414,11 +416,9 @@ data class GlobalConfigEditState(
 	 * Apply the settings this dialog edits to [base], the global configuration as it is saved,
 	 * and return the result.
 	 *
-	 * Everything the dialog does not show is kept from [base], so a save does not erase what the
-	 * CLI or an import set there: the algorithm expiration date overrides and the trusted certificate
-	 * references. An algorithm expiration level the dialog shows as [base] resolves it is saved as
-	 * [base] holds it, so one [base] leaves unset stays unset, and a custom validation policy keeps its
-	 * own level until the dialog changes it.
+	 * Everything the dialog does not edit is kept from [base], so a save does not erase what the
+	 * CLI or an import set there: the trusted certificate references, and the algorithm expiration
+	 * levels and dates, which only [followValidationPolicy] removes ([savedAlgorithmConstraints]).
 	 *
 	 * A default signature level the two timestamp checkboxes cannot express, B-T, is kept the same
 	 * way: it shows as the signature timestamp ticked, as B-LT does, and is kept unless the boxes are
@@ -433,11 +433,6 @@ data class GlobalConfigEditState(
 	 * because passwords are persisted separately through the OS credential store.
 	 */
 	fun appliedTo(base: GlobalConfig): GlobalConfig {
-		val constraints = base.validation.algorithmConstraints
-		val unset = AlgorithmConstraintsConfig.DEFAULT
-		val levelChanged = algoExpirationLevel != (constraints.expirationLevel ?: unset.expirationLevel)
-		val levelAfterUpdateChanged = algoExpirationLevelAfterUpdate !=
-			(constraints.expirationLevelAfterUpdate ?: unset.expirationLevelAfterUpdate)
 		return base.copy(
 			defaultHashAlgorithm = defaultHashAlgorithm,
 			defaultEncryptionAlgorithm = defaultEncryptionAlgorithm,
@@ -460,14 +455,7 @@ data class GlobalConfigEditState(
 				useEuLotl = useEuLotl,
 				alertIfNotEuLotl = alertIfNotEuLotl,
 				customTrustedLists = customTrustedLists,
-				algorithmConstraints = constraints.copy(
-					expirationLevel = if (levelChanged) algoExpirationLevel else constraints.expirationLevel,
-					expirationLevelAfterUpdate = if (levelAfterUpdateChanged) {
-						algoExpirationLevelAfterUpdate
-					} else {
-						constraints.expirationLevelAfterUpdate
-					},
-				),
+				algorithmConstraints = savedAlgorithmConstraints(base.validation.algorithmConstraints),
 			),
 			customPkcs11Libraries = customPkcs11Libraries,
 			pkcs11ProbeTimeoutSeconds = (pkcs11ProbeTimeout.toLongOrNull() ?: DEFAULTS.pkcs11ProbeTimeoutSeconds)
@@ -476,6 +464,21 @@ data class GlobalConfigEditState(
 				?: DEFAULTS.trustedListRefreshIntervalHours).coerceAtLeast(1),
 		)
 	}
+
+	/**
+	 * The levels and dates for expired algorithms that a save writes where the configuration holds [stored]: those
+	 * themselves, or, with [followValidationPolicy], none, so that the validation policy's own apply.
+	 */
+	fun savedAlgorithmConstraints(stored: AlgorithmConstraintsConfig): AlgorithmConstraintsConfig =
+		if (followValidationPolicy) {
+			stored.copy(
+				expirationLevel = null,
+				expirationLevelAfterUpdate = null,
+				expirationDateOverrides = emptyMap(),
+			)
+		} else {
+			stored
+		}
 
 	companion object {
 
@@ -548,10 +551,7 @@ data class GlobalConfigEditState(
 				allowExpiredCertificate = config.validation.allowExpiredCertificate ?: false,
 				useEuLotl = config.validation.useEuLotl ?: true,
 				alertIfNotEuLotl = config.validation.alertIfNotEuLotl ?: false,
-				algoExpirationLevel = config.validation.algorithmConstraints.expirationLevel
-					?: AlgorithmConstraintLevel.FAIL,
-				algoExpirationLevelAfterUpdate = config.validation.algorithmConstraints.expirationLevelAfterUpdate
-					?: AlgorithmConstraintLevel.WARN,
+				algorithmConstraints = config.validation.algorithmConstraints,
 				customTrustedLists = config.validation.customTrustedLists,
 				trustedCertificates = trustedCertificates,
 				customPkcs11Libraries = config.customPkcs11Libraries,

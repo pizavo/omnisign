@@ -52,8 +52,7 @@ class TimestampHashAlgorithmGuard(
 		return when (algorithmExpirationChecker.check(hash, constraints, today)) {
 			AlgorithmStatus.EXPIRED_FAIL -> ConfigurationError.InvalidConfiguration(
 				expired,
-				details = "Choose another hash algorithm for the timestamp server, or lower the algorithm " +
-						"expiration level to WARN to override.",
+				details = "Choose another hash algorithm for the timestamp server.",
 			)
 
 			AlgorithmStatus.EXPIRED_WARN -> {
