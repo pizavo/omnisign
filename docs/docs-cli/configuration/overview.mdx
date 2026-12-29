@@ -152,9 +152,9 @@ omnisign config set [options]
 | `--validation-policy-file <file>`              | Policy file of `CUSTOM_FILE`, which it selects; see [below](#custom-validation-policy) |
 | `--check-revocation <bool>`                    | Enable/disable certificate revocation checking                  |
 | `--use-eu-lotl <bool>`                         | Enable/disable the EU List of Trusted Lists                     |
-| `--algo-expiration-level <level>`              | Severity when an algorithm's expiration date has passed         |
-| `--algo-expiration-level-after-update <level>` | Severity after the policy update date                           |
-| `--algo-expiry-override <ALG[:SIZE]=DATE>`     | Per-algorithm expiration date override (repeatable)             |
+| `--algo-expiration-level <level>`              | What happens to algorithms that had already expired when the validation policy was issued, such as MD5 and SHA-1; see [below](#expired-algorithms) |
+| `--algo-expiration-level-after-update <level>` | What happens to algorithms that have expired since; see [below](#expired-algorithms) |
+| `--algo-expiry-override <ALG[:SIZE]=DATE>`     | A date of its own for a single algorithm (repeatable); see [below](#expiration-date-overrides) |
 | `--disable-hash-algorithm <alg>`               | Globally disable a hash algorithm. Repeatable.                  |
 | `--enable-hash-algorithm <alg>`                | Re-enable a globally disabled hash algorithm. Repeatable.       |
 | `--disable-encryption-algorithm <alg>`         | Globally disable an encryption algorithm. Repeatable.           |
@@ -239,6 +239,33 @@ every such section too.
 Documents are checked against PDF/A only when the policy file asks for it, with
 `AcceptablePDFAProfiles` or `PDFACompliant` in its `PDFAConstraints`. The default policy does not.
 
+### Expired algorithms
+
+A validation policy names the date on which each algorithm expires, and the day on which those dates
+were last updated. Two levels say what happens to an algorithm once its date has passed:
+
+- `--algo-expiration-level` is for an algorithm that had already expired when the policy was last
+  updated, such as MD5 and SHA-1. The default policy says `FAIL`.
+- `--algo-expiration-level-after-update` is for one that has expired since. The default policy says
+  `WARN`, because a newer policy may give it a later date.
+
+`FAIL` rejects the algorithm: a signature made with it does not validate, and `sign` refuses it. `WARN`
+accepts it with a warning, `INFORM` with a note in the validation report alone, and `IGNORE` without a
+word.
+
+Take an RSA key of 2048 bits, which expires on 2027-01-01 under the default policy. From that day on
+`sign` still signs with it, and `validate` accepts what is signed with it, both with a warning. With
+`--algo-expiration-level-after-update FAIL` both refuse it. Once a new version of OmniSign brings a
+policy that was updated after that day, the key is rejected, unless the new policy gives it a later
+date.
+
+Each level holds for every algorithm. `--algo-expiration-level WARN`, set to go on with one of them,
+accepts signatures with MD5 and SHA-1 too, so `config set`, `config profile create` and
+`config profile edit` warn on stderr when it is set to anything but `FAIL`. To go on with a single
+algorithm, leave the levels alone and give it a [date of its own](#expiration-date-overrides). To
+refuse an algorithm altogether, whatever its date, disable it with `--disable-hash-algorithm` or
+`--disable-encryption-algorithm`.
+
 ### Expiration date overrides
 
 `--algo-expiry-override` changes the date on which the validation policy stops accepting an
@@ -246,6 +273,12 @@ algorithm: it expires at 00:00 UTC of that date, for validation and for the chec
 alike. [`renew`](../commands/renew#what-needs-renewal-means) goes by the date too: a B-LTA document
 whose last timestamp relies on the algorithm is due once the date is within the job's renewal buffer,
 so an earlier date brings its renewal forward and a later one puts it off.
+
+An override replaces the date of that algorithm and nothing else. Once the new date has passed, the
+algorithm gives a warning, as any that has [expired since the policy was
+issued](#expired-algorithms). It is rejected instead with `--algo-expiration-level-after-update FAIL`,
+and also when the new date is not after the day on which the dates of the policy were last updated:
+`--algo-expiration-level` then applies.
 
 Dates are written as `YYYY-MM-DD`, whatever date format a custom validation policy uses: OmniSign
 writes the date into the policy in the policy's own format. If that format cannot hold the exact

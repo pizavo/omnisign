@@ -55,9 +55,9 @@ status 1. Rename it to activate it, or to clear the active profile again: export
 | `--timestamp-hash-algorithm <alg>`             | [Hash algorithm of timestamp requests](overview#timestamp-hash-algorithm) (default `SHA512`) |
 | `--validation-policy <type>`                   | Validation policy type                                       |
 | `--validation-policy-file <file>`              | Policy file of `CUSTOM_FILE`, which it selects               |
-| `--algo-expiration-level <level>`              | Algorithm expiration severity                                |
-| `--algo-expiration-level-after-update <level>` | Algorithm expiration severity after policy update date       |
-| `--algo-expiry-override <ALG[:SIZE]=DATE>`     | Per-algorithm expiration override (repeatable)               |
+| `--algo-expiration-level <level>`              | What happens to algorithms [already expired when the validation policy was issued](overview#expired-algorithms), such as MD5 and SHA-1 |
+| `--algo-expiration-level-after-update <level>` | What happens to algorithms that have expired since           |
+| `--algo-expiry-override <ALG[:SIZE]=DATE>`     | A date of its own for a single algorithm (repeatable)        |
 | `--disable-hash-algorithm <alg>`               | Disable a hash algorithm in this profile (repeatable)        |
 | `--disable-encryption-algorithm <alg>`         | Disable an encryption algorithm in this profile (repeatable) |
 

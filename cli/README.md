@@ -556,8 +556,8 @@ omnisign config set [options]
 | `--validation-policy-file <file>`              | Policy file of `CUSTOM_FILE`, which it selects; stored as an absolute path        |
 | `--check-revocation <bool>`                    | Enable/disable certificate revocation checking                                    |
 | `--use-eu-lotl <bool>`                         | Enable/disable the EU List of Trusted Lists                                       |
-| `--algo-expiration-level <level>`              | Severity when an algorithm's expiration date has passed                           |
-| `--algo-expiration-level-after-update <level>` | Severity after the policy update date                                             |
+| `--algo-expiration-level <level>`              | Severity of every algorithm already expired when the policy was issued, such as MD5 and SHA-1 |
+| `--algo-expiration-level-after-update <level>` | Severity of every algorithm that has expired since                                |
 | `--algo-expiry-override <ALG[:SIZE]=DATE>`     | Per-algorithm expiration date override (e.g. `RIPEMD160=2030-01-01`). Repeatable. |
 | `--disable-hash-algorithm <alg>`               | Globally disable a hash algorithm so it cannot be selected. Repeatable.           |
 | `--enable-hash-algorithm <alg>`                | Re-enable a globally disabled hash algorithm. Repeatable.                         |
@@ -603,6 +603,12 @@ Dates of `--algo-expiry-override` are written as `YYYY-MM-DD`; a date in any oth
 algorithm the validation policy dates by key size, such as `RSA:1900=2030-12-31` for the 1900-bit
 RSA entry. Without a key size, such an algorithm's dates can only be moved earlier, so a weak
 key never becomes acceptable again.
+
+An override is the way to go on with one algorithm. The two expiration levels hold for every algorithm,
+so `--algo-expiration-level` with anything but `FAIL` accepts signatures with MD5 and SHA-1 too, which
+the command warns of on stderr. Once the date of an override has passed, the algorithm gives a warning,
+as any that has expired since the validation policy was issued, or is rejected with
+`--algo-expiration-level-after-update FAIL` or when that date is not after the policy's update date.
 
 `CUSTOM_FILE` validates against the policy file `--validation-policy-file` names, and giving the file
 selects `CUSTOM_FILE` too. `--validation-policy CUSTOM_FILE` without a file given or stored, and a

@@ -429,6 +429,33 @@ class ProfileCreateTest : FunSpec({
 		}
 	}
 
+	test("saves a level that accepts the algorithms expired before the policy, and warns of it on stderr") {
+		coEvery { manageProfile.upsert(any()) } returns Unit.right()
+
+		/** Create a profile with [args] and return what was printed. */
+		fun createWith(vararg args: String) = Omnisign().test(listOf("config", "profile", "create", "archive", *args))
+
+		val warned = createWith("--algo-expiration-level", "WARN")
+		warned.statusCode shouldBe 0
+		warned.stdout shouldBe "✅ Profile 'archive' saved.\n"
+		warned.stderr shouldContain "such as MD5 and SHA-1, are accepted from now on with profile 'archive'."
+		coVerify {
+			manageProfile.upsert(
+				match { it.validation?.algorithmConstraints?.expirationLevel == AlgorithmConstraintLevel.WARN },
+			)
+		}
+
+		for (args in listOf(
+			arrayOf("--algo-expiration-level", "FAIL"),
+			arrayOf("--algo-expiration-level-after-update", "WARN"),
+		)) {
+			val result = createWith(*args)
+
+			result.statusCode shouldBe 0
+			result.stderr shouldBe ""
+		}
+	}
+
 	test("refuses an expiry override whose date is not in the form YYYY-MM-DD, and creates nothing") {
 		val result = Omnisign().test(
 			listOf("config", "profile", "create", "qualified", "-H", "SHA512", "--algo-expiry-override", "SHA1=2030")

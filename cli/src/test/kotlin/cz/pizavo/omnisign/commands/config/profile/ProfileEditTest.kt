@@ -744,6 +744,36 @@ class ProfileEditTest : FunSpec({
 		}
 	}
 
+	test("saves a level that accepts the algorithms expired before the policy, and warns of it on stderr") {
+		coEvery { manageProfile.get(existing.name) } returns existing.right()
+		coEvery { manageProfile.upsert(any()) } returns Unit.right()
+
+		/** Edit the profile with [args] and return what was printed. */
+		fun editWith(vararg args: String) =
+			Omnisign().test(listOf("config", "profile", "edit", existing.name, *args))
+
+		val warned = editWith("--algo-expiration-level", "INFORM")
+		warned.statusCode shouldBe 0
+		warned.stdout shouldBe "✅ Profile 'qualified' updated.\n"
+		warned.stderr shouldContain "such as MD5 and SHA-1, are accepted from now on with profile 'qualified'."
+		coVerify {
+			manageProfile.upsert(
+				match { it.validation?.algorithmConstraints?.expirationLevel == AlgorithmConstraintLevel.INFORM },
+			)
+		}
+
+		for (args in listOf(
+			arrayOf("--algo-expiration-level", "FAIL"),
+			arrayOf("--algo-expiration-level-after-update", "WARN"),
+			arrayOf("-H", "SHA512"),
+		)) {
+			val result = editWith(*args)
+
+			result.statusCode shouldBe 0
+			result.stderr shouldBe ""
+		}
+	}
+
 	test("changes nothing when there is no expiry override to clear") {
 		val base = existing.copy(
 			validation = existing.validation?.copy(

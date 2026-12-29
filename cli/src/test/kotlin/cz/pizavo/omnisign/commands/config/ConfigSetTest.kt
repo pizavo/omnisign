@@ -59,7 +59,8 @@ import org.koin.dsl.module
  *
  * The clear flags remove the default encryption algorithm, the timestamp server, the algorithm levels with
  * the expiry overrides, or only the overrides, and `--remove-algo-expiry-override` one override. No option
- * writes a policy update date, so an expired algorithm is judged by the validation policy's own. A clear flag
+ * writes a policy update date, so an expired algorithm is judged by the validation policy's own. A level for the
+ * algorithms expired before that date other than `FAIL` is saved with a warning on stderr. A clear flag
  * given with an option that sets what it removes is refused, with nothing saved and no password asked for,
  * except that the flag that removes the expiry overrides takes new ones, which replace them. With no option at
  * all, nothing is saved either.
@@ -615,6 +616,40 @@ class ConfigSetTest : FunSpec({
 				constraints.policyUpdateDate shouldBe null
 			}
 		}
+	}
+
+	test("saves a level that accepts the algorithms expired before the policy, and warns of it on stderr") {
+		/** Run `config set` with [args] and return what was printed. */
+		fun set(vararg args: String) = Omnisign().test(listOf("config", "set", *args))
+		val accepted = "such as MD5 and SHA-1, are accepted from now on."
+
+		for (level in listOf("WARN", "INFORM", "IGNORE")) {
+			val result = set("--algo-expiration-level", level)
+
+			result.statusCode shouldBe 0
+			result.stdout shouldBe "✅ Global configuration updated.\n"
+			result.stderr shouldContain accepted
+		}
+		for (args in listOf(
+			arrayOf("--algo-expiration-level", "FAIL"),
+			arrayOf("--algo-expiration-level-after-update", "WARN"),
+			arrayOf("--algo-expiry-override", "RSA:1900=2030-12-31"),
+		)) {
+			val result = set(*args)
+
+			result.statusCode shouldBe 0
+			result.stderr shouldNotContain accepted
+		}
+		coVerify(exactly = 6) { setGlobalConfig(any()) }
+	}
+
+	test("does not warn of a level that could not be saved") {
+		coEvery { setGlobalConfig(any()) } returns ConfigurationError.saveFailed(details = "disk full").left()
+
+		val result = Omnisign().test(listOf("config", "set", "--algo-expiration-level", "WARN"))
+
+		result.statusCode shouldBe 1
+		result.stderr shouldNotContain "are accepted from now on"
 	}
 
 	test("--clear-encryption-algorithm removes the default encryption algorithm, leaving it to the key") {

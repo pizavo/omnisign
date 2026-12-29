@@ -12,7 +12,10 @@ import com.github.ajalt.clikt.parameters.types.boolean
 import com.github.ajalt.clikt.parameters.types.enum
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
+import cz.pizavo.omnisign.cli.AFTER_EXPIRY_OVERRIDE_HELP
 import cz.pizavo.omnisign.cli.CLEAR_FLAGS_EPILOG
+import cz.pizavo.omnisign.cli.EXPIRATION_LEVEL_AFTER_UPDATE_HELP
+import cz.pizavo.omnisign.cli.EXPIRATION_LEVEL_HELP
 import cz.pizavo.omnisign.cli.ProxyOptions
 import cz.pizavo.omnisign.cli.asSensitive
 import cz.pizavo.omnisign.cli.expiryOverrides
@@ -25,6 +28,7 @@ import cz.pizavo.omnisign.cli.requireTimestampUsername
 import cz.pizavo.omnisign.cli.requireUsableValidationPolicy
 import cz.pizavo.omnisign.cli.resolvePasswordOption
 import cz.pizavo.omnisign.cli.toStoredPath
+import cz.pizavo.omnisign.cli.warnIfExpiredAlgorithmsAccepted
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordInClear
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordLeftBehind
 import cz.pizavo.omnisign.cli.withNewTimestampPassword
@@ -149,14 +153,12 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 	
 	private val algoExpirationLevel by option(
 		"--algo-expiration-level",
-		help = "Severity when an algorithm's expiration date has passed " +
-				"(${AlgorithmConstraintLevel.entries.joinToString { it.name }})"
+		help = EXPIRATION_LEVEL_HELP
 	).enum<AlgorithmConstraintLevel>()
 	
 	private val algoExpirationLevelAfterUpdate by option(
 		"--algo-expiration-level-after-update",
-		help = "Severity after the policy update date " +
-				"(${AlgorithmConstraintLevel.entries.joinToString { it.name }})"
+		help = EXPIRATION_LEVEL_AFTER_UPDATE_HELP
 	).enum<AlgorithmConstraintLevel>()
 
 	private val clearAlgoConstraints by option(
@@ -171,8 +173,8 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 				"ALGORITHM:KEY_SIZE=DATE for one key-size entry of an algorithm the policy dates by " +
 				"key size, such as RSA (e.g. RIPEMD160=2030-01-01, RSA:1900=2030-12-31), with DATE " +
 				"in the form YYYY-MM-DD. Without KEY_SIZE, such an algorithm's dates can only be " +
-				"moved earlier. Repeatable. Hash algorithm dates apply to both pre-signing checks " +
-				"and DSS validation."
+				"moved earlier. $AFTER_EXPIRY_OVERRIDE_HELP Repeatable. Hash algorithm dates apply to " +
+				"both pre-signing checks and DSS validation."
 	).expiryOverrides()
 
 	private val clearAlgoExpiryOverrides by option(
@@ -277,6 +279,7 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 				if (timestampUrl != null || timestampUsername != null) {
 					warnIfTimestampPasswordInClear(updatedTimestampServer?.url, updatedTimestampServer?.username)
 				}
+				warnIfExpiredAlgorithmsAccepted(algoExpirationLevel)
 				warnOfOverridesNotSet(stored.validation.algorithmConstraints)
 			}
 		)

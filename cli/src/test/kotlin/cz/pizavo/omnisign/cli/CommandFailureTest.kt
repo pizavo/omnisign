@@ -22,6 +22,11 @@ import io.kotest.matchers.string.shouldStartWith
  */
 class CommandFailureTest : FunSpec({
 
+	val expiredHint = "Hint: To go on with this algorithm alone, give it a later date with --algo-expiry-override, " +
+		"such as RIPEMD160=2030-12-31 or RSA:1900=2030-12-31, in 'omnisign config set' or 'omnisign config profile " +
+		"edit'. --algo-expiration-level WARN there, or --algo-expiration-level-after-update WARN for one that has " +
+		"expired since the validation policy was issued, accepts every expired algorithm."
+
 	/** Run a command that reports [error] through [failWith], with [summary], and return the result. */
 	fun failingWith(error: OperationError, summary: String? = null): CliktCommandTestResult =
 		object : CliktCommand(name = "failing") {
@@ -113,31 +118,43 @@ class CommandFailureTest : FunSpec({
 		)
 	}
 
-	test("ends an expired hash algorithm with the options that lower the expiration level, after its details") {
+	test("ends an expired hash algorithm with the option that extends it alone and those that accept every one") {
 		val error = SigningError.expiredAlgorithm(
 			algorithm = "RIPEMD160",
 			expirationDate = "2014-12-31",
-			details = "Change the hash algorithm, or lower the algorithm expiration level to WARN to override.",
+			details = "Change the hash algorithm.",
 		)
 
 		val lines = failingWith(error).errorLines()
 
 		lines.first() shouldStartWith "❌ Algorithm RIPEMD160 expired on 2014-12-31 per ETSI TS 119 312."
 		lines[1] shouldStartWith "Details: Change the hash algorithm"
-		lines.last() shouldBe "Hint: Lower the algorithm expiration level to WARN with --algo-expiration-level, or " +
-			"with --algo-expiration-level-after-update for an algorithm that expires after the policy update, " +
-			"in 'omnisign config set' or 'omnisign config profile edit'."
+		lines.last() shouldBe expiredHint
 		lines.size shouldBe 3
 	}
 
-	test("ends an expired signing key with the options that lower the expiration level, after its details") {
+	test("ends an expired hash algorithm of the timestamp server with the same hint") {
+		val error = ConfigurationError.InvalidConfiguration(
+			LocalizableText.of(MessageKey.TIMESTAMP_ALGORITHM_EXPIRED, "RIPEMD160", "2014-08-01"),
+			details = "Choose another hash algorithm for the timestamp server.",
+		)
+
+		val lines = failingWith(error).errorLines()
+
+		lines.first() shouldStartWith "❌ Timestamp hash algorithm RIPEMD160 expired on 2014-08-01"
+		lines[1] shouldBe "Details: Choose another hash algorithm for the timestamp server."
+		lines.last() shouldBe expiredHint
+		lines.size shouldBe 3
+	}
+
+	test("ends an expired signing key with the option that extends it alone and those that accept every one") {
 		val error = SigningError.expiredKey("RSA", 1024, "2019-10-01", details = "Sign with another certificate")
 
 		val lines = failingWith(error).errorLines()
 
 		lines.first() shouldStartWith "❌ The signing key, RSA with 1024 bits, expired on 2019-10-01"
 		lines[1] shouldBe "Details: Sign with another certificate"
-		lines.last() shouldStartWith "Hint: Lower the algorithm expiration level to WARN with --algo-expiration-level"
+		lines.last() shouldBe expiredHint
 		lines.size shouldBe 3
 	}
 
