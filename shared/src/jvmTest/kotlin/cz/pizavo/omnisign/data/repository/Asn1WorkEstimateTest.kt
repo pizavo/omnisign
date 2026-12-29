@@ -102,6 +102,12 @@ class Asn1WorkEstimateTest : FunSpec({
 		time(CostlyDocuments.identifierOf(2_000)) shouldBe 32.milliseconds
 	}
 
+	test("the longest identifiers in use, those of certificate templates, count for next to nothing") {
+		val template = "1.3.6.1.4.1.311.21.8" + ".16777215".repeat(5) + ".255" + ".16777215".repeat(2)
+
+		time(ASN1ObjectIdentifier(template)) shouldBe 12.168.microseconds
+	}
+
 	test("each identifier counts by itself, also one among the alternative names of a certificate") {
 		val identifier = CostlyDocuments.identifierOf(1_000)
 

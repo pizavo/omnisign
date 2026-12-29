@@ -817,12 +817,12 @@ data that a signature holds with everything it has of that kind. A number is slo
 DSS writes serial numbers and the numbers of revocation lists in decimal, so one above 2048 bytes is
 refused at once. An identifier can have 4096 bytes and is slow for the same reason: BouncyCastle writes
 out those of all extensions and attributes while it reads them, and DSS again for its reports.
-`DocumentWork.checkBeforeReading` therefore looks at each object as the document or a download brings
-it, before DSS does, and an `Asn1WorkEstimate` says how long those steps would take. As reading a
-certificate is such a step itself, `WorkCheckingCertificateFactory` first asks for the time that the
-slowest certificates of that size take. DSS would also validate a signature in a file of its own, for
-which nothing reckons how long its parts take together, so `validatorFor` refuses everything that is
-no PDF.
+`DocumentWork.checkBeforeReading` therefore looks at each object as the document, a download or the
+timestamp server brings it, before DSS does, and an `Asn1WorkEstimate` says how long those steps would
+take. As reading a certificate is such a step itself, `WorkCheckingCertificateFactory` first asks for the
+time that the slowest certificates of that size take. DSS would also validate a signature in a file of
+its own, for which nothing reckons how long its parts take together, so `validatorFor` refuses everything
+that is no PDF.
 
 Objects that are harmless by themselves can still take long together. For each signature and at each
 timestamp of a PDF, DSS compares everything that came before with one another, and it looks for what

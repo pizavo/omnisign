@@ -32,8 +32,8 @@ import kotlin.time.DurationUnit
  *   DSS for its reports. It can have 4096 bytes.
  *
  * An honest object has two or three accents in a row, a dozen extensions, a timestamp, names with less than ten
- * parts, a reference or two, identifiers of up to 20 bytes and serial numbers of 20 bytes. So few count for nothing
- * here, while a number that no honest object needs counts as if it took for ever.
+ * parts, a reference or two, identifiers of up to 40 bytes and serial numbers of 20 bytes. So few count for next to
+ * nothing here, while a number that no honest object needs counts as if it took for ever.
  * An object that is not well-formed is estimated up to the place where that shows, since nothing reads it further.
  *
  * @param encoded The object, in DER or BER.
