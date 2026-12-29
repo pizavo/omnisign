@@ -230,14 +230,16 @@ class CostlyDocuments {
 
 	/**
 	 * [signed] with a document timestamp that names the issuer of its certificate, a name of [parts] parts, with
-	 * these parts in the reverse order.
+	 * these parts in the reverse order. The serial number it names is that of the certificate, as BouncyCastle, from
+	 * 1.87 on, compares the names of the issuers only when the serial numbers are the same.
 	 */
 	fun reorderedIssuer(parts: Int): ByteArray {
 		val names = nameOf(parts).rdNs
+		val number = BigInteger.valueOf(serial++)
 		val (held, named) = listOf(names, names.reversedArray()).map { order ->
 			certificate(
 				X500Name("CN=timestamps"), timestampKey.info(), X500Name(order), authorityKey,
-				purpose = KeyPurposeId.id_kp_timeStamping,
+				purpose = KeyPurposeId.id_kp_timeStamping, number = number,
 			)
 		}
 		return timestamp(signed, held, named, bytes = SIGNATURE_BYTES + 60 * parts)

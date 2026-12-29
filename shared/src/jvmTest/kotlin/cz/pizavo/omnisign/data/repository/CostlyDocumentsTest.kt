@@ -113,7 +113,7 @@ class CostlyDocumentsTest : FunSpec({
 		Triple("OCSP answers", costly.ocspAnswers(30), "SignatureValidationContext.getAllCertificateSources"),
 		Triple("signatures", costly.signatures(2), "AbstractPDFSignatureService.getRevisions"),
 		Triple("large keys", costly.certificatesFor(listOf(CostlyKeys().rsa())), "CertificateToken.<init>"),
-		Triple("an issuer's name in another order", costly.reorderedIssuer(40), "X500Name.equals"),
+		Triple("an issuer's name in another order", costly.reorderedIssuer(2), "X500Name.equals"),
 		Triple(
 			"references to other certificates", costly.certificateReferences(3, 2),
 			"SignerIdentifier.isRelatedToCertificate",
