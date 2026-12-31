@@ -436,6 +436,7 @@ class BrokenDocumentTimestampTest : FunSpec({
 
 	test("nor does one that names a certificate which is only downloaded for the signature") {
 		val issuing = lab.authority("Remote Signer CA", signers)
+		lab.published[lab.listPath(issuing)] = lab.revocationList(issuing, age = 1)
 		val listed = lab.certificate("Listed Timestamp Server", servers, timeStamping = true)
 		lab.published["/issuing.p7c"] = published(issuing, listed)
 		val document = lab.signed(
