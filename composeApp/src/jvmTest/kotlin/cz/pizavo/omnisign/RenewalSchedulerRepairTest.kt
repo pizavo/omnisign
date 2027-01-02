@@ -28,6 +28,7 @@ import io.mockk.every
 import io.mockk.justRun
 import io.mockk.mockk
 import io.mockk.verify
+import io.mockk.verifyOrder
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
@@ -183,6 +184,26 @@ class RenewalSchedulerRepairTest : FunSpec({
 		val onDisk = configRepository.loadConfig().shouldBeRight()
 		onDisk.profiles.keys shouldBe setOf("work")
 		onDisk.schedulerConfig.cliExecutablePath shouldBe runningProgram
+	}
+
+	test("keeps the program the CLI registers the job for meanwhile, and registers it as the CLI saved it") {
+		configRepository.store(configNaming(goneProgram)).shouldBeRight()
+		val cli = programAt("cli/omnisign.exe")
+		val byCli = configNaming(cli, log = null).let {
+			it.copy(schedulerConfig = it.schedulerConfig.copy(runAtHour = 3, stalenessThresholdDays = 7))
+		}
+		every { schedulerPort.install(runningProgram, any(), any(), any(), any()) } answers {
+			runBlocking { FileConfigRepository(configFile).store(byCli).shouldBeRight() }
+		}
+
+		repair()
+
+		configRepository.loadConfig().shouldBeRight() shouldBe byCli
+		verifyOrder {
+			schedulerPort.install(runningProgram, 5, 30, logFile, false)
+			schedulerPort.install(cli, 3, 30, null, false)
+		}
+		verify(exactly = 2) { schedulerPort.install(any(), any(), any(), any(), any()) }
 	}
 
 	test("leaves the job and the configuration alone while the saved program exists") {

@@ -36,6 +36,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import io.mockk.verifyOrder
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
@@ -618,6 +619,27 @@ class RenewalJobAssignerTest : FunSpec({
 			stored.activeProfile shouldBe "work"
 			stored.renewalJobs.keys shouldBe setOf("newjob")
 			stored.schedulerConfig.cliExecutablePath shouldBe "/opt/omnisign/bin/OmniSign"
+		}
+	}
+
+	test("a program another program saves while the scheduler is being registered stays, and so does its job") {
+		runTest {
+			val repository = storing(emptyConfig(SchedulerConfig(runAtHour = 5)))
+			val byCli = SchedulerConfig(cliExecutablePath = "/usr/bin/omnisign-cli", runAtHour = 3, runAtMinute = 15)
+			val scheduler = schedulerIn(SchedulerStatus.NOT_INSTALLED)
+			every { scheduler.install("/opt/omnisign/bin/OmniSign", any(), any(), any(), any()) } answers {
+				runBlocking { repository.store(repository.getCurrentConfig().copy(schedulerConfig = byCli)) }
+			}
+
+			RenewalJobAssigner(repository, scheduler, "/opt/omnisign/bin/OmniSign")
+				.createNewJob(RenewalJob(name = "newjob", globs = listOf("/docs/file.pdf")))
+
+			repository.getCurrentConfig().schedulerConfig shouldBe byCli
+			verifyOrder {
+				scheduler.install("/opt/omnisign/bin/OmniSign", 5, 0, null, false)
+				scheduler.install("/usr/bin/omnisign-cli", 3, 15, null, false)
+			}
+			verify(exactly = 2) { scheduler.install(any(), any(), any(), any(), any()) }
 		}
 	}
 

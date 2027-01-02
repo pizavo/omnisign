@@ -193,17 +193,22 @@ class RenewalJobAssigner(
 			?: schedulerConfig.cliExecutablePath?.trim()?.ifBlank { null }
 			?: return
 		try {
-			port.install(
-				cliExecutablePath = executablePath,
-				runAtHour = schedulerConfig.runAtHour,
-				runAtMinute = schedulerConfig.runAtMinute,
-				logFilePath = schedulerConfig.logFilePath?.trim()?.ifBlank { null },
-				switchOn = false,
-			)
+			port.register(executablePath, schedulerConfig)
 		} catch (_: Exception) {
 			return
 		}
-		saveExecutablePath(executablePath)
+		saveExecutablePath(executablePath, schedulerConfig, port)
+	}
+
+	/** Register the daily renewal job for [program], at the time and with the log file of [scheduler]. */
+	private fun SchedulerPort.register(program: String, scheduler: SchedulerConfig) {
+		install(
+			cliExecutablePath = program,
+			runAtHour = scheduler.runAtHour,
+			runAtMinute = scheduler.runAtMinute,
+			logFilePath = scheduler.logFilePath?.trim()?.ifBlank { null },
+			switchOn = false,
+		)
 	}
 
 	/**
@@ -212,16 +217,17 @@ class RenewalJobAssigner(
 	 * that program as it starts and registers the job again when the program is gone, as after an upgrade
 	 * moved the app, which it can tell only from a program the configuration names.
 	 *
-	 * The program goes into the configuration that is stored now ([ConfigRepository.changeConfig]) rather
-	 * than as it was before the job was registered, so that a change saved meanwhile is kept. A change that
-	 * fails, or throws, is ignored, as a scheduler that could not be registered is: the job is assigned and
-	 * registered either way. Only a cancellation goes on to the caller.
+	 * The program goes into the configuration that is stored now rather than as it was in [registered], before
+	 * the job was registered, so that a change saved meanwhile is kept, and where that changed the job itself,
+	 * [port] registers it as it is stored ([saveRegisteredProgram]). A change that fails, or throws, is
+	 * ignored, as a scheduler that could not be registered is: the job is assigned and registered either way.
+	 * Only a cancellation goes on to the caller.
 	 */
 	@Suppress("SwallowedException")
-	private suspend fun saveExecutablePath(executablePath: String) {
+	private suspend fun saveExecutablePath(executablePath: String, registered: SchedulerConfig, port: SchedulerPort) {
 		try {
-			configRepository.changeConfig { current ->
-				current.copy(schedulerConfig = current.schedulerConfig.copy(cliExecutablePath = executablePath)).right()
+			configRepository.saveRegisteredProgram(executablePath, registered) { stored ->
+				port.register(stored.cliExecutablePath ?: executablePath, stored)
 			}
 		} catch (e: CancellationException) {
 			throw e
