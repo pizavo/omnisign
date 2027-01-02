@@ -1,13 +1,13 @@
 package cz.pizavo.omnisign.ui.viewmodel
 
 import arrow.core.Either
-import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
 import cz.pizavo.omnisign.domain.model.config.literalRenewalGlob
+import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.localizableText
 import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
 import cz.pizavo.omnisign.domain.port.SchedulerPort
@@ -32,7 +32,7 @@ import kotlin.coroutines.cancellation.CancellationException
  * dialog. A scheduler the user switched off stays off, and the assignment says so
  * ([RenewalJobAssignment.schedulerSwitchedOff]), as nothing runs the job until they switch it on again.
  *
- * @param configRepository Repository for reading and saving the application configuration.
+ * @param configRepository Repository for reading and changing the application configuration.
  * @param schedulerPort Port for managing the OS-level daily renewal job; `null` on a platform that
  *   registers none, where assignment simply persists the job.
  * @param autoDetectedExecutablePath Absolute path of the running executable when it could be
@@ -87,13 +87,12 @@ class RenewalJobAssigner(
 	suspend fun assignToExistingJob(
 		jobName: String,
 		outputFile: String,
-	): Either<RenewalOfferError, RenewalJobAssignment> {
-		val appConfig = loadedConfig().getOrElse { return it.left() }
-		val job = appConfig.renewalJobs[jobName] ?: return RenewalOfferError.JobNotFound(jobName).left()
-		val updatedJob = job.copy(globs = job.globs + literalRenewalGlob(outputFile))
-		val updatedJobs = appConfig.renewalJobs + (jobName to updatedJob)
-		return save(appConfig.copy(renewalJobs = updatedJobs), jobName)
-	}
+	): Either<RenewalOfferError, RenewalJobAssignment> =
+		changeJobs(jobName) { jobs ->
+			val job = jobs[jobName] ?: return@changeJobs RenewalOfferError.JobNotFound(jobName).left()
+			val updatedJob = job.copy(globs = job.globs + literalRenewalGlob(outputFile))
+			(jobs + (jobName to updatedJob)).right()
+		}
 
 	/**
 	 * Create a new renewal job with the output file as the initial glob and persist.
@@ -103,47 +102,55 @@ class RenewalJobAssigner(
 	 *   [RenewalOfferError.JobAlreadyExists] when a job has that name already, or
 	 *   [RenewalOfferError.SaveFailed] with the reason the configuration could not be read or saved.
 	 */
-	suspend fun createNewJob(job: RenewalJob): Either<RenewalOfferError, RenewalJobAssignment> {
-		val appConfig = loadedConfig().getOrElse { return it.left() }
-		if (appConfig.renewalJobs.containsKey(job.name)) {
-			return RenewalOfferError.JobAlreadyExists(job.name).left()
+	suspend fun createNewJob(job: RenewalJob): Either<RenewalOfferError, RenewalJobAssignment> =
+		changeJobs(job.name) { jobs ->
+			if (jobs.containsKey(job.name)) {
+				RenewalOfferError.JobAlreadyExists(job.name).left()
+			} else {
+				(jobs + (job.name to job)).right()
+			}
 		}
-		val updatedJobs = appConfig.renewalJobs + (job.name to job)
-		return save(appConfig.copy(renewalJobs = updatedJobs), job.name)
-	}
 
 	/**
-	 * The stored configuration for an assignment to change, or [RenewalOfferError.SaveFailed] with the reason it
-	 * cannot be read. [ConfigRepository.getCurrentConfig] would stand the defaults in for it, and saving those with
-	 * the job added could replace every profile, job and setting the file holds.
-	 */
-	private suspend fun loadedConfig(): Either<RenewalOfferError, AppConfig> =
-		configRepository.loadConfig().mapLeft { RenewalOfferError.SaveFailed(it.localizableText()) }
-
-	/**
-	 * Save [updated] and, only once it is saved, bring the OS scheduler into existence where it is missing
+	 * Have [change] make the new renewal jobs from the stored ones and save them, in one change of the
+	 * configuration, and, only once they are saved, bring the OS scheduler into existence where it is missing
 	 * ([installScheduler]), so that a save that failed neither reports the job as assigned nor registers a
-	 * task for it.
+	 * task for it. The scheduler, which may start a process, is asked only once the change is made. An error
+	 * of [change] is none of the configuration's, so it is kept aside while the change of the configuration is
+	 * refused.
 	 *
 	 * An already-registered scheduler is left untouched rather than re-registered, so repeated
 	 * assignments do not rewrite the OS entry. Its schedule and log file therefore keep whatever the
 	 * settings dialog last set, which is where they are owned, and the program the configuration names
 	 * stays as it is. One the user switched off is left alone as well, and the assignment tells so.
 	 *
-	 * @param updated The configuration with the renewal job added or changed.
-	 * @param jobName The name of that job.
-	 * @return The assignment to [jobName] once the configuration is saved, or
-	 *   [RenewalOfferError.SaveFailed] with the reason the save failed.
+	 * @param jobName The name of the job that is added or changed.
+	 * @param change Makes the new jobs from the stored ones, or returns the error that refuses the change.
+	 * @return The assignment to [jobName] once the configuration is saved, the error of [change], or
+	 *   [RenewalOfferError.SaveFailed] with the reason the configuration could not be read or saved.
 	 */
-	private suspend fun save(updated: AppConfig, jobName: String): Either<RenewalOfferError, RenewalJobAssignment> =
-		configRepository.saveConfig(updated).fold(
-			ifLeft = { RenewalOfferError.SaveFailed(it.localizableText()).left() },
-			ifRight = {
+	private suspend fun changeJobs(
+		jobName: String,
+		change: (Map<String, RenewalJob>) -> Either<RenewalOfferError, Map<String, RenewalJob>>,
+	): Either<RenewalOfferError, RenewalJobAssignment> {
+		var refusal: RenewalOfferError? = null
+		return configRepository.changeConfig { appConfig ->
+			change(appConfig.renewalJobs).fold(
+				ifLeft = {
+					refusal = it
+					ConfigurationError.saveFailed().left()
+				},
+				ifRight = { jobs -> appConfig.copy(renewalJobs = jobs).right() },
+			)
+		}.fold(
+			ifLeft = { (refusal ?: RenewalOfferError.SaveFailed(it.localizableText())).left() },
+			ifRight = { saved ->
 				val status = schedulerStatus()
-				if (status == SchedulerStatus.NOT_INSTALLED) installScheduler(updated.schedulerConfig)
+				if (status == SchedulerStatus.NOT_INSTALLED) installScheduler(saved.schedulerConfig)
 				RenewalJobAssignment(jobName, schedulerSwitchedOff = status == SchedulerStatus.SWITCHED_OFF).right()
 			},
 		)
+	}
 
 	/**
 	 * Whether the OS scheduler has the daily renewal job registered, and whether the user switched it off
@@ -186,17 +193,22 @@ class RenewalJobAssigner(
 			?: schedulerConfig.cliExecutablePath?.trim()?.ifBlank { null }
 			?: return
 		try {
-			port.install(
-				cliExecutablePath = executablePath,
-				runAtHour = schedulerConfig.runAtHour,
-				runAtMinute = schedulerConfig.runAtMinute,
-				logFilePath = schedulerConfig.logFilePath?.trim()?.ifBlank { null },
-				switchOn = false,
-			)
+			port.register(executablePath, schedulerConfig)
 		} catch (_: Exception) {
 			return
 		}
-		saveExecutablePath(executablePath)
+		saveExecutablePath(executablePath, schedulerConfig, port)
+	}
+
+	/** Register the daily renewal job for [program], at the time and with the log file of [scheduler]. */
+	private fun SchedulerPort.register(program: String, scheduler: SchedulerConfig) {
+		install(
+			cliExecutablePath = program,
+			runAtHour = scheduler.runAtHour,
+			runAtMinute = scheduler.runAtMinute,
+			logFilePath = scheduler.logFilePath?.trim()?.ifBlank { null },
+			switchOn = false,
+		)
 	}
 
 	/**
@@ -205,21 +217,18 @@ class RenewalJobAssigner(
 	 * that program as it starts and registers the job again when the program is gone, as after an upgrade
 	 * moved the app, which it can tell only from a program the configuration names.
 	 *
-	 * The program goes into the configuration as [ConfigRepository.loadConfig] reads it now rather than
-	 * as it was before the job was registered, so that a change saved meanwhile is kept. A configuration
-	 * that cannot be read is not saved at all: [ConfigRepository.getCurrentConfig] would stand the last
-	 * configuration read, or the defaults, in for it, and saving those could undo a change saved
-	 * meanwhile or replace the whole file. A read or save that fails, or throws, is ignored, as a
-	 * scheduler that could not be registered is: the job is assigned and registered either way. Only a
-	 * cancellation goes on to the caller.
+	 * The program goes into the configuration that is stored now rather than as it was in [registered], before
+	 * the job was registered, so that a change saved meanwhile is kept, and where that changed the job itself,
+	 * [port] registers it as it is stored ([saveRegisteredProgram]). A change that fails, or throws, is
+	 * ignored, as a scheduler that could not be registered is: the job is assigned and registered either way.
+	 * Only a cancellation goes on to the caller.
 	 */
 	@Suppress("SwallowedException")
-	private suspend fun saveExecutablePath(executablePath: String) {
+	private suspend fun saveExecutablePath(executablePath: String, registered: SchedulerConfig, port: SchedulerPort) {
 		try {
-			val current = configRepository.loadConfig().getOrNull() ?: return
-			configRepository.saveConfig(
-				current.copy(schedulerConfig = current.schedulerConfig.copy(cliExecutablePath = executablePath)),
-			)
+			configRepository.saveRegisteredProgram(executablePath, registered) { stored ->
+				port.register(stored.cliExecutablePath ?: executablePath, stored)
+			}
 		} catch (e: CancellationException) {
 			throw e
 		} catch (_: Exception) {

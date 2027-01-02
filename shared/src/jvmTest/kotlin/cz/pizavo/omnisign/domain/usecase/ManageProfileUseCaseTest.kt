@@ -12,10 +12,13 @@ import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.TrustStoreError
+import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
-import cz.pizavo.omnisign.domain.repository.ConfigRepository
+import cz.pizavo.omnisign.domain.repository.changesBySaving
+import cz.pizavo.omnisign.domain.repository.holding
+import cz.pizavo.omnisign.domain.repository.savingConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
@@ -46,6 +49,10 @@ import java.security.KeyPairGenerator
 import java.util.Date
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * Verifies [ManageProfileUseCase] CRUD operations, active-profile management,
@@ -61,7 +68,7 @@ import kotlin.io.path.writeText
  */
 class ManageProfileUseCaseTest : FunSpec({
 
-	val configRepository: ConfigRepository = mockk()
+	val configRepository = savingConfigRepository()
 	val trustStore: TrustStore = mockk()
 	val useCase = ManageProfileUseCase(configRepository, trustStore)
 
@@ -69,6 +76,7 @@ class ManageProfileUseCaseTest : FunSpec({
 
 	beforeTest {
 		clearMocks(configRepository, trustStore)
+		configRepository.changesBySaving()
 		every { trustStore.readOnly } returns false
 		coEvery { trustStore.scopes() } returns emptySet<TrustScope>().right()
 	}
@@ -393,9 +401,9 @@ class ManageProfileUseCaseTest : FunSpec({
 	}
 
 	test("remove drops the removed profile's trust scope, and that of any other profile that is gone, once the configuration without it is saved") {
-		coEvery { configRepository.loadConfig() } returns
-			baseConfig.copy(profiles = mapOf("work" to profile("work"), "home" to profile("home"))).right()
-		coEvery { configRepository.saveConfig(any()) } returns Unit.right()
+		configRepository.holding(
+			baseConfig.copy(profiles = mapOf("work" to profile("work"), "home" to profile("home"))),
+		)
 		coEvery { trustStore.scopes() } returns setOf(
 			TrustScope.Global,
 			TrustScope.Profile("work"),
@@ -426,16 +434,14 @@ class ManageProfileUseCaseTest : FunSpec({
 	}
 
 	test("remove returns the trust store's error, with the profile removed, when its scope cannot be dropped") {
-		coEvery { configRepository.loadConfig() } returns baseConfig.copy(profiles = mapOf("work" to profile("work"))).right()
-		val saved = slot<AppConfig>()
-		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
+		configRepository.holding(baseConfig.copy(profiles = mapOf("work" to profile("work"))))
 		coEvery { trustStore.scopes() } returns setOf<TrustScope>(TrustScope.Profile("work")).right()
 		val failure = TrustStoreError.operationFailed(details = "index not writable")
 		coEvery { trustStore.clearProfileScope("work") } returns failure.left()
 
 		useCase.remove("work").shouldBeLeft() shouldBe failure
 
-		saved.captured.profiles.shouldBeEmpty()
+		configRepository.loadConfig().shouldBeRight().profiles.shouldBeEmpty()
 	}
 
 	test("upsert of a new name drops every trust scope no profile owns, that name's among them, before it saves the profile") {
@@ -516,11 +522,137 @@ class ManageProfileUseCaseTest : FunSpec({
 
 		profiles.upsert(profile("work")).shouldBeRight()
 		store.add(work, selfSignedDer("Test CA"), TrustedCertificateType.CA).shouldBeRight()
-		repository.saveConfig(repository.getCurrentConfig().copy(profiles = emptyMap())).shouldBeRight()
+		repository.changeConfig { it.copy(profiles = emptyMap()).right() }.shouldBeRight()
 		profiles.upsert(profile("work")).shouldBeRight()
 
 		store.list(work).shouldBeRight().shouldBeEmpty()
 		store.resolve(work).shouldBeRight().shouldHaveSize(1)
+	}
+
+	test("edit changes the profile as it is stored by then, in one change with its save, and keeps the others") {
+		val stored = profile("work", hash = HashAlgorithm.SHA384)
+		coEvery { configRepository.loadConfig() } returns
+			baseConfig.copy(profiles = mapOf("home" to profile("home"), "work" to stored)).right()
+		val saved = slot<AppConfig>()
+		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
+
+		useCase.edit("work") {
+			it shouldBe stored
+			it.copy(description = "Office")
+		}.shouldBeRight()
+
+		saved.captured.profiles shouldBe mapOf("home" to profile("home"), "work" to stored.copy(description = "Office"))
+		coVerify(exactly = 1) { configRepository.changeConfig(any()) }
+		coVerify(exactly = 0) { trustStore.scopes() }
+	}
+
+	test("edit saves nothing for a profile that is gone, and for one that would disable its own algorithm") {
+		coEvery { configRepository.loadConfig() } returns
+			baseConfig.copy(profiles = mapOf("work" to profile("work", hash = HashAlgorithm.SHA384))).right()
+
+		useCase.edit("gone") { error("must not be edited") }.shouldBeLeft() shouldBe
+			ConfigurationError.profileNotFound("gone")
+		useCase.edit("work") { it.copy(disabledHashAlgorithms = setOf(HashAlgorithm.SHA384)) }.shouldBeLeft()
+			.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>()
+
+		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
+	}
+
+	test("upsertFrom saves what it makes of the stored configuration in one change, also a profile that is gone") {
+		val stored = baseConfig.copy(profiles = mapOf("work" to profile("work", hash = HashAlgorithm.SHA384)))
+		coEvery { trustStore.scopes() } returns emptySet<TrustScope>().right()
+		val saved = slot<AppConfig>()
+		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
+		val make = { current: AppConfig ->
+			(current.profiles["work"] ?: profile("work")).copy(description = "Office")
+		}
+
+		for (config in listOf(stored, baseConfig)) {
+			clearMocks(configRepository, answers = false)
+			coEvery { configRepository.loadConfig() } returns config.right()
+			val made = make(config)
+
+			useCase.checkUpsertFrom(make).shouldBeRight()
+			useCase.upsertFrom(make).shouldBeRight() shouldBe made
+
+			saved.captured shouldBe config.copy(profiles = mapOf("work" to made))
+			coVerify(exactly = 1) { configRepository.changeConfig(any()) }
+			coVerify(exactly = 1) { configRepository.saveConfig(any()) }
+		}
+	}
+
+	test("upsertFrom and checkUpsertFrom refuse the profile they make as upsert does, and save nothing") {
+		coEvery { configRepository.loadConfig() } returns
+			baseConfig.copy(profiles = mapOf("work" to profile("work", hash = HashAlgorithm.SHA384))).right()
+		val disabling = { current: AppConfig ->
+			current.profiles.getValue("work").copy(disabledHashAlgorithms = setOf(HashAlgorithm.SHA384))
+		}
+
+		val disabled = ConfigurationError.profileDisablesOwnHash("work", "SHA384")
+		useCase.upsertFrom(disabling).shouldBeLeft() shouldBe disabled
+		useCase.checkUpsertFrom(disabling).shouldBeLeft() shouldBe disabled
+		val reserved = ConfigurationError.profileNameReserved("none")
+		useCase.upsertFrom { profile("none") }.shouldBeLeft() shouldBe reserved
+		useCase.checkUpsertFrom { profile("none") }.shouldBeLeft() shouldBe reserved
+
+		val failure = ConfigurationError.loadFailed(details = "config.json is not valid JSON")
+		coEvery { configRepository.loadConfig() } returns failure.left()
+		useCase.upsertFrom { profile("work") }.shouldBeLeft() shouldBe failure
+		useCase.checkUpsertFrom { profile("work") }.shouldBeLeft() shouldBe failure
+
+		coVerify(exactly = 0) { trustStore.scopes() }
+		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
+	}
+
+	test("remove keeps the certificates of a profile that another program creates once the removed one is gone") {
+		val stored = MutableStateFlow(baseConfig.copy(profiles = mapOf("work" to profile("work"))))
+		coEvery { configRepository.loadConfig() } answers { stored.value.right() }
+		coEvery { configRepository.saveConfig(any()) } answers {
+			stored.value = firstArg()
+			Unit.right()
+		}
+		coEvery { trustStore.scopes() } answers {
+			stored.value = stored.value.copy(profiles = mapOf("created" to profile("created")))
+			setOf<TrustScope>(TrustScope.Profile("work"), TrustScope.Profile("created")).right()
+		}
+		coEvery { trustStore.clearProfileScope(any()) } returns Unit.right()
+
+		useCase.remove("work").shouldBeRight()
+
+		coVerify(exactly = 1) { trustStore.clearProfileScope("work") }
+		coVerify(exactly = 0) { trustStore.clearProfileScope("created") }
+	}
+
+	test("remove drops no scope when the profiles cannot be read again after the save, and returns why") {
+		val failure = ConfigurationError.unreadable("/cfg/config.json")
+		coEvery { configRepository.loadConfig() } returnsMany
+			listOf(baseConfig.copy(profiles = mapOf("work" to profile("work"))).right(), failure.left())
+		coEvery { configRepository.saveConfig(any()) } returns Unit.right()
+		coEvery { trustStore.scopes() } returns setOf<TrustScope>(TrustScope.Profile("work")).right()
+
+		useCase.remove("work").shouldBeLeft() shouldBe failure
+
+		coVerify(exactly = 0) { trustStore.clearProfileScope(any()) }
+	}
+
+	test("no profile is lost when two programs create, edit and remove profiles at the same time") {
+		val file = tempdir().toPath().resolve("config.json")
+		val programs = List(2) { ManageProfileUseCase(FileConfigRepository(file), FileTrustStore(tempdir().toPath())) }
+		programs[0].upsert(profile("edited")).shouldBeRight()
+		(1..10).forEach { programs[0].upsert(profile("removed-$it")).shouldBeRight() }
+
+		(1..10).flatMap { i ->
+			listOf<suspend () -> OperationResult<Unit>>(
+				{ programs[0].create(profile("created-$i")) },
+				{ programs[1].upsert(profile("upserted-$i")) },
+				{ programs[i % 2].remove("removed-$i") },
+				{ programs[(i + 1) % 2].edit("edited") { it.copy(description = it.description.orEmpty() + "+") } },
+			)
+		}.map { change -> async(Dispatchers.Default) { change() } }.awaitAll().forEach { it.shouldBeRight() }
+
+		val profiles = FileConfigRepository(file).loadConfig().shouldBeRight().profiles
+		profiles.keys shouldBe (1..10).flatMap { listOf("created-$it", "upserted-$it") }.toSet() + "edited"
+		profiles.getValue("edited").description shouldBe "+".repeat(10)
 	}
 
 	test("upsert drops no trust scope and saves nothing when the stored configuration cannot be read") {
@@ -569,8 +701,7 @@ class ManageProfileUseCaseTest : FunSpec({
 
 	test("a profile stored under a key other than its name keeps the scopes of both when a profile is created or removed") {
 		val config = baseConfig.copy(profiles = mapOf("work" to profile("Work"), "home" to profile("home")))
-		coEvery { configRepository.loadConfig() } returns config.right()
-		coEvery { configRepository.saveConfig(any()) } returns Unit.right()
+		configRepository.holding(config)
 		coEvery { trustStore.scopes() } returns setOf(
 			TrustScope.Profile("work"),
 			TrustScope.Profile("Work"),

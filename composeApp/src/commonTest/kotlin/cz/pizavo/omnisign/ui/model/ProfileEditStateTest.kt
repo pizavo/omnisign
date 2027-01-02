@@ -411,21 +411,26 @@ class ProfileEditStateTest : FunSpec({
 		tsa.credentialKey.shouldBeNull()
 	}
 
-	test("a kept TSA password keeps the credential key the form was loaded with, whatever key the profile stored at the save names") {
+	test("a kept TSA password goes with the login it was stored for, the form's or the one the profile has by then") {
+		val url = "https://tsa.example.com"
+		val aliceKey = TimestampServerConfig.credentialKeyFor(url, "alice")
+		val bobKey = TimestampServerConfig.credentialKeyFor(url, "bob")
 		val loaded = ProfileConfig(
 			name = "p",
-			timestampServer = TimestampServerConfig(url = "https://tsa.example.com", username = "alice", credentialKey = "alice-key"),
+			timestampServer = TimestampServerConfig(url = url, username = "alice", credentialKey = aliceKey),
 		)
-		val stored = loaded.copy(
-			timestampServer = TimestampServerConfig(url = "https://tsa.example.com", username = "bob", credentialKey = "bob-key"),
-		)
+		val bob = TimestampServerConfig(url = url, username = "bob", credentialKey = bobKey)
+		val form = ProfileEditState.from(loaded, hasStoredPassword = true)
 
-		val tsa = ProfileEditState.from(loaded, hasStoredPassword = true)
-			.toProfileConfig(SignatureLevel.PADES_BASELINE_B, base = stored)
+		val renamed = form.copy(timestampUsername = "carol")
+			.toProfileConfig(SignatureLevel.PADES_BASELINE_B, base = loaded.copy(timestampServer = bob))
 			.timestampServer.shouldNotBeNull()
+		renamed.username shouldBe "carol"
+		renamed.credentialKey shouldBe aliceKey
 
-		tsa.username shouldBe "alice"
-		tsa.credentialKey shouldBe "alice-key"
+		form.copy(timestampTimeout = "9000")
+			.toProfileConfig(SignatureLevel.PADES_BASELINE_B, base = loaded.copy(timestampServer = bob))
+			.timestampServer shouldBe bob.copy(timeout = 9_000)
 	}
 
 	test("a new TSA password is stored under the username at the profile's URL") {

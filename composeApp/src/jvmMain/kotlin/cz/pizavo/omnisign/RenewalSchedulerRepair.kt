@@ -1,9 +1,9 @@
 package cz.pizavo.omnisign
 
-import arrow.core.flatMap
 import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
 import cz.pizavo.omnisign.domain.port.SchedulerPort
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
+import cz.pizavo.omnisign.ui.viewmodel.saveRegisteredProgram
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.nio.file.InvalidPathException
 import kotlin.io.path.Path
@@ -47,7 +47,7 @@ class RenewalSchedulerRepair(
 		val config = configRepository.loadConfig().getOrNull() ?: return
 		val saved = config.schedulerConfig.cliExecutablePath?.trim()?.ifBlank { null } ?: return
 		if (config.renewalJobs.isEmpty() || programExists(saved)) return
-		if (registerAgain(config.schedulerConfig, saved, program)) saveProgram(program)
+		if (registerAgain(config.schedulerConfig, saved, program)) saveProgram(program, config.schedulerConfig, saved)
 	}
 
 	/**
@@ -77,15 +77,15 @@ class RenewalSchedulerRepair(
 
 	/**
 	 * Save [program] as the program of the daily renewal job, in the configuration as it is now rather than as it
-	 * was read before the job was registered, so that a change saved meanwhile is kept. A save that fails is
-	 * logged, and the next start registers the job again.
+	 * was read before the job was registered, with the scheduler settings [registered], so that a change saved
+	 * meanwhile is kept. Where that changed the job itself, as when the CLI registered it for its own program in
+	 * place of [saved], which is gone, the job is registered as it is stored ([saveRegisteredProgram]). A save that
+	 * fails is logged, and the next start registers the job again.
 	 */
-	private suspend fun saveProgram(program: String) {
-		configRepository.loadConfig()
-			.flatMap { config ->
-				configRepository.saveConfig(
-					config.copy(schedulerConfig = config.schedulerConfig.copy(cliExecutablePath = program)),
-				)
+	private suspend fun saveProgram(program: String, registered: SchedulerConfig, saved: String) {
+		configRepository
+			.saveRegisteredProgram(program, registered) { stored ->
+				registerAgain(stored, saved, stored.cliExecutablePath ?: program)
 			}
 			.onLeft { logger.warn { "Could not save $program as the program of the daily renewal job: ${it.message}" } }
 	}

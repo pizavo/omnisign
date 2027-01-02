@@ -4,7 +4,9 @@ import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.CustomPkcs11Library
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.repository.changesBySaving
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
+import cz.pizavo.omnisign.domain.repository.savingConfigRepository
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
@@ -23,12 +25,15 @@ import io.mockk.slot
  */
 class ManagePkcs11LibrariesUseCaseTest : FunSpec({
 
-	val configRepository: ConfigRepository = mockk()
+	val configRepository = savingConfigRepository()
 	val useCase = ManagePkcs11LibrariesUseCase(configRepository)
 
 	val baseConfig = AppConfig()
 
-	beforeTest { clearMocks(configRepository) }
+	beforeTest {
+		clearMocks(configRepository)
+		configRepository.changesBySaving()
+	}
 
 	fun lib(name: String, path: String = "/usr/lib/$name.so") =
 		CustomPkcs11Library(name = name, path = path)

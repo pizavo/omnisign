@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.commands.config
 
 import arrow.core.left
 import arrow.core.right
+import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
 import cz.pizavo.omnisign.cli.withRelativeFile
@@ -14,6 +15,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
+import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.value.sensitive
@@ -21,6 +23,7 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.domain.usecase.SetGlobalConfigUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.koin.KoinExtension
@@ -67,6 +70,8 @@ import org.koin.dsl.module
  *
  * A password is asked for and stored only once everything that can refuse the settings has been checked: the
  * options against each other, the stored configuration, and the default algorithms against the disabled ones.
+ * They then go onto the settings as they are stored when they are saved, which another program may have changed by
+ * that time.
  */
 class ConfigSetTest : FunSpec({
 
@@ -97,10 +102,14 @@ class ConfigSetTest : FunSpec({
 	}
 
 	/**
-	 * Run `config set` with [args] against a current configuration of [base], and return the
-	 * [GlobalConfig] the command would persist, by applying the captured update lambda to [base].
+	 * Run `config set` with [args] while the global settings are [base], and return what the command persists when
+	 * another program has made them [meanwhile] by the time it saves.
 	 */
-	suspend fun applyConfigSet(vararg args: String, base: GlobalConfig = GlobalConfig()): GlobalConfig {
+	suspend fun applyConfigSetWhen(
+		base: GlobalConfig,
+		vararg args: String,
+		meanwhile: GlobalConfig = base,
+	): GlobalConfig {
 		val update = slot<GlobalConfig.() -> GlobalConfig>()
 		coEvery { configRepository.getCurrentConfig() } returns AppConfig(global = base)
 		coEvery { setGlobalConfig(capture(update)) } returns Unit.right()
@@ -108,8 +117,15 @@ class ConfigSetTest : FunSpec({
 		val result = Omnisign().test(listOf("config", "set", *args))
 
 		result.statusCode shouldBe 0
-		return update.captured(base)
+		return update.captured(meanwhile)
 	}
+
+	/**
+	 * Run `config set` with [args] against a current configuration of [base], and return the
+	 * [GlobalConfig] the command would persist, by applying the captured update lambda to [base].
+	 */
+	suspend fun applyConfigSet(vararg args: String, base: GlobalConfig = GlobalConfig()): GlobalConfig =
+		applyConfigSetWhen(base, *args)
 
 	/** The global settings with no other validation setting than the algorithm [constraints]. */
 	fun globalWith(constraints: AlgorithmConstraintsConfig) =
@@ -325,6 +341,61 @@ class ConfigSetTest : FunSpec({
 			update.captured(base).timestampServer shouldBe foreign.copy(url = url, credentialKey = null)
 			result.stderr shouldContain "belonged to another server, so it no longer names it and none is sent to $url."
 		}
+	}
+
+	test("puts the options onto the settings as another program has changed them by the time of the save") {
+		val tsa = TimestampServerConfig(url = "https://tsa.example.com", timeout = 5000)
+		val base = GlobalConfig(
+			timestampServer = tsa,
+			disabledHashAlgorithms = setOf(HashAlgorithm.SHA384),
+		)
+		val meanwhile = base.copy(
+			defaultSignatureLevel = SignatureLevel.PADES_BASELINE_LTA,
+			disabledHashAlgorithms = emptySet(),
+			timestampServer = tsa.copy(url = "https://other.example.com", hashAlgorithm = HashAlgorithm.SHA512),
+			validation = ValidationConfig(checkRevocation = false),
+			proxy = HttpProxyConfig(host = "proxy.example", port = 3128),
+		)
+
+		val updated = applyConfigSetWhen(
+			base, "-H", "SHA512", "--timestamp-timeout", "9000", "--use-eu-lotl", "false", meanwhile = meanwhile,
+		)
+
+		updated shouldBe meanwhile.copy(
+			defaultHashAlgorithm = HashAlgorithm.SHA512,
+			timestampServer = meanwhile.timestampServer?.copy(timeout = 9000),
+			validation = meanwhile.validation.copy(useEuLotl = false),
+		)
+	}
+
+	test("names no password for the server another program has chosen since the password was stored for the old one") {
+		val old = TimestampServerConfig(
+			url = "https://tsa.example.com", username = "tsa-user", credentialKey = "tsa-user@https://tsa.example.com",
+		)
+		val other = TimestampServerConfig(
+			url = "https://other.example.com", username = "tsa-user",
+			credentialKey = "tsa-user@https://other.example.com",
+		)
+
+		val updated = applyConfigSetWhen(
+			GlobalConfig(timestampServer = old), "--timestamp-password", "s3cret",
+			meanwhile = GlobalConfig(timestampServer = other),
+		)
+
+		verify {
+			credentialStore.setPassword(
+				TimestampServerConfig.CREDENTIAL_SERVICE, "tsa-user@https://tsa.example.com", "s3cret".sensitive()
+			)
+		}
+		updated.timestampServer shouldBe other
+	}
+
+	test("refuses the custom policy when another program has removed its file meanwhile") {
+		val base = GlobalConfig(validation = ValidationConfig(customPolicyPath = "/policies/stored.xml"))
+
+		shouldThrow<ProgramResult> {
+			applyConfigSetWhen(base, "--validation-policy", "CUSTOM_FILE", meanwhile = GlobalConfig())
+		}.statusCode shouldBe 1
 	}
 
 	test("saves nothing, not even the other settings, when the keyring does not keep the TSA password") {

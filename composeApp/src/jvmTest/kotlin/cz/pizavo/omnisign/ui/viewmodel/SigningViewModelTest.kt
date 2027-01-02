@@ -30,6 +30,7 @@ import cz.pizavo.omnisign.domain.usecase.ListCertificatesUseCase
 import cz.pizavo.omnisign.domain.usecase.LoadFileCertificatesUseCase
 import cz.pizavo.omnisign.domain.usecase.SignDocumentUseCase
 import cz.pizavo.omnisign.domain.usecase.UnlockTokenUseCase
+import cz.pizavo.omnisign.savingConfigRepository
 import cz.pizavo.omnisign.ui.model.ErrorMessage
 import cz.pizavo.omnisign.ui.model.PdfDocumentInfo
 import cz.pizavo.omnisign.ui.model.RenewalOfferError
@@ -74,7 +75,7 @@ import omnisign.composeapp.generated.resources.signing_show_diagnostic_info
 class SigningViewModelTest : FunSpec({
 
 	val signingRepository = mockk<SigningRepository>()
-	val configRepository = mockk<ConfigRepository>()
+	val configRepository = savingConfigRepository()
 	val idleDiscoveryFlow: MutableStateFlow<Boolean> = MutableStateFlow(false)
 	val tokenService = mockk<TokenService>().also {
 		every { it.discoveryRunning } returns idleDiscoveryFlow

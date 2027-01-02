@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.repository
 
+import arrow.core.right
 import cz.pizavo.omnisign.data.serializer.JsonConfigSerializer
 import cz.pizavo.omnisign.data.serializer.XmlConfigSerializer
 import cz.pizavo.omnisign.data.serializer.YamlConfigSerializer
@@ -55,9 +56,9 @@ class UnknownSettingsTest : FunSpec({
 	/** The JSON [text] holds, to compare two files whatever the order and the layout of their settings. */
 	fun json(text: String): JsonElement = Json.parseToJsonElement(text)
 
-	/** Read the configuration, make [change] and save it, as every change to the configuration does. */
+	/** Save what [change] makes of the configuration, as every change to the configuration does. */
 	suspend fun ConfigRepository.change(change: AppConfig.() -> AppConfig) =
-		saveConfig(loadConfig().shouldBeRight().change()).shouldBeRight()
+		changeConfig { it.change().right() }.shouldBeRight()
 
 	val everywhere = """{
 		"newTop": {"newInner": [1, 2.5, "3", true, null, {"newDeep": -4}]},
@@ -143,8 +144,7 @@ class UnknownSettingsTest : FunSpec({
 		json(path.readText()) shouldBe json(everywhere)
 
 		val (plain, other) = stored("plain.json", """{"global": {"crl": {"timeout": 30000}}}""")
-		other.saveConfig(AppConfig(activeProfile = "work", profiles = mapOf("work" to ProfileConfig("work"))))
-			.shouldBeRight()
+		other.change { AppConfig(activeProfile = "work", profiles = mapOf("work" to ProfileConfig("work"))) }
 		plain.readText() shouldBe """
 			{
 			    "profiles": {

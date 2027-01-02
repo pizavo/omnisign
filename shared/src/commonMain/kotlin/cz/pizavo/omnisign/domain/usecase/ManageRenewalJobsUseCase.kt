@@ -11,8 +11,8 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
 /**
  * Use case for managing named [RenewalJob] entries stored in [cz.pizavo.omnisign.domain.model.config.AppConfig].
  *
- * A change is built on the configuration [ConfigRepository.loadConfig] reads, so when the stored one cannot be
- * read, nothing is saved and the read's error is returned.
+ * A change is made with [ConfigRepository.changeConfig], on the configuration that is stored at that moment, so
+ * when the stored one cannot be read, nothing is saved and the read's error is returned.
  */
 class ManageRenewalJobsUseCase(
 	private val configRepository: ConfigRepository,
@@ -31,17 +31,18 @@ class ManageRenewalJobsUseCase(
 	 */
 	suspend fun upsert(job: RenewalJob): OperationResult<Unit> {
 		val name = job.name.trim()
-		val current = configRepository.loadConfig().getOrElse { return it.left() }
-		val refusal = when {
-			name.isEmpty() -> ConfigurationError.renewalJobNameBlank()
-			job.renewalBufferDays < 1 -> ConfigurationError.renewalJobBufferDaysInvalid(name, job.renewalBufferDays)
-			job.backupRetention < 0 -> ConfigurationError.renewalJobBackupsInvalid(name, job.backupRetention)
-			job.profile != null && job.profile !in current.profiles -> ConfigurationError.profileNotFound(job.profile)
-			else -> null
-		}
-		if (refusal != null) return refusal.left()
-		val updated = current.copy(renewalJobs = current.renewalJobs + (name to job.copy(name = name)))
-		return configRepository.saveConfig(updated)
+		return configRepository.changeConfig { current ->
+			val refusal = when {
+				name.isEmpty() -> ConfigurationError.renewalJobNameBlank()
+				job.renewalBufferDays < 1 -> ConfigurationError.renewalJobBufferDaysInvalid(name, job.renewalBufferDays)
+				job.backupRetention < 0 -> ConfigurationError.renewalJobBackupsInvalid(name, job.backupRetention)
+				job.profile != null && job.profile !in current.profiles ->
+					ConfigurationError.profileNotFound(job.profile)
+				else -> null
+			}
+			refusal?.left()
+				?: current.copy(renewalJobs = current.renewalJobs + (name to job.copy(name = name))).right()
+		}.map { }
 	}
 	
 	/**
@@ -50,14 +51,14 @@ class ManageRenewalJobsUseCase(
 	 * @param name The job name to remove.
 	 * @return Unit on success, or [ConfigurationError.InvalidConfiguration] if the job does not exist.
 	 */
-	suspend fun remove(name: String): OperationResult<Unit> {
-		val current = configRepository.loadConfig().getOrElse { return it.left() }
-		if (!current.renewalJobs.containsKey(name)) {
-			return ConfigurationError.renewalJobNotFound(name).left()
-		}
-		val updated = current.copy(renewalJobs = current.renewalJobs - name)
-		return configRepository.saveConfig(updated)
-	}
+	suspend fun remove(name: String): OperationResult<Unit> =
+		configRepository.changeConfig { current ->
+			if (!current.renewalJobs.containsKey(name)) {
+				ConfigurationError.renewalJobNotFound(name).left()
+			} else {
+				current.copy(renewalJobs = current.renewalJobs - name).right()
+			}
+		}.map { }
 	
 	/**
 	 * Retrieve a single renewal job by name.

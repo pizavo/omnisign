@@ -150,15 +150,31 @@ means the same thing in the CLI as it does in the desktop app.
 
 The CLI, the desktop app and the scheduled renewal also share the file the configuration is kept in.
 `FileConfigRepository` reads that file again on every read, `getCurrentConfig()` included, so each of
-them sees what the others saved, and a use case that changes the configuration builds on the file as
-it is just before the save. It reads that file with `loadConfig()`, which creates a missing file with
-the defaults and fails when the file cannot be read, or is missing and cannot be created; the use case
-saves nothing then. The use cases that list or export a part of the configuration read it the same way.
-`getCurrentConfig()` answers with the configuration it last read, or with the defaults, instead of
-failing, so it is only for running an operation with the configuration, which an account without a home
-directory can do too: a file that was out of reach for a moment can be read again by the time of a save,
-which would then put those defaults in its place. Nothing locks the file across processes, so of two
-changes saved at the same moment only the later one is kept.
+them sees what the others saved. `loadConfig()` creates a missing file with the defaults and fails when
+the file cannot be read, or is missing and cannot be created. The use cases that list or export a part
+of the configuration read it that way. `getCurrentConfig()` answers with the configuration it last
+read, or with the defaults, instead of failing, so it is only for running an operation with the
+configuration, which an account without a home directory can do too: a file that was out of reach for a
+moment can be read again by the time of a save, which would then put those defaults in its place.
+
+`changeConfig()` is the only way to change the configuration. It reads the file as `loadConfig()` does,
+gives the configuration to the function it was called with and saves what that returns, unless it is an
+error. From the read to the save it holds the `SettingsLock`: a `Mutex` for the changes of its own
+process and, for the other processes, an `InterProcessLock`, a lock of the operating system on
+`settings.lock` beside the configuration file. So each change builds on the one before it, and of two
+made at the same moment both are kept. When another process holds the lock for more than about five
+seconds, the change fails with `CONFIG_BUSY` and nothing is saved. Where the file system has no locks,
+the change is made without one. A read takes no lock, as the file is replaced in one step. Four rules
+follow for the function that makes a change:
+
+- Every check that decides whether the change may be made goes inside it, on the configuration it is
+given; one made before may be out of date.
+- It waits for no person and no network, so a password is stored in the credential store before the
+change, and the scheduler of the operating system is set up after it.
+- It may call the trust store, which has a lock of its own, but nothing that holds that lock may change
+the configuration, or two processes could wait for each other.
+- It makes no other change of the configuration, which would wait for itself; `changeConfig()` throws
+then.
 
 An older version may save a file that a newer one wrote. `FileConfigRepository` therefore puts every
 setting of the file that it does not know back into the block it was in, unless that block was removed.

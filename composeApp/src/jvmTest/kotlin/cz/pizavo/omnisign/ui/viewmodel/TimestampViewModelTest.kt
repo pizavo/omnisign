@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.ui.viewmodel
 
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.changesBySaving
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
@@ -26,6 +27,7 @@ import cz.pizavo.omnisign.domain.repository.ArchivingRepository
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.usecase.ExtendDocumentUseCase
 import cz.pizavo.omnisign.domain.usecase.GetDocumentTimestampInfoUseCase
+import cz.pizavo.omnisign.savingConfigRepository
 import cz.pizavo.omnisign.ui.model.ErrorMessage
 import cz.pizavo.omnisign.ui.model.PdfDocumentInfo
 import cz.pizavo.omnisign.ui.model.RenewalOfferError
@@ -58,7 +60,7 @@ import kotlinx.coroutines.withContext
 class TimestampViewModelTest : FunSpec({
 
 	val archivingRepository = mockk<ArchivingRepository>()
-	val configRepository = mockk<ConfigRepository>()
+	val configRepository = savingConfigRepository()
 	val extendUseCase = ExtendDocumentUseCase(archivingRepository)
 	val getTimestampInfoUseCase = GetDocumentTimestampInfoUseCase(archivingRepository)
 	val testDispatcher = StandardTestDispatcher()
@@ -84,6 +86,7 @@ class TimestampViewModelTest : FunSpec({
 
 	beforeEach {
 		io.mockk.clearMocks(archivingRepository, configRepository)
+		configRepository.changesBySaving()
 		coEvery { configRepository.getCurrentConfig() } returns appConfig
 		coEvery { archivingRepository.getDocumentTimestampInfo(any(), any()) } returns noTimestamps.right()
 		Dispatchers.setMain(testDispatcher)

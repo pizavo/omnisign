@@ -1,5 +1,7 @@
 package cz.pizavo.omnisign.data.trust
 
+import cz.pizavo.omnisign.data.file.InterProcessLock
+import cz.pizavo.omnisign.data.file.InterProcessLockTest
 import cz.pizavo.omnisign.data.denyLookingUp
 import cz.pizavo.omnisign.data.denyReading
 import cz.pizavo.omnisign.data.file.moveOver
@@ -74,7 +76,7 @@ import kotlin.time.Duration.Companion.minutes
  *
  * Two stores over one directory stand for two processes: each works on what the other one wrote, a certificate
  * that one removes while the other resolves its scope is no unreadable one, and a change waits for that of the
- * other. [TrustStoreLockTest] says how far two locks in one JVM are like those of two processes.
+ * other. [InterProcessLockTest] says how far two locks in one JVM are like those of two processes.
  *
  * The tests of a file this user may not read or look up deny it through ACLs on Windows and
  * through the POSIX permissions elsewhere, and do not run as root, whom the permissions do not
@@ -116,7 +118,7 @@ class FileTrustStoreTest : FunSpec({
 	fun newStore() = FileTrustStore(newDir())
 
 	/** The lock that a store over [dir] takes for a change, as another process would hold it. */
-	fun lockOf(dir: Path) = TrustStoreLock(dir.resolve("contents.lock"))
+	fun lockOf(dir: Path) = InterProcessLock(dir.resolve("contents.lock"), "trust store")
 
 	fun indexUnreadable(dir: Path): LocalizableText =
 		LocalizableText.of(MessageKey.TRUSTSTORE_INDEX_UNREADABLE, dir.resolve("contents.cbor").toAbsolutePath().toString())
@@ -648,7 +650,7 @@ class FileTrustStoreTest : FunSpec({
 		val removed = terminal.add(TrustScope.Global, der("Removed"), TrustedCertificateType.CA).shouldBeRight()
 		val kept = terminal.add(TrustScope.Global, der("Kept"), TrustedCertificateType.CA).shouldBeRight()
 		var opened = 0
-		val removingMeanwhile = TrustStoreLock(dir.resolve("contents.lock"), openLockFile = { file ->
+		val removingMeanwhile = InterProcessLock(dir.resolve("contents.lock"), "trust store", openLockFile = { file ->
 			if (opened++ == 0) runBlocking { terminal.remove(TrustScope.Global, removed.fingerprint) }.shouldBeRight()
 			FileChannel.open(file, StandardOpenOption.WRITE)
 		})
@@ -665,7 +667,7 @@ class FileTrustStoreTest : FunSpec({
 		val fp = FileTrustStore(dir).add(TrustScope.Global, bytes, TrustedCertificateType.CA).shouldBeRight().fingerprint
 		val file = dir.resolve("$fp.der")
 		var opened = 0
-		val replacingMeanwhile = TrustStoreLock(dir.resolve("contents.lock"), openLockFile = {
+		val replacingMeanwhile = InterProcessLock(dir.resolve("contents.lock"), "trust store", openLockFile = {
 			if (opened++ == 0) file.deleteExisting() else file.writeBytes(bytes)
 			FileChannel.open(it, StandardOpenOption.WRITE)
 		})
@@ -682,7 +684,7 @@ class FileTrustStoreTest : FunSpec({
 		val fp = FileTrustStore(dir).add(TrustScope.Global, der("Root"), TrustedCertificateType.CA)
 			.shouldBeRight().fingerprint
 		val lockFile = dir.resolve("contents.lock")
-		val store = FileTrustStore(dir, TrustStoreLock(lockFile, attempts = 2))
+		val store = FileTrustStore(dir, InterProcessLock(lockFile, "trust store", attempts = 2))
 
 		lockOf(dir).tryAcquire().shouldNotBeNull().use {
 			val index = dir.resolve("contents.cbor").readBytes().toList()

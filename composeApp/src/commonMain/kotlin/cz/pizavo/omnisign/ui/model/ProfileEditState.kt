@@ -21,11 +21,11 @@ import cz.pizavo.omnisign.lumo.components.TriToggleState
  * @property profileName The immutable profile name (displayed as a header, not editable).
  * @property loadedProfile The stored profile this form was loaded from, or `null` for a form built
  *   without one. [effectiveSignatureLevel] keeps its level while the timestamp toggles still show
- *   it, and [toProfileConfig] copies the form's fields onto it unless it is given the profile as
- *   stored at the time of the save, so the settings the form does not show, such as the OCSP and
- *   CRL overrides, the validation policy and the algorithm expiry settings, are kept. A kept TSA
- *   password keeps the credential key the loaded profile names, whichever profile the fields
- *   are copied onto.
+ *   it, and [toProfileConfig] tells by it which fields the user changed, and copies them onto it
+ *   unless it is given the profile as stored at the time of the save, so the settings the form does
+ *   not show, such as the OCSP and CRL overrides, the validation policy and the algorithm expiry
+ *   settings, are kept. A kept TSA password keeps the credential key of the timestamp server it was
+ *   stored for.
  * @property description Free-text description of the profile.
  * @property hashAlgorithm Selected hash algorithm override, or `null` to inherit from global.
  * @property encryptionAlgorithm Selected encryption algorithm override, or `null` to inherit.
@@ -214,33 +214,103 @@ data class ProfileEditState(
 				pendingTrustedCertAdds == other.pendingTrustedCertAdds &&
 				pendingTrustedCertRemovals == other.pendingTrustedCertRemovals
 
+	/** The fields of the timestamp server section, as the settings dialog has them too. */
+	private val timestampServerFields: TimestampServerFields
+		get() = TimestampServerFields(
+			enabled = timestampEnabled,
+			url = timestampUrl,
+			username = timestampUsername,
+			password = timestampPassword,
+			loaded = loadedProfile?.timestampServer,
+			timeout = timestampTimeout,
+			hashAlgorithm = timestampHashAlgorithm,
+		)
+
+	/**
+	 * This form as it is to be saved over [stored], the form that the profile as it is stored by then would show:
+	 * with every setting the user changed since the form was [loaded] as it is here, and every other one as it is
+	 * stored, by the rules the settings dialog has too ([GlobalConfigEditState.putOnto]).
+	 *
+	 * The two timestamp toggles are one setting, the signature level. The profile's name, the staged certificates and
+	 * whether a password is stored ([hasStoredPassword]) stay as they are in this form.
+	 *
+	 * @param stored The form of the profile as it is stored when this form is saved, which has a [loadedProfile].
+	 * @param loaded This form as it was loaded, or as its last save left it.
+	 */
+	fun putOnto(stored: ProfileEditState, loaded: ProfileEditState): ProfileEditState {
+		/** The value to save of one [setting], or of several that are one setting together. */
+		fun <T> value(setting: (ProfileEditState) -> T): T =
+			valueToSave(setting(this), setting(loaded), setting(stored))
+
+		val level = { form: ProfileEditState -> form.signatureTimestampOverride to form.archivalTimestampOverride }
+		val (signatureTimestamp, archivalTimestamp) = value(level)
+		val levelSource = if (level(this) == level(loaded)) stored else this
+		val server = timestampServerFields.putOnto(stored.timestampServerFields, loaded.timestampServerFields)
+		return copy(
+			loadedProfile = stored.loadedProfile?.copy(
+				signatureLevel = levelSource.loadedProfile?.signatureLevel,
+				timestampServer = server.loaded,
+			),
+			description = value { it.description },
+			hashAlgorithm = value { it.hashAlgorithm },
+			encryptionAlgorithm = value { it.encryptionAlgorithm },
+			signatureTimestampOverride = signatureTimestamp,
+			archivalTimestampOverride = archivalTimestamp,
+			alertIfNotEuLotlOverride = value { it.alertIfNotEuLotlOverride },
+			allowExpiredCertificateOverride = value { it.allowExpiredCertificateOverride },
+			timestampEnabled = server.enabled,
+			timestampUrl = server.url,
+			timestampUsername = server.username,
+			timestampPassword = server.password,
+			timestampTimeout = server.timeout,
+			timestampHashAlgorithm = server.hashAlgorithm,
+			disabledHashAlgorithms =
+				setToSave(disabledHashAlgorithms, loaded.disabledHashAlgorithms, stored.disabledHashAlgorithms),
+			disabledEncryptionAlgorithms = setToSave(
+				disabledEncryptionAlgorithms,
+				loaded.disabledEncryptionAlgorithms,
+				stored.disabledEncryptionAlgorithms,
+			),
+			customTrustedLists = namedToSave(
+				customTrustedLists, loaded.customTrustedLists, stored.customTrustedLists,
+			) { it.name },
+		)
+	}
+
 	/**
 	 * Convert this UI state back into a persistable [ProfileConfig].
 	 *
-	 * The form's fields are copied onto [base], so whatever the form does not show is saved as it is
-	 * there: the OCSP and CRL overrides, and in the validation section everything but the trusted
-	 * lists and the two validation toggles. [base] is [loadedProfile] unless the caller passes the
-	 * profile as it is stored at the time of the save, which keeps what the CLI or an import changed
-	 * there while the form was open. Without a base the profile starts empty. The validation section
-	 * is left out when nothing is left in it.
+	 * What the user changed since the form was loaded from [loadedProfile] is put onto [base], and everything
+	 * else is saved as it is there ([putOnto]), which holds for what the form does not show as well: the
+	 * OCSP and CRL overrides, and in the validation section everything but the trusted lists and the two
+	 * validation toggles. [base] is [loadedProfile] unless the caller passes the profile as it is stored at
+	 * the time of the save, which keeps what the CLI or an import changed there while the form was open.
+	 * Without a base the profile starts empty, and without a [loadedProfile] every field counts as changed.
+	 * The validation section is left out when nothing is left in it.
 	 *
 	 * The [timestampPassword] is intentionally **not** included in the returned config
 	 * because passwords are persisted separately through the OS credential store.
 	 * The [TimestampServerConfig.credentialKey] names the entry the password is stored under:
-	 * [newPasswordKey] when a new password has been entered, otherwise the key [loadedProfile] names
-	 * while the form stays on its server, also after the user was renamed, so the password stored
+	 * [newPasswordKey] when a new password has been entered, otherwise the key the timestamp server
+	 * names while the form stays on that server, also after the user was renamed, so the password stored
 	 * earlier is still found, and none without a username or on another server. It does not depend
 	 * on [hasStoredPassword], so a credential store that could not be read when the form loaded does
-	 * not cost the profile its key. A kept key comes from [loadedProfile] rather than from [base]
-	 * because that is the entry [hasStoredPassword] was checked against, so a key the CLI saved while
-	 * the form was open cannot pair the form's username with a password stored for another.
+	 * not cost the profile its key. Once the user changed the server or the login, a kept key comes from
+	 * [loadedProfile], and otherwise both the server and the key are those of [base], so a key the CLI
+	 * saved while the form was open cannot pair the form's username with a password stored for another.
 	 *
 	 * @param globalLevel The global default signature level, which a timestamp toggle left on
 	 *   [TriToggleState.INHERIT] takes its part of (see [effectiveSignatureLevel]).
-	 * @param base The profile the form's fields are copied onto.
+	 * @param base The profile the user's changes are put onto.
 	 */
-	fun toProfileConfig(globalLevel: SignatureLevel, base: ProfileConfig? = loadedProfile): ProfileConfig =
-		(base ?: ProfileConfig(name = profileName)).copy(
+	fun toProfileConfig(globalLevel: SignatureLevel, base: ProfileConfig? = loadedProfile): ProfileConfig {
+		val form = if (loadedProfile == null || base == null) this else putOnto(from(base), from(loadedProfile))
+		return form.appliedTo(base ?: ProfileConfig(name = profileName), globalLevel)
+	}
+
+	/** [base] with every field of this form written to it, as [toProfileConfig] describes. */
+	private fun appliedTo(base: ProfileConfig, globalLevel: SignatureLevel): ProfileConfig =
+		base.copy(
 			name = profileName,
 			description = description.ifBlank { null },
 			hashAlgorithm = hashAlgorithm,
@@ -275,7 +345,7 @@ data class ProfileEditState(
 					TriToggleState.DISABLED -> false
 					TriToggleState.INHERIT -> null
 				}
-				(base?.validation ?: ValidationConfig()).copy(
+				(base.validation ?: ValidationConfig()).copy(
 					customTrustedLists = customTrustedLists,
 					alertIfNotEuLotl = alertOverride,
 					allowExpiredCertificate = allowExpiredOverride,

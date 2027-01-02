@@ -11,16 +11,19 @@ import cz.pizavo.omnisign.domain.model.config.TrustedCertificateRef
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.error.TrustStoreError
+import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
+import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -165,6 +168,32 @@ class MigrateTrustedCertificatesUseCaseTest : FunSpec({
 		migrate().shouldBeRight()
 		repository.stored shouldBe stored.copy(global = GlobalConfig())
 		store.list(TrustScope.Global).shouldBeRight().single().type shouldBe TrustedCertificateType.CA
+	}
+
+	test("an inline cert that another program puts in the configuration before the clearing is migrated too") {
+		val dir = createTempDirectory("migrate-test")
+		val configPath = dir.resolve("config.json")
+		val certs = listOf("Root", "Second").map {
+			val der = selfSignedDerBase64(it)
+			"""{ "name": "$it", "type": "CA", "certificateBase64": "$der", "subjectDN": "CN=$it" }"""
+		}
+
+		/** Write a configuration whose global settings hold [inline] to the config file. */
+		fun write(inline: List<String>) =
+			configPath.writeText("""{"global": {"validation": {"trustedCertificates": [${inline.joinToString()}]}}}""")
+		write(certs.take(1))
+		val stored = FileConfigRepository(configPath)
+		val repo = object : ConfigRepository by stored {
+			override suspend fun changeConfig(change: suspend (AppConfig) -> OperationResult<AppConfig>) =
+				write(certs).let { stored.changeConfig(change) }
+		}
+		val store = FileTrustStore(dir.resolve("trusted-certs"))
+
+		MigrateTrustedCertificatesUseCase(repo, store, configPath)().shouldBeRight() shouldBe 2
+
+		store.list(TrustScope.Global).shouldBeRight().map { it.subjectDN.substringAfterLast(",") }
+			.shouldContainExactlyInAnyOrder("CN=Root", "CN=Second")
+		configPath.readText() shouldNotContain "certificateBase64"
 	}
 
 	test("an inline cert the store rejects as not a certificate is skipped, and the others are migrated and cleared") {

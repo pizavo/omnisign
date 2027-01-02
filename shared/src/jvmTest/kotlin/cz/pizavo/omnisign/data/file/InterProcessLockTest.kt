@@ -1,4 +1,4 @@
-package cz.pizavo.omnisign.data.trust
+package cz.pizavo.omnisign.data.file
 
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
@@ -11,7 +11,7 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldStartWith
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -32,8 +32,8 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * Verifies [TrustStoreLock]: that it keeps a second holder out until the first one is done, that it waits for a
- * moment and then gives up, and that a file that cannot be locked still lets the store change, which is logged.
+ * Verifies [InterProcessLock]: that it keeps a second holder out until the first one is done, that it waits for a
+ * moment and then gives up, and that a file that cannot be locked still lets a change be made, which is logged.
  *
  * A second lock on the same file in this JVM stands for that of another process. The JVM refuses it on every
  * platform, so what is checked here holds on all of them. That the operating system refuses it to another process
@@ -41,7 +41,7 @@ import kotlin.time.Duration.Companion.minutes
  * macOS the refused channel, once closed, also releases the lock the first one holds against other processes.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-class TrustStoreLockTest : FunSpec({
+class InterProcessLockTest : FunSpec({
 
 	timeout = 1.minutes.inWholeMilliseconds
 
@@ -50,7 +50,7 @@ class TrustStoreLockTest : FunSpec({
 
 	/** What the lock logs while [action] runs. */
 	suspend fun loggedDuring(action: suspend () -> Unit): List<String> {
-		val logger = LoggerFactory.getLogger(TrustStoreLock::class.java) as Logger
+		val logger = LoggerFactory.getLogger(InterProcessLock::class.java) as Logger
 		val appender = ListAppender<ILoggingEvent>().apply { start() }
 		logger.addAppender(appender)
 		try {
@@ -63,19 +63,19 @@ class TrustStoreLockTest : FunSpec({
 
 	test("the lock keeps a second holder out until the first one is closed") {
 		val file = newLockFile()
-		val first = TrustStoreLock(file).tryAcquire().shouldNotBeNull()
+		val first = InterProcessLock(file, "trust store").tryAcquire().shouldNotBeNull()
 
 		first.exclusive.shouldBeTrue()
-		TrustStoreLock(file).tryAcquire().shouldBeNull()
+		InterProcessLock(file, "trust store").tryAcquire().shouldBeNull()
 		first.close()
 
-		TrustStoreLock(file).tryAcquire().shouldNotBeNull().use { it.exclusive.shouldBeTrue() }
+		InterProcessLock(file, "trust store").tryAcquire().shouldNotBeNull().use { it.exclusive.shouldBeTrue() }
 	}
 
 	test("acquire waits for a holder that is done after a moment") {
 		val file = newLockFile()
-		val first = TrustStoreLock(file).tryAcquire().shouldNotBeNull()
-		val waiting = async { TrustStoreLock(file).acquire() }
+		val first = InterProcessLock(file, "trust store").tryAcquire().shouldNotBeNull()
+		val waiting = async { InterProcessLock(file, "trust store").acquire() }
 		delay(200.milliseconds)
 		waiting.isCompleted.shouldBeFalse()
 
@@ -86,8 +86,8 @@ class TrustStoreLockTest : FunSpec({
 
 	test("acquire gives up on a holder that is not done in time") {
 		val file = newLockFile()
-		TrustStoreLock(file).tryAcquire().shouldNotBeNull().use {
-			TrustStoreLock(file, attempts = 3).acquire().shouldBeNull()
+		InterProcessLock(file, "trust store").tryAcquire().shouldNotBeNull().use {
+			InterProcessLock(file, "trust store", attempts = 3).acquire().shouldBeNull()
 		}
 	}
 
@@ -96,11 +96,11 @@ class TrustStoreLockTest : FunSpec({
 		val channel = mockk<FileChannel>(relaxUnitFun = true) { every { tryLock() } returns null }
 
 		runTest {
-			TrustStoreLock(file, attempts = 3, openLockFile = { channel }).acquire().shouldBeNull()
+			InterProcessLock(file, "trust store", attempts = 3, openLockFile = { channel }).acquire().shouldBeNull()
 			currentTime shouldBe 100
 		}
 		runTest {
-			TrustStoreLock(file).acquire().shouldNotBeNull().close()
+			InterProcessLock(file, "trust store").acquire().shouldNotBeNull().close()
 			currentTime shouldBe 0
 		}
 
@@ -110,22 +110,25 @@ class TrustStoreLockTest : FunSpec({
 
 	test("that a file cannot be locked is logged once, by a change and not by a read") {
 		val file = newLockFile().createDirectory()
-		val lock = TrustStoreLock(file)
+		val lock = InterProcessLock(file, "trust store")
 
 		loggedDuring { lock.tryAcquire() }.shouldBeEmpty()
-		loggedDuring { repeat(3) { lock.acquire() } }.single() shouldContain "Could not lock $file"
+		loggedDuring { repeat(3) { lock.acquire() } }.single() shouldStartWith
+			"Could not lock $file; a change another OmniSign process makes to the trust store at the same time may " +
+			"be lost: "
 	}
 
 	test("a lock file that cannot be opened gives a hold that is not exclusive") {
 		val file = newLockFile().createDirectory()
 
-		TrustStoreLock(file).acquire().shouldNotBeNull().use { it.exclusive.shouldBeFalse() }
+		InterProcessLock(file, "trust store").acquire().shouldNotBeNull().use { it.exclusive.shouldBeFalse() }
 	}
 
 	test("a file system without locks gives a hold that is not exclusive, which leaves nothing open once closed") {
 		listOf(IOException("Operation not supported"), UnsupportedOperationException()).forEach { refusal ->
 			val channel = mockk<FileChannel>(relaxUnitFun = true) { every { tryLock() } throws refusal }
-			val hold = TrustStoreLock(newLockFile(), openLockFile = { channel }).acquire().shouldNotBeNull()
+			val lock = InterProcessLock(newLockFile(), "trust store", openLockFile = { channel })
+			val hold = lock.acquire().shouldNotBeNull()
 
 			hold.exclusive.shouldBeFalse()
 			hold.close()
@@ -138,21 +141,23 @@ class TrustStoreLockTest : FunSpec({
 		val directory = tempdir().toPath() / "trusted-certs"
 
 		loggedDuring {
-			TrustStoreLock(directory / "contents.lock").acquire().shouldNotBeNull().use { it.exclusive.shouldBeFalse() }
+			val lock = InterProcessLock(directory / "contents.lock", "trust store")
+			lock.acquire().shouldNotBeNull().use { it.exclusive.shouldBeFalse() }
 		}.shouldBeEmpty()
 
 		directory.exists().shouldBeFalse()
 	}
 
 	test("a channel that fails to close does not fail the change it guarded, and is logged") {
+		val file = newLockFile()
 		val channel = mockk<FileChannel> {
 			every { tryLock() } returns mockk<FileLock>()
 			every { close() } throws IOException("The share is gone")
 		}
 
 		loggedDuring {
-			TrustStoreLock(newLockFile(), openLockFile = { channel }).acquire().shouldNotBeNull().close()
-		}.single() shouldContain "The share is gone"
+			InterProcessLock(file, "trust store", openLockFile = { channel }).acquire().shouldNotBeNull().close()
+		}.single() shouldBe "Could not close the lock file $file: java.io.IOException: The share is gone"
 
 		verify(exactly = 1) { channel.close() }
 	}

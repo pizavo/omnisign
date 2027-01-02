@@ -20,6 +20,7 @@ import cz.pizavo.omnisign.cli.ProxyOptions
 import cz.pizavo.omnisign.cli.asSensitive
 import cz.pizavo.omnisign.cli.expiryOverrides
 import cz.pizavo.omnisign.cli.failWith
+import cz.pizavo.omnisign.cli.namingNewPassword
 import cz.pizavo.omnisign.cli.refuseClearFlagClashes
 import cz.pizavo.omnisign.cli.refuseContradiction
 import cz.pizavo.omnisign.cli.requirePersistentCredentialStore
@@ -249,16 +250,12 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 		requirePersistentCredentialStore(timestampPassword, credentialStore)
 		val stored = configRepository.loadConfig().getOrElse { failWith(it, "Failed to save configuration") }.global
 		proxy.check(this@ConfigSet, stored.proxy, credentialStore)
-		val selectedPolicy = requireUsableValidationPolicy(validationPolicy, validationPolicyFile) {
-			stored.validation.customPolicyPath
-		}
-		val patchedTimestampServer = patchTimestampConfig(stored.timestampServer)
-		stored.withOptions(selectedPolicy).copy(timestampServer = patchedTimestampServer)
-			.disabledDefaultError()?.let { failWith(it, "Failed to save configuration") }
+		val patched = stored.withOptions()
+		patched.disabledDefaultError()?.let { failWith(it, "Failed to save configuration") }
 		val newTimestampPassword = resolvePasswordOption(timestampPassword, passwordCallback)
 		val newProxyPassword = proxy.newPassword(passwordCallback)
 		val updatedTimestampServer =
-			withNewTimestampPassword(patchedTimestampServer, newTimestampPassword, credentialStore)
+			withNewTimestampPassword(patched.timestampServer, newTimestampPassword, credentialStore)
 		val updatedProxy = proxy.updated(
 			this@ConfigSet,
 			stored.proxy,
@@ -267,8 +264,14 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 			alreadyStored = newTimestampPassword?.let { "the timestamp server password" },
 		)
 
+		val newTimestampKey = updatedTimestampServer?.credentialKey.takeIf { newTimestampPassword != null }
+		val newProxyKey = updatedProxy?.credentialKey.takeIf { newProxyPassword != null }
 		val result = setGlobalConfig {
-			withOptions(selectedPolicy).copy(timestampServer = updatedTimestampServer, proxy = updatedProxy)
+			val settings = withOptions()
+			settings.copy(
+				timestampServer = settings.timestampServer?.namingNewPassword(newTimestampKey),
+				proxy = this@ConfigSet.proxy.appliedTo(this@ConfigSet, settings.proxy, newProxyKey),
+			)
 		}
 		result.fold(
 			ifLeft = { failWith(it, "Failed to save configuration") },
@@ -286,11 +289,13 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 	}
 
 	/**
-	 * These global settings with every option applied that sets neither the timestamp server nor the proxy, whose
-	 * passwords [run] stores first, with [policy], the validation policy the options select
-	 * ([requireUsableValidationPolicy]).
+	 * These global settings with every option applied that sets neither the proxy nor a password, which [run]
+	 * stores first. The options are applied twice: to the settings read before a password is asked for, so that
+	 * options that are refused store none, and to those that are stored when the change is made, as another
+	 * program may have changed them meanwhile. Either time, options that do not fit the settings, such as the
+	 * custom validation policy without a file ([requireUsableValidationPolicy]), stop the command.
 	 */
-	private fun GlobalConfig.withOptions(policy: ValidationPolicyType?): GlobalConfig = copy(
+	private fun GlobalConfig.withOptions(): GlobalConfig = copy(
 		defaultHashAlgorithm = hashAlgorithm ?: defaultHashAlgorithm,
 		defaultEncryptionAlgorithm = if (clearEncryptionAlgorithm) {
 			null
@@ -305,12 +310,15 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 		trustedListRefreshIntervalHours = trustedListRefreshInterval?.toLong()?.coerceAtLeast(1)
 			?: trustedListRefreshIntervalHours,
 		validation = validation.copy(
-			policyType = policy ?: validation.policyType,
+			policyType = requireUsableValidationPolicy(validationPolicy, validationPolicyFile) {
+				validation.customPolicyPath
+			} ?: validation.policyType,
 			customPolicyPath = validationPolicyFile?.toStoredPath() ?: validation.customPolicyPath,
 			checkRevocation = checkRevocation ?: validation.checkRevocation,
 			useEuLotl = useEuLotl ?: validation.useEuLotl,
 			algorithmConstraints = patchAlgorithmConstraints(validation.algorithmConstraints),
-		)
+		),
+		timestampServer = patchTimestampConfig(timestampServer),
 	)
 
 	/**

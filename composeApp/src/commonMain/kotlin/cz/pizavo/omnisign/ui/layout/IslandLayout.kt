@@ -161,7 +161,6 @@ fun IslandLayout(
 		SettingsViewModel(
 			koin.get<GetConfigUseCase>(),
 			koin.get<SetGlobalConfigUseCase>(),
-			koin.getOrNull<ConfigRepository>(),
 			koin.getOrNull<CredentialStore>(),
 			koin.getOrNull<SchedulerPort>(),
 			autoDetectedExecutablePath = resolveExecutablePath(),

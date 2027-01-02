@@ -1200,7 +1200,7 @@ certificate file is missing, damaged or cannot be read stays in the index until 
 removed or added again.
 
 The desktop app and the CLI can use one store at the same time, so nothing of the index is kept in
-memory. A change reads the index, changes it and writes it under `TrustStoreLock`, a lock of the
+memory. A change reads the index, changes it and writes it under an `InterProcessLock`, a lock of the
 operating system on `contents.lock` that is waited for about five seconds. A read takes no lock, since
 the index is replaced in one step; when a certificate's file is gone, it looks at the index again before
 it reports the certificate as unreadable, as another process may have removed it in between. Where the

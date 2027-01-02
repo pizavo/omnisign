@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.ui.viewmodel
 
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.changesBySaving
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
@@ -13,6 +14,7 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.domain.usecase.GetConfigUseCase
 import cz.pizavo.omnisign.domain.usecase.SetGlobalConfigUseCase
+import cz.pizavo.omnisign.savingConfigRepository
 import cz.pizavo.omnisign.ui.model.ProxyEditState
 import cz.pizavo.omnisign.ui.model.SettingsError
 import io.kotest.assertions.withClue
@@ -51,7 +53,7 @@ import kotlinx.coroutines.test.setMain
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsViewModelProxyTest : FunSpec({
 
-	val configRepository: ConfigRepository = mockk()
+	val configRepository = savingConfigRepository()
 	val credentialStore: CredentialStore = mockk(relaxed = true)
 	val testDispatcher = StandardTestDispatcher()
 	val storedKey = HttpProxyConfig.credentialKeyFor("proxy.example", 3128, "alice")
@@ -60,6 +62,7 @@ class SettingsViewModelProxyTest : FunSpec({
 
 	beforeTest {
 		clearMocks(configRepository, credentialStore)
+		configRepository.changesBySaving()
 		saved.clear()
 		every { credentialStore.isPersistent } returns true
 		every { credentialStore.getPassword(any(), any()) } returns null

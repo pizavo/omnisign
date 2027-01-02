@@ -10,6 +10,7 @@ import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.config.TrustServiceDraft
 import cz.pizavo.omnisign.domain.model.config.TrustServiceProviderDraft
+import cz.pizavo.omnisign.domain.model.config.TrustServiceStatusStart
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigFormat
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
@@ -52,6 +53,18 @@ class ChangeOfUnreadableConfigTest : FunSpec({
 		renewalJobs = mapOf("job" to RenewalJob(name = "job", globs = listOf("/archive/*.pdf"))),
 	)
 
+	val dated = listOf(
+		provider.copy(
+			services = listOf(
+				service.copy(
+					statusStart = TrustServiceStatusStart(
+						service.typeIdentifier, identity = "CN=service", service.status, since = "2026-01-01T00:00:00Z",
+					),
+				),
+			),
+		),
+	)
+
 	val changes = mapOf<String, suspend (ConfigRepository) -> OperationResult<Unit>>(
 		"a global setting" to { SetGlobalConfigUseCase(it)() { copy(defaultHashAlgorithm = HashAlgorithm.SHA512) } },
 		"a trusted list added" to { ManageTrustedListsUseCase(it).addTrustedList(list.copy(name = "new")) },
@@ -60,7 +73,11 @@ class ChangeOfUnreadableConfigTest : FunSpec({
 		},
 		"a trusted list removed" to { ManageTrustedListsUseCase(it).removeTrustedList("list") },
 		"a profile's trusted list removed" to { ManageTrustedListsUseCase(it).removeTrustedList("list", "work") },
-		"a draft saved" to { ManageTrustedListsUseCase(it).upsertDraft(CustomTrustedListDraft(name = "new")) },
+		"a draft saved" to { ManageTrustedListsUseCase(it).createDraft(CustomTrustedListDraft(name = "new")).map { } },
+		"when a draft's service got its status" to {
+			ManageTrustedListsUseCase(it)
+				.keepStatusStarts(CustomTrustedListDraft("draft", trustServiceProviders = dated))
+		},
 		"a draft deleted" to { ManageTrustedListsUseCase(it).deleteDraft("draft") },
 		"a draft's provider added" to {
 			ManageTrustedListsUseCase(it).upsertTsp("draft", TrustServiceProviderDraft(name = "new"))
@@ -78,6 +95,9 @@ class ChangeOfUnreadableConfigTest : FunSpec({
 			ManagePkcs11LibrariesUseCase(it).addLibrary(CustomPkcs11Library("new", "/usr/lib/new.so"))
 		},
 		"a PKCS#11 library removed" to { ManagePkcs11LibrariesUseCase(it).removeLibrary("library") },
+		"a profile edited" to {
+			ManageProfileUseCase(it, mockk()).edit("work") { profile -> profile.copy(description = "Office") }
+		},
 		"the active profile" to { ManageProfileUseCase(it, mockk()).setActive("work") },
 		"the global settings imported" to {
 			ExportImportConfigUseCase(it, ConfigSerializerRegistry(listOf(JsonConfigSerializer())), mockk())

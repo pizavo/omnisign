@@ -1,17 +1,21 @@
 package cz.pizavo.omnisign.data.repository
 
-import arrow.core.flatMap
+import arrow.core.left
+import arrow.core.right
 import cz.pizavo.omnisign.data.denyLookingUp
 import cz.pizavo.omnisign.data.denyReading
 import cz.pizavo.omnisign.data.existenceUnknown
+import cz.pizavo.omnisign.data.file.InterProcessLock
 import cz.pizavo.omnisign.data.firstReadRefused
 import cz.pizavo.omnisign.data.posixZipFileSystem
 import cz.pizavo.omnisign.data.withoutAtomicMoves
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
+import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import io.kotest.assertions.arrow.core.shouldBeLeft
@@ -36,10 +40,12 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.SerializationException
 import java.nio.file.AccessDeniedException
 import java.nio.file.FileSystemException
@@ -62,21 +68,23 @@ import kotlin.io.path.name
 import kotlin.io.path.notExists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Verifies [FileConfigRepository] file-based persistence: creation of defaults, round-trip
  * save/load, reads that return what another program saved since the last one, the fallback for a
  * file that cannot be read to the last configuration read or to the defaults, the load error that
- * names such a file, the refusal to save over it, also when it is only out of reach for a moment, the
- * load error of a file that is missing and cannot be created, as while its folder is away, and the
- * defaults that operations run with then, the atomic replacement of the file on a save, the
- * details its errors give, the dispatcher the file access runs on, and the lock
- * [FileConfigRepository.setActiveProfile] holds from its read to its save.
+ * names such a file, the refusal to change it, also when it is only out of reach for a moment or
+ * turns unreadable between the read and the save, the load error of a file that is missing and cannot
+ * be created, as while its folder is away, and the defaults that operations run with then, the atomic
+ * replacement of the file on a save, the details its errors give, the dispatcher the file access runs
+ * on, and the lock that a change holds from its read to its save and a read never takes.
  *
- * The lock test runs the repository's file access on a [StandardTestDispatcher] that shares the
- * test's scheduler, so the coroutines it starts take turns in a fixed order: a save started beside
+ * One lock test runs the repository's file access on a [StandardTestDispatcher] that shares the
+ * test's scheduler, so the coroutines it starts take turns in a fixed order: a change started beside
  * [FileConfigRepository.setActiveProfile] would run between its read and its save if it let go of
- * the lock in between.
+ * the lock in between. Two repositories over one file, each with a lock of its own, stand for two
+ * processes, as [SettingsLock] is only one in each; `SettingsLockTest` starts a real one.
  *
  * The tests of a file this user may not read, or not even look up, deny that through an ACL on Windows
  * and through the POSIX permissions elsewhere, and do not run as root, whom the permissions do not
@@ -104,6 +112,17 @@ class FileConfigRepositoryTest : FunSpec({
 		return path
 	}
 
+	/** Save [config] in the place of whatever this repository holds, once [meanwhile] happened to the file. */
+	suspend fun FileConfigRepository.store(config: AppConfig, meanwhile: () -> Unit = {}): OperationResult<AppConfig> =
+		changeConfig {
+			meanwhile()
+			config.right()
+		}
+
+	/** The names of the files beside the configuration file at [path], its own among them. */
+	fun filesAt(path: Path): List<String> = path.parent.listDirectoryEntries().map { it.name }
+
+	/** The message of a save that finds the configuration file at [path] unreadable after the change was made. */
 	fun unreadable(path: Path): LocalizableText =
 		LocalizableText.of(MessageKey.CONFIG_UNREADABLE_NOT_OVERWRITTEN, path.toAbsolutePath().toString())
 
@@ -158,7 +177,7 @@ class FileConfigRepositoryTest : FunSpec({
 			profiles = mapOf("test" to ProfileConfig(name = "test")),
 		)
 
-		repo.saveConfig(config).shouldBeRight()
+		repo.store(config).shouldBeRight()
 		val loaded = repo.loadConfig().shouldBeRight()
 
 		loaded.global.defaultHashAlgorithm shouldBe HashAlgorithm.SHA512
@@ -181,7 +200,7 @@ class FileConfigRepositoryTest : FunSpec({
 		val config = AppConfig(
 			global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA384),
 		)
-		repo.saveConfig(config).shouldBeRight()
+		repo.store(config).shouldBeRight()
 		repo.loadConfig().shouldBeRight()
 
 		val current = repo.getCurrentConfig()
@@ -199,10 +218,10 @@ class FileConfigRepositoryTest : FunSpec({
 	test("getCurrentConfig returns what another program saved since this repository last read the file") {
 		val path = Path.of(tmpDir.absolutePath, "other-program", "config.json")
 		val desktop = repoAtPath(path)
-		desktop.saveConfig(AppConfig(global = GlobalConfig())).shouldBeRight()
+		desktop.store(AppConfig(global = GlobalConfig())).shouldBeRight()
 		desktop.getCurrentConfig().profiles.keys shouldBe emptySet()
 
-		repoAtPath(path).saveConfig(AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")))).shouldBeRight()
+		repoAtPath(path).store(AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")))).shouldBeRight()
 
 		desktop.getCurrentConfig().profiles.keys shouldContainExactly setOf("work")
 	}
@@ -210,9 +229,9 @@ class FileConfigRepositoryTest : FunSpec({
 	test("setActiveProfile keeps what another program saved since this repository last read the file") {
 		val path = Path.of(tmpDir.absolutePath, "active-after-other", "config.json")
 		val desktop = repoAtPath(path)
-		desktop.saveConfig(AppConfig(global = GlobalConfig())).shouldBeRight()
+		desktop.store(AppConfig(global = GlobalConfig())).shouldBeRight()
 		desktop.getCurrentConfig()
-		repoAtPath(path).saveConfig(AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")))).shouldBeRight()
+		repoAtPath(path).store(AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")))).shouldBeRight()
 
 		desktop.setActiveProfile("work").shouldBeRight()
 
@@ -225,40 +244,41 @@ class FileConfigRepositoryTest : FunSpec({
 		val path = Path.of(tmpDir.absolutePath, "active-under-lock", "config.json")
 		runTest {
 			val repo = FileConfigRepository(path, StandardTestDispatcher(testScheduler))
-			repo.saveConfig(AppConfig(global = GlobalConfig())).shouldBeRight()
+			val work = mapOf("work" to ProfileConfig(name = "work"))
+			repo.store(AppConfig(profiles = work)).shouldBeRight()
 
 			val activation = launch { repo.setActiveProfile("work").shouldBeRight() }
 			val save = launch {
-				repo.saveConfig(AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")))).shouldBeRight()
+				repo.store(AppConfig(profiles = work + ("home" to ProfileConfig(name = "home")))).shouldBeRight()
 			}
 			activation.join()
 			save.join()
 		}
 
-		repoAtPath(path).loadConfig().shouldBeRight().profiles.keys shouldContainExactly setOf("work")
+		repoAtPath(path).loadConfig().shouldBeRight().profiles.keys shouldContainExactly setOf("work", "home")
 	}
 
-	test("a config file that turns invalid after a save keeps serving the config saved, and a save over it is refused") {
+	test("a config file that turns invalid after a save keeps serving the config saved, and a change is refused") {
 		val path = Path.of(tmpDir.absolutePath, "invalid-after-save", "config.json")
 		val repo = repoAtPath(path)
 		val config = AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA384))
-		repo.saveConfig(config).shouldBeRight()
+		repo.store(config).shouldBeRight()
 
 		path.writeText("not valid json")
 
 		repo.getCurrentConfig() shouldBe config
 		repo.loadConfig().shouldBeLeft().shouldBeInstanceOf<ConfigurationError.LoadFailed>().text shouldBe cannotBeRead(path)
-		repo.saveConfig(config).shouldBeLeft().shouldBeInstanceOf<ConfigurationError.SaveFailed>().text shouldBe
-			unreadable(path)
+		repo.changeConfig { error("must not be changed") }.shouldBeLeft()
+			.shouldBeInstanceOf<ConfigurationError.LoadFailed>().text shouldBe cannotBeRead(path)
 		path.readText() shouldBe "not valid json"
 	}
 
 	test("a config file that turns invalid after a read keeps serving the config read, not the one saved before it") {
 		val path = Path.of(tmpDir.absolutePath, "invalid-after-read", "config.json")
 		val repo = repoAtPath(path)
-		repo.saveConfig(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA384))).shouldBeRight()
+		repo.store(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA384))).shouldBeRight()
 		val other = AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")))
-		repoAtPath(path).saveConfig(other).shouldBeRight()
+		repoAtPath(path).store(other).shouldBeRight()
 		repo.getCurrentConfig() shouldBe other
 
 		path.writeText("not valid json")
@@ -269,7 +289,7 @@ class FileConfigRepositoryTest : FunSpec({
 	test("a config file deleted after a read is not brought back from memory: the next read starts over from the defaults") {
 		val path = Path.of(tmpDir.absolutePath, "deleted", "config.json")
 		val repo = repoAtPath(path)
-		repo.saveConfig(AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")))).shouldBeRight()
+		repo.store(AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")))).shouldBeRight()
 		repo.getCurrentConfig().profiles.keys shouldContainExactly setOf("work")
 
 		path.deleteIfExists()
@@ -286,18 +306,18 @@ class FileConfigRepositoryTest : FunSpec({
 		val current = repo.getCurrentConfig()
 		current shouldBe AppConfig(global = GlobalConfig())
 		val changed = current.copy(global = current.global.copy(defaultHashAlgorithm = HashAlgorithm.SHA512))
-		val error = repo.saveConfig(changed).shouldBeLeft()
+		val error = repo.store(changed).shouldBeLeft()
 
-		error.shouldBeInstanceOf<ConfigurationError.SaveFailed>()
-		error.text shouldBe unreadable(path)
+		error.shouldBeInstanceOf<ConfigurationError.LoadFailed>()
+		error.text shouldBe cannotBeRead(path)
 		path.readText() shouldBe text
 	}
 
-	test("saveConfig refuses to replace a config file left invalid by a hand edit") {
+	test("a change does not replace a config file that a hand edit made invalid while it was made") {
 		val text = """{"global": {"defaultHashAlgorithm": "SHA512",}}"""
-		val path = fileWith("trailing-comma", text)
+		val path = fileWith("trailing-comma", "{}")
 
-		val error = repoAtPath(path).saveConfig(AppConfig(global = GlobalConfig())).shouldBeLeft()
+		val error = repoAtPath(path).store(AppConfig(global = GlobalConfig())) { path.writeText(text) }.shouldBeLeft()
 
 		error.shouldBeInstanceOf<ConfigurationError.SaveFailed>()
 		error.text shouldBe unreadable(path)
@@ -328,12 +348,15 @@ class FileConfigRepositoryTest : FunSpec({
 
 	test("a URL where a setting takes a name is hidden in the errors of a load and a save, which name the setting") {
 		val url = "https://user:secret@host/path?key=token#x"
-		val repository = repoAtPath(fileWith("url-for-a-name", """{"global": {"defaultHashAlgorithm": "$url"}}"""))
+		val path = fileWith("url-for-a-name", "{}")
+		val repository = repoAtPath(path)
+		val saveError = repository.store(AppConfig(global = GlobalConfig())) {
+			path.writeText("""{"global": {"defaultHashAlgorithm": "$url"}}""")
+		}
 
 		listOf(
 			repository.loadConfig().shouldBeLeft().shouldBeInstanceOf<ConfigurationError.LoadFailed>(),
-			repository.saveConfig(AppConfig(global = GlobalConfig())).shouldBeLeft()
-				.shouldBeInstanceOf<ConfigurationError.SaveFailed>(),
+			saveError.shouldBeLeft().shouldBeInstanceOf<ConfigurationError.SaveFailed>(),
 		).forEach { error ->
 			error.details.shouldNotBeNull() shouldContain "The value of global.defaultHashAlgorithm is not of the kind"
 			val cause = error.cause.shouldBeInstanceOf<SerializationException>()
@@ -347,17 +370,21 @@ class FileConfigRepositoryTest : FunSpec({
 	) {
 		val path = Path.of(tmpDir.absolutePath, "read-denied", "config.json")
 		val repo = repoAtPath(path)
-		repo.saveConfig(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA384))).shouldBeRight()
-		val restore = denyReading(path)
+		repo.store(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA384))).shouldBeRight()
+		var restore = {}
 
 		try {
+			val saved = repo.store(AppConfig(global = GlobalConfig())) { restore = denyReading(path) }
 			val loadError = repo.loadConfig().shouldBeLeft()
 			loadError.shouldBeInstanceOf<ConfigurationError.LoadFailed>()
 			loadError.text shouldBe cannotBeRead(path)
 			loadError.cause.shouldBeInstanceOf<AccessDeniedException>()
 			loadError.details shouldBe "AccessDeniedException"
+			repo.changeConfig { error("must not be changed") }.shouldBeLeft()
+				.shouldBeInstanceOf<ConfigurationError.LoadFailed>()
+				.text shouldBe cannotBeRead(path)
 
-			val saveError = repo.saveConfig(AppConfig(global = GlobalConfig())).shouldBeLeft()
+			val saveError = saved.shouldBeLeft()
 			saveError.shouldBeInstanceOf<ConfigurationError.SaveFailed>()
 			saveError.text shouldBe unreadable(path)
 			saveError.cause.shouldBeInstanceOf<AccessDeniedException>()
@@ -373,16 +400,18 @@ class FileConfigRepositoryTest : FunSpec({
 	) {
 		val path = Path.of(tmpDir.absolutePath, "look-up-denied", "config.json")
 		val stored = AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")))
-		repoAtPath(path).saveConfig(stored).shouldBeRight()
+		repoAtPath(path).store(stored).shouldBeRight()
 		val repo = repoAtPath(path)
-		val restore = denyLookingUp(path)
+		var restore = {}
 
 		try {
+			repo.store(AppConfig()) { restore = denyLookingUp(path) }.shouldBeLeft()
+				.shouldBeInstanceOf<ConfigurationError.SaveFailed>().text shouldBe unreadable(path)
 			repo.loadConfig().shouldBeLeft().shouldBeInstanceOf<ConfigurationError.LoadFailed>().text shouldBe
 				cannotBeRead(path)
-			repo.getCurrentConfig() shouldBe AppConfig()
-			repo.saveConfig(AppConfig()).shouldBeLeft().shouldBeInstanceOf<ConfigurationError.SaveFailed>().text shouldBe
-				unreadable(path)
+			repoAtPath(path).getCurrentConfig() shouldBe AppConfig()
+			repo.store(AppConfig()).shouldBeLeft().shouldBeInstanceOf<ConfigurationError.LoadFailed>().text shouldBe
+				cannotBeRead(path)
 			repo.setActiveProfile("work").shouldBeLeft().shouldBeInstanceOf<ConfigurationError.LoadFailed>()
 				.text shouldBe cannotBeRead(path)
 		} finally {
@@ -394,9 +423,9 @@ class FileConfigRepositoryTest : FunSpec({
 	test("no caller gets the defaults to change while the config folder is away, nor saves them once it is back") {
 		val path = fileInFolderAway("folder-away")
 		val repo = repoAtPath(path)
-		/** Add the profile named [name] to the configuration a load answers with, as each use case does. */
-		suspend fun addProfile(name: String) = repo.loadConfig().flatMap {
-			repo.saveConfig(it.copy(profiles = it.profiles + (name to ProfileConfig(name = name))))
+		/** Add the profile named [name] to the stored configuration, as each use case does. */
+		suspend fun addProfile(name: String) = repo.changeConfig {
+			it.copy(profiles = it.profiles + (name to ProfileConfig(name = name))).right()
 		}
 
 		for (error in listOf(addProfile("one"), repo.setActiveProfile("one")).map { it.shouldBeLeft() }) {
@@ -407,7 +436,7 @@ class FileConfigRepositoryTest : FunSpec({
 
 		path.parent.deleteIfExists()
 		val stored = AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")))
-		repoAtPath(path).saveConfig(stored).shouldBeRight()
+		repoAtPath(path).store(stored).shouldBeRight()
 		repo.getCurrentConfig() shouldBe stored
 		addProfile("one").shouldBeRight()
 		repoAtPath(path).loadConfig().shouldBeRight().profiles.keys shouldContainExactly setOf("work", "one")
@@ -417,10 +446,9 @@ class FileConfigRepositoryTest : FunSpec({
 		val path = Path.of(tmpDir.absolutePath, "folder-gone", "config.json")
 		val stored = AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")))
 		val repo = repoAtPath(path)
-		repo.saveConfig(stored).shouldBeRight()
+		repo.store(stored).shouldBeRight()
 
-		path.deleteIfExists()
-		path.parent.deleteIfExists()
+		path.parent.toFile().deleteRecursively() shouldBe true
 		fileInFolderAway("folder-gone")
 
 		repo.getCurrentConfig() shouldBe stored
@@ -431,7 +459,7 @@ class FileConfigRepositoryTest : FunSpec({
 	test("a config file that appears just as the defaults are about to be written is read, not replaced") {
 		val stored = AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")))
 		val path = Path.of(tmpDir.absolutePath, "appears", "config.json")
-		repoAtPath(path).saveConfig(stored).shouldBeRight()
+		repoAtPath(path).store(stored).shouldBeRight()
 		val before = path.readText()
 
 		mockkStatic("java.nio.file.Files")
@@ -445,12 +473,12 @@ class FileConfigRepositoryTest : FunSpec({
 		}
 
 		path.readText() shouldBe before
-		path.parent.listDirectoryEntries().map { it.name } shouldContainExactly listOf("config.json")
+		filesAt(path) shouldContainExactlyInAnyOrder listOf("config.json", "settings.lock")
 	}
 
 	test("setActiveProfile saves nothing when its read is refused, though the file could be read for the save") {
 		val path = Path.of(tmpDir.absolutePath, "active-refused-once", "config.json")
-		repoAtPath(path).saveConfig(AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")))).shouldBeRight()
+		repoAtPath(path).store(AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")))).shouldBeRight()
 		val before = path.readText()
 		val repo = repoAtPath(path)
 
@@ -476,23 +504,33 @@ class FileConfigRepositoryTest : FunSpec({
 	test("once the unreadable file is moved away, the next save starts over from the config it is given") {
 		val path = fileWith("moved-away", "not valid json")
 		val repo = repoAtPath(path)
-		repo.saveConfig(AppConfig(global = GlobalConfig())).shouldBeLeft()
+		repo.store(AppConfig(global = GlobalConfig())).shouldBeLeft()
 
 		path.moveTo(path.resolveSibling("config.json.broken"))
-		repo.saveConfig(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA384))).shouldBeRight()
+		repo.store(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA384))).shouldBeRight()
 
 		repoAtPath(path).loadConfig().shouldBeRight().global.defaultHashAlgorithm shouldBe HashAlgorithm.SHA384
+	}
+
+	test("a config file deleted while a change is made is written anew with what the change made of it") {
+		val path = Path.of(tmpDir.absolutePath, "deleted-meanwhile", "config.json")
+		val repo = repoAtPath(path)
+		val config = AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")))
+
+		repo.store(config) { path.deleteIfExists() }.shouldBeRight() shouldBe config
+
+		repoAtPath(path).loadConfig().shouldBeRight() shouldBe config
 	}
 
 	test("a save replaces the config file instead of rewriting it in place, so a cut-short save cannot truncate it") {
 		val path = Path.of(tmpDir.absolutePath, "replace", "config.json")
 		val repo = repoAtPath(path)
-		repo.saveConfig(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA384))).shouldBeRight()
+		repo.store(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA384))).shouldBeRight()
 		val before = path.readText()
 		val previous = path.resolveSibling("previous.json")
 		previous.createLinkPointingTo(path)
 
-		repo.saveConfig(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512))).shouldBeRight()
+		repo.store(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512))).shouldBeRight()
 
 		previous.readText() shouldBe before
 		repoAtPath(path).loadConfig().shouldBeRight().global.defaultHashAlgorithm shouldBe HashAlgorithm.SHA512
@@ -501,32 +539,32 @@ class FileConfigRepositoryTest : FunSpec({
 	test("where the file system moves no file atomically, a save replaces the config file all the same") {
 		val path = Path.of(tmpDir.absolutePath, "no-atomic-move", "config.json")
 		val repo = repoAtPath(path)
-		repo.saveConfig(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA384))).shouldBeRight()
+		repo.store(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA384))).shouldBeRight()
 
 		withoutAtomicMoves {
-			repo.saveConfig(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512)))
+			repo.store(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512)))
 		}.shouldBeRight()
 
 		repoAtPath(path).loadConfig().shouldBeRight().global.defaultHashAlgorithm shouldBe HashAlgorithm.SHA512
-		path.parent.listDirectoryEntries().map { it.name } shouldContainExactly listOf("config.json")
+		filesAt(path) shouldContainExactlyInAnyOrder listOf("config.json", "settings.lock")
 	}
 
 	test("a save through a symbolic link replaces the file it leads to and keeps the link").config(
 		enabledIf = { canCreateSymbolicLinks() },
 	) {
 		val real = Path.of(tmpDir.absolutePath, "dotfiles", "omnisign.json")
-		repoAtPath(real).saveConfig(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA384)))
+		repoAtPath(real).store(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA384)))
 			.shouldBeRight()
 		val link = Path.of(tmpDir.absolutePath, "linked", "config.json")
 		link.parent.createDirectories()
 		link.createSymbolicLinkPointingTo(real)
 
-		repoAtPath(link).saveConfig(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512)))
+		repoAtPath(link).store(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512)))
 			.shouldBeRight()
 
 		link.isSymbolicLink() shouldBe true
 		repoAtPath(real).loadConfig().shouldBeRight().global.defaultHashAlgorithm shouldBe HashAlgorithm.SHA512
-		real.parent.listDirectoryEntries().map { it.name } shouldContainExactly listOf("omnisign.json")
+		filesAt(real) shouldContainExactlyInAnyOrder listOf("omnisign.json", "settings.lock")
 	}
 
 	test("a save follows a chain of relative symbolic links to the file at its end, which may not exist yet").config(
@@ -541,7 +579,7 @@ class FileConfigRepositoryTest : FunSpec({
 		link.parent.createDirectories()
 		link.createSymbolicLinkPointingTo(Path.of("..", "middle.json"))
 
-		repoAtPath(link).saveConfig(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512)))
+		repoAtPath(link).store(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512)))
 			.shouldBeRight()
 
 		link.isSymbolicLink() shouldBe true
@@ -554,9 +592,9 @@ class FileConfigRepositoryTest : FunSpec({
 		val repo = repoAtPath(path)
 		repo.loadConfig().shouldBeRight()
 
-		repo.saveConfig(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512))).shouldBeRight()
+		repo.store(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512))).shouldBeRight()
 
-		path.parent.listDirectoryEntries().map { it.name } shouldContainExactly listOf("config.json")
+		filesAt(path) shouldContainExactlyInAnyOrder listOf("config.json", "settings.lock")
 	}
 
 	test("a config file that starts with a byte order mark loads, and a save replaces it") {
@@ -577,7 +615,7 @@ class FileConfigRepositoryTest : FunSpec({
 	) {
 		val path = Path.of(tmpDir.absolutePath, "held-open", "config.json")
 		val repo = repoAtPath(path)
-		repo.saveConfig(AppConfig(global = GlobalConfig())).shouldBeRight()
+		repo.store(AppConfig(global = GlobalConfig())).shouldBeRight()
 		val reader = path.inputStream()
 		val probe = path.resolveSibling("probe.json")
 		probe.writeText("{}")
@@ -585,7 +623,7 @@ class FileConfigRepositoryTest : FunSpec({
 		probe.deleteIfExists()
 
 		val save = async(Dispatchers.IO) {
-			repo.saveConfig(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512)))
+			repo.store(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512)))
 		}
 		delay(100)
 		reader.close()
@@ -599,11 +637,11 @@ class FileConfigRepositoryTest : FunSpec({
 	) {
 		val path = Path.of(tmpDir.absolutePath, "held-for-good", "config.json")
 		val repo = repoAtPath(path)
-		repo.saveConfig(AppConfig(global = GlobalConfig())).shouldBeRight()
+		repo.store(AppConfig(global = GlobalConfig())).shouldBeRight()
 		val before = path.readText()
 
 		val error = path.inputStream().use {
-			repo.saveConfig(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512))).shouldBeLeft()
+			repo.store(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512))).shouldBeLeft()
 		}
 
 		error.shouldBeInstanceOf<ConfigurationError.SaveFailed>()
@@ -611,18 +649,18 @@ class FileConfigRepositoryTest : FunSpec({
 		val cause = error.cause.shouldBeInstanceOf<FileSystemException>()
 		error.details shouldBe cause::class.simpleName
 		path.readText() shouldBe before
-		path.parent.listDirectoryEntries().map { it.name } shouldContainExactly listOf("config.json")
+		filesAt(path) shouldContainExactlyInAnyOrder listOf("config.json", "settings.lock")
 	}
 
-	test("saveConfig refuses to replace a read-only config file") {
+	test("a change does not replace a read-only config file") {
 		val path = Path.of(tmpDir.absolutePath, "readonly", "config.json")
 		val repo = repoAtPath(path)
-		repo.saveConfig(AppConfig(global = GlobalConfig())).shouldBeRight()
+		repo.store(AppConfig(global = GlobalConfig())).shouldBeRight()
 		val before = path.readText()
 		path.toFile().setReadOnly()
 
 		try {
-			val error = repo.saveConfig(
+			val error = repo.store(
 				AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512)),
 			).shouldBeLeft()
 
@@ -634,12 +672,15 @@ class FileConfigRepositoryTest : FunSpec({
 		}
 	}
 
-	test("saveConfig returns SaveFailed when the config directory cannot be created") {
-		val blocker = Path.of(tmpDir.absolutePath, "blocker")
-		blocker.writeText("a file where the config directory should be")
+	test("a save fails when the config directory has become a file while the change was made") {
+		val path = Path.of(tmpDir.absolutePath, "blocker", "config.json")
+		val unlocked = SettingsLock(Path.of(tmpDir.absolutePath, "lock-of-blocker", "settings.lock"))
+		val repo = FileConfigRepository(path, settingsLock = unlocked)
 
-		val error = repoAtPath(blocker.resolve("config.json")).saveConfig(AppConfig(global = GlobalConfig()))
-			.shouldBeLeft()
+		val error = repo.store(AppConfig(global = GlobalConfig())) {
+			path.parent.toFile().deleteRecursively()
+			path.parent.writeText("a file where the config directory should be")
+		}.shouldBeLeft()
 
 		error.shouldBeInstanceOf<ConfigurationError.SaveFailed>()
 		error.text shouldBe LocalizableText.of(MessageKey.CONFIG_SAVE_FAILED)
@@ -661,6 +702,157 @@ class FileConfigRepositoryTest : FunSpec({
 			.shouldBeInstanceOf<ConfigurationError.LoadFailed>().text shouldBe cannotBeRead(path)
 	}
 
+	test("of many changes that two repositories with locks of their own make to one file at once, none is lost") {
+		val path = Path.of(tmpDir.absolutePath, "two-programs", "config.json")
+		val programs = listOf(repoAtPath(path), repoAtPath(path))
+		val names = (1..40).map { "profile-$it" }
+
+		names.mapIndexed { i, name ->
+			async(Dispatchers.Default) {
+				programs[i % programs.size].changeConfig {
+					it.copy(profiles = it.profiles + (name to ProfileConfig(name = name))).right()
+				}
+			}
+		}.awaitAll().forEach { it.shouldBeRight() }
+
+		repoAtPath(path).loadConfig().shouldBeRight().profiles.keys shouldContainExactlyInAnyOrder names
+	}
+
+	test("a change gives back what it saved, and one that returns an error saves nothing and keeps no lock") {
+		val path = Path.of(tmpDir.absolutePath, "refused-change", "config.json")
+		val repo = repoAtPath(path)
+		val job = RenewalJob(name = "job", globs = listOf("/docs/*.pdf"))
+		val saved = repo.changeConfig { it.copy(renewalJobs = mapOf("job" to job)).right() }
+		saved.shouldBeRight() shouldBe repoAtPath(path).loadConfig().shouldBeRight()
+		val before = path.readText()
+		val refusal = ConfigurationError.profileNotFound("work")
+
+		repo.changeConfig { refusal.left() }.shouldBeLeft() shouldBe refusal
+
+		path.readText() shouldBe before
+		repoAtPath(path).setActiveProfile(null).shouldBeRight()
+	}
+
+	test("a change that throws saves nothing and keeps no lock") {
+		val path = Path.of(tmpDir.absolutePath, "throwing-change", "config.json")
+		val repo = repoAtPath(path)
+		repo.loadConfig().shouldBeRight()
+		val before = path.readText()
+
+		shouldThrow<IllegalArgumentException> {
+			repo.changeConfig { throw IllegalArgumentException("a fault in the change") }
+		}
+
+		path.readText() shouldBe before
+		repo.setActiveProfile(null).shouldBeRight()
+		repoAtPath(path).setActiveProfile(null).shouldBeRight()
+	}
+
+	test("a change made inside a change fails at once, as it would wait for itself, and saves nothing") {
+		val path = Path.of(tmpDir.absolutePath, "nested-change", "config.json")
+		val repo = repoAtPath(path)
+		repo.loadConfig().shouldBeRight()
+		val before = path.readText()
+		val work = AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")))
+
+		withTimeout(5.seconds) {
+			shouldThrow<IllegalStateException> {
+				repo.changeConfig { repo.store(work) }
+			}.message shouldContain "within a change of the settings"
+			shouldThrow<IllegalStateException> {
+				repo.changeConfig { config -> repo.setActiveProfile(null).map { config } }
+			}
+		}
+
+		path.readText() shouldBe before
+		repo.store(work).shouldBeRight()
+	}
+
+	test("a change can read the configuration while it is made") {
+		val repo = repoAt("reading-change")
+		val work = AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")))
+		repo.store(work).shouldBeRight()
+
+		withTimeout(5.seconds) {
+			repo.changeConfig { given ->
+				repo.loadConfig().shouldBeRight() shouldBe given
+				repo.getCurrentConfig() shouldBe given
+				given.right()
+			}.shouldBeRight() shouldBe work
+		}
+	}
+
+	test("a change fails, naming the lock file, while another program keeps the settings locked, and works after") {
+		val path = Path.of(tmpDir.absolutePath, "busy", "config.json")
+		val lockFile = path.resolveSibling("settings.lock")
+		repoAtPath(path).loadConfig().shouldBeRight()
+		val before = path.readText()
+		val repo = FileConfigRepository(
+			path,
+			settingsLock = SettingsLock(InterProcessLock(lockFile, "settings", attempts = 2)),
+		)
+		val busy = ConfigurationError.busy(lockFile.toAbsolutePath().toString())
+		val work = AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")))
+
+		InterProcessLock(lockFile, "settings").tryAcquire().shouldNotBeNull().use {
+			repo.store(work).shouldBeLeft() shouldBe busy
+			repo.setActiveProfile(null).shouldBeLeft() shouldBe busy
+			repo.loadConfig().shouldBeRight() shouldBe AppConfig()
+			repo.getCurrentConfig() shouldBe AppConfig()
+			path.readText() shouldBe before
+		}
+
+		repo.store(work).shouldBeRight()
+		repoAtPath(path).loadConfig().shouldBeRight() shouldBe work
+	}
+
+	test("a read creates no lock file, and a change creates it beside the config file") {
+		val path = Path.of(tmpDir.absolutePath, "lock-file", "config.json")
+		val repo = repoAtPath(path)
+
+		repo.loadConfig().shouldBeRight()
+		repo.getCurrentConfig()
+		filesAt(path) shouldContainExactly listOf("config.json")
+
+		repo.setActiveProfile(null).shouldBeRight()
+		filesAt(path) shouldContainExactlyInAnyOrder listOf("config.json", "settings.lock")
+	}
+
+	test("the config file in a folder nobody may write to can still be read").config(
+		enabledIf = {
+			!System.getProperty("os.name").lowercase().contains("win") && System.getProperty("user.name") != "root"
+		},
+	) {
+		val path = Path.of(tmpDir.absolutePath, "folder-read-only", "config.json")
+		val stored = AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")))
+		repoAtPath(path).store(stored).shouldBeRight()
+		path.resolveSibling("settings.lock").deleteIfExists()
+		path.parent.toFile().setWritable(false)
+
+		try {
+			repoAtPath(path).loadConfig().shouldBeRight() shouldBe stored
+			repoAtPath(path).getCurrentConfig() shouldBe stored
+			repoAtPath(path).store(AppConfig()).shouldBeLeft().shouldBeInstanceOf<ConfigurationError.SaveFailed>()
+		} finally {
+			path.parent.toFile().setWritable(true)
+		}
+		filesAt(path) shouldContainExactly listOf("config.json")
+	}
+
+	test("setActiveProfile refuses a profile the file does not hold, as when another program has just removed it") {
+		val path = Path.of(tmpDir.absolutePath, "active-gone", "config.json")
+		val repo = repoAtPath(path)
+		repo.store(AppConfig(activeProfile = "work", profiles = mapOf("work" to ProfileConfig(name = "work"))))
+			.shouldBeRight()
+		val before = path.readText()
+
+		repo.setActiveProfile("gone").shouldBeLeft() shouldBe ConfigurationError.profileNotFound("gone")
+		path.readText() shouldBe before
+
+		repo.setActiveProfile(null).shouldBeRight()
+		repo.loadConfig().shouldBeRight().activeProfile shouldBe null
+	}
+
 	test("the file access runs on the dispatcher the repository was given") {
 		val dispatches = AtomicInteger(0)
 		val io = object : CoroutineDispatcher() {
@@ -673,7 +865,7 @@ class FileConfigRepositoryTest : FunSpec({
 
 		repo.loadConfig().shouldBeRight()
 		val afterLoad = dispatches.get()
-		repo.saveConfig(AppConfig(global = GlobalConfig())).shouldBeRight()
+		repo.store(AppConfig(global = GlobalConfig())).shouldBeRight()
 		val afterSave = dispatches.get()
 		repo.getCurrentConfig()
 		val afterRead = dispatches.get()
@@ -689,18 +881,18 @@ class FileConfigRepositoryTest : FunSpec({
 		posixZipFileSystem(tmpDir.toPath().resolve("posix.zip")).use { fs ->
 			val path = fs.getPath("/omnisign/config.json")
 
-			repoAtPath(path).saveConfig(AppConfig(global = GlobalConfig())).shouldBeRight()
+			repoAtPath(path).store(AppConfig(global = GlobalConfig())).shouldBeRight()
 
 			path.getPosixFilePermissions() shouldBe
 				setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
 		}
 	}
 
-	test("saveConfig sets POSIX owner-only permissions on non-Windows").config(
+	test("a change sets POSIX owner-only permissions on non-Windows").config(
 		enabledIf = { !System.getProperty("os.name").lowercase().contains("win") },
 	) {
 		val repo = repoAt("posix-perms")
-		repo.saveConfig(AppConfig(global = GlobalConfig())).shouldBeRight()
+		repo.store(AppConfig(global = GlobalConfig())).shouldBeRight()
 
 		val path = Path.of(tmpDir.absolutePath, "posix-perms", "config.json")
 		val perms = path.getPosixFilePermissions()

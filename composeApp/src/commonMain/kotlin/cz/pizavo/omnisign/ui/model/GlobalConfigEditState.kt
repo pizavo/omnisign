@@ -419,9 +419,132 @@ data class GlobalConfigEditState(
 				stalenessThresholdDays == other.stalenessThresholdDays &&
 				useNativeTitleBar == other.useNativeTitleBar
 
+	/** The fields of the timestamp server section, as the profile editor has them too. */
+	private val timestampServerFields: TimestampServerFields
+		get() = TimestampServerFields(
+			enabled = timestampEnabled,
+			url = timestampUrl,
+			username = timestampUsername,
+			password = timestampPassword,
+			loaded = loadedTimestampServer,
+			timeout = timestampTimeout,
+			hashAlgorithm = timestampHashAlgorithm,
+		)
+
+	/**
+	 * This form as it is to be saved over [stored], the form that the configuration as it is stored by then would
+	 * show: with every setting the user changed since the form was [loaded] as it is here, and every other one as it
+	 * is stored, so that what the CLI or an import changed while the dialog was open stays.
+	 *
+	 * Of the disabled algorithms only those the user added or removed count as changed ([setToSave]), and of the
+	 * trusted lists, the PKCS#11 libraries and the renewal jobs those with the names the user added, changed or
+	 * removed ([namedToSave]). Fields that make sense only together are one setting: the two timestamp checkboxes,
+	 * the validation policy and its file, the hour and the minute of the daily run, the timestamp server with its
+	 * login ([TimestampServerFields.putOnto]) and the proxy with its own ([ProxyEditState.putOnto]). The levels and
+	 * dates for expired algorithms are the stored ones, over which [savedAlgorithmConstraints] puts what the user
+	 * asked for.
+	 *
+	 * What no configuration holds stays as it is in this form: the staged certificates, the request to switch the OS
+	 * scheduler job on, the title bar, and whether passwords are stored ([hasStoredPassword]), which has to be asked
+	 * again when the timestamp server is now another one than the form was loaded with.
+	 *
+	 * @param stored The form of the configuration as it is stored when this form is saved.
+	 * @param loaded This form as it was loaded, or as its last save left it.
+	 */
+	fun putOnto(stored: GlobalConfigEditState, loaded: GlobalConfigEditState): GlobalConfigEditState {
+		/** The value to save of one [setting], or of several that are one setting together. */
+		fun <T> value(setting: (GlobalConfigEditState) -> T): T =
+			valueToSave(setting(this), setting(loaded), setting(stored))
+
+		val (signatureTimestamp, archivalTimestamp) = value { it.addSignatureTimestamp to it.addArchivalTimestamp }
+		val (policyType, policyPath) = value { it.validationPolicyType to it.customPolicyPath }
+		val (hour, minute) = value { it.schedulerHour to it.schedulerMinute }
+		val server = timestampServerFields.putOnto(stored.timestampServerFields, loaded.timestampServerFields)
+		return copy(
+			defaultHashAlgorithm = value { it.defaultHashAlgorithm },
+			defaultEncryptionAlgorithm = value { it.defaultEncryptionAlgorithm },
+			addSignatureTimestamp = signatureTimestamp,
+			addArchivalTimestamp = archivalTimestamp,
+			disabledHashAlgorithms =
+				setToSave(disabledHashAlgorithms, loaded.disabledHashAlgorithms, stored.disabledHashAlgorithms),
+			disabledEncryptionAlgorithms = setToSave(
+				disabledEncryptionAlgorithms,
+				loaded.disabledEncryptionAlgorithms,
+				stored.disabledEncryptionAlgorithms,
+			),
+			timestampEnabled = server.enabled,
+			timestampUrl = server.url,
+			timestampUsername = server.username,
+			timestampPassword = server.password,
+			loadedTimestampServer = server.loaded,
+			timestampTimeout = server.timeout,
+			timestampHashAlgorithm = server.hashAlgorithm,
+			ocspTimeout = value { it.ocspTimeout },
+			crlTimeout = value { it.crlTimeout },
+			proxy = proxy.putOnto(stored.proxy, loaded.proxy),
+			validationPolicyType = policyType,
+			customPolicyPath = policyPath,
+			checkRevocation = value { it.checkRevocation },
+			allowExpiredCertificate = value { it.allowExpiredCertificate },
+			useEuLotl = value { it.useEuLotl },
+			alertIfNotEuLotl = value { it.alertIfNotEuLotl },
+			algorithmConstraints = stored.algorithmConstraints,
+			customTrustedLists = namedToSave(
+				customTrustedLists, loaded.customTrustedLists, stored.customTrustedLists,
+			) { it.name },
+			customPkcs11Libraries = namedToSave(
+				customPkcs11Libraries, loaded.customPkcs11Libraries, stored.customPkcs11Libraries,
+			) { it.name },
+			pkcs11ProbeTimeout = value { it.pkcs11ProbeTimeout },
+			trustedListRefreshInterval = value { it.trustedListRefreshInterval },
+			renewalJobs = namedToSave(renewalJobs, loaded.renewalJobs, stored.renewalJobs) { it.name },
+			availableProfiles = stored.availableProfiles,
+			activeProfile = stored.activeProfile,
+			schedulerCliPath = value { it.schedulerCliPath },
+			schedulerHour = hour,
+			schedulerMinute = minute,
+			schedulerLogFile = value { it.schedulerLogFile },
+			stalenessNotificationEnabled = value { it.stalenessNotificationEnabled },
+			stalenessThresholdDays = value { it.stalenessThresholdDays },
+		)
+	}
+
+	/**
+	 * Apply every setting of this form to [app], the whole stored configuration: the global ones
+	 * ([appliedTo]), the renewal jobs, each under its name, and the settings of the OS scheduler, with
+	 * [effectiveSchedulerExecutablePath] as the program it starts. A form that was open while [app] could change
+	 * goes through [putOnto] first.
+	 */
+	fun appliedTo(app: AppConfig): AppConfig = app.copy(
+		global = appliedTo(app.global),
+		renewalJobs = renewalJobs.associateBy { it.name },
+		schedulerConfig = SchedulerConfig(
+			cliExecutablePath = effectiveSchedulerExecutablePath,
+			runAtHour = savedRunHour,
+			runAtMinute = savedRunMinute,
+			logFilePath = savedSchedulerLogFile,
+			stalenessNotificationEnabled = stalenessNotificationEnabled,
+			stalenessThresholdDays = stalenessThresholdDays.toIntOrNull()?.coerceAtLeast(1)
+				?: SCHEDULER_DEFAULTS.stalenessThresholdDays,
+		),
+	)
+
+	/** The hour the daily job runs at, as a save writes it. */
+	val savedRunHour: Int
+		get() = schedulerHour.toIntOrNull()?.coerceIn(0, 23) ?: SCHEDULER_DEFAULTS.runAtHour
+
+	/** The minute the daily job runs at, as a save writes it. */
+	val savedRunMinute: Int
+		get() = schedulerMinute.toIntOrNull()?.coerceIn(0, 59) ?: SCHEDULER_DEFAULTS.runAtMinute
+
+	/** The log file of the daily job, as a save writes it, or `null` for none. */
+	val savedSchedulerLogFile: String?
+		get() = schedulerLogFile.trim().ifBlank { null }
+
 	/**
 	 * Apply the settings this dialog edits to [base], the global configuration as it is saved,
-	 * and return the result.
+	 * and return the result. Every field of the form is written, so a form that was open while [base]
+	 * could change goes through [putOnto] first.
 	 *
 	 * Everything the dialog does not edit is kept from [base], so a save does not erase what the
 	 * CLI or an import set there: the trusted certificate references, and the algorithm expiration
@@ -431,9 +554,8 @@ data class GlobalConfigEditState(
 	 * A default signature level the two timestamp checkboxes cannot express, B-T, is kept the same
 	 * way: it shows as the signature timestamp ticked, as B-LT does, and is kept unless the boxes are
 	 * changed. The timestamp server is [savedTimestampServer], whose credential key comes from the form
-	 * and [loadedTimestampServer] rather than from [base], since [hasStoredPassword] was checked against
-	 * the key loaded, so a key the CLI saved while the dialog was open cannot pair the form's username
-	 * with a password stored for another.
+	 * and [loadedTimestampServer] rather than from [base], so that a key the CLI saved while the dialog was open
+	 * cannot pair a username from the form with a password stored for another.
 	 *
 	 * The proxy is [ProxyEditState.saved], whose credential key comes from the form in the same way.
 	 *

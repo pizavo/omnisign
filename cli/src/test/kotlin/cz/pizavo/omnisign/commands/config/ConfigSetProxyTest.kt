@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.commands.config
 
 import arrow.core.left
 import arrow.core.right
+import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.testing.CliktCommandTestResult
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
@@ -17,6 +18,7 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.domain.usecase.SetGlobalConfigUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.koin.KoinExtension
@@ -41,7 +43,7 @@ import org.koin.dsl.module
  * never in the configuration, the stored password kept while the proxy and the username stay the
  * same and left behind, with a warning, when either changes, the password asked for before the
  * timestamp server's is stored, and the options they refuse, with nothing saved, nothing stored and
- * no password asked for.
+ * no password asked for. The options go onto the proxy as it is stored when they are saved.
  */
 class ConfigSetProxyTest : FunSpec({
 
@@ -88,9 +90,14 @@ class ConfigSetProxyTest : FunSpec({
 
 	/**
 	 * Run `config set` with [args] against a global configuration whose proxy is [base], and return the
-	 * result with the global configuration the command would save, or `null` when it saved none.
+	 * result with the global configuration the command would save, or `null` when it saved none. By the time of the
+	 * save, another program has made the proxy [meanwhile].
 	 */
-	fun configSet(vararg args: String, base: HttpProxyConfig? = null): Pair<CliktCommandTestResult, GlobalConfig?> {
+	fun configSet(
+		vararg args: String,
+		base: HttpProxyConfig? = null,
+		meanwhile: HttpProxyConfig? = base,
+	): Pair<CliktCommandTestResult, GlobalConfig?> {
 		val global = GlobalConfig(proxy = base)
 		val update = slot<GlobalConfig.() -> GlobalConfig>()
 		coEvery { configRepository.getCurrentConfig() } returns AppConfig(global = global)
@@ -98,7 +105,7 @@ class ConfigSetProxyTest : FunSpec({
 
 		val result = Omnisign().test(listOf("config", "set", *args))
 
-		return result to if (update.isCaptured) update.captured(global) else null
+		return result to if (update.isCaptured) update.captured(GlobalConfig(proxy = meanwhile)) else null
 	}
 
 	/** Check that [result] refused the options with [reason], saving nothing and storing no password. */
@@ -132,6 +139,40 @@ class ConfigSetProxyTest : FunSpec({
 		}
 		result.output shouldNotContain "s3cret"
 		result.stderr shouldNotContain "s3cret"
+	}
+
+	test("puts the options onto the proxy as another program has changed it by the time of the save") {
+		val other = HttpProxyConfig(
+			host = "other.example", port = 8080, username = "bob", credentialKey = "bob@other.example:8080",
+		)
+
+		configSet("--proxy-bypass", "ocsp.example", base = stored, meanwhile = other).second?.proxy shouldBe
+			other.copy(bypassHosts = listOf("ocsp.example"))
+		configSet("-H", "SHA512", base = stored, meanwhile = other).second?.proxy shouldBe other
+		configSet("-H", "SHA512", base = stored, meanwhile = null).second?.proxy shouldBe null
+		configSet("--clear-proxy", base = stored, meanwhile = other).second?.proxy shouldBe null
+	}
+
+	test("names no password for the proxy another program has chosen since the password was stored for the old one") {
+		val other = HttpProxyConfig(
+			host = "other.example", port = 8080, username = "alice", credentialKey = "alice@other.example:8080",
+		)
+
+		val (result, saved) = configSet("--proxy-password", "s3cret", base = stored, meanwhile = other)
+
+		result.statusCode shouldBe 0
+		verify {
+			credentialStore.setPassword(
+				HttpProxyConfig.CREDENTIAL_SERVICE, "alice@proxy.example:3128", "s3cret".sensitive()
+			)
+		}
+		saved?.proxy shouldBe other
+	}
+
+	test("refuses the options when another program has removed the proxy they change") {
+		shouldThrow<ProgramResult> {
+			configSet("--proxy-bypass", "ocsp.example", base = stored, meanwhile = null)
+		}.statusCode shouldBe 1
 	}
 
 	test("asks for the password with hidden input when it is given as -") {

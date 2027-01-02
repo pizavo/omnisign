@@ -24,6 +24,8 @@ import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.port.ConfigSerializerRegistry
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
+import cz.pizavo.omnisign.domain.repository.InMemoryConfigRepository
+import cz.pizavo.omnisign.domain.repository.savingConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
@@ -105,21 +107,7 @@ class ConfigArchiveUseCaseTest : FunSpec({
 		listOf(JsonConfigSerializer(), XmlConfigSerializer(), YamlConfigSerializer()),
 	)
 
-	fun inMemoryRepo(initial: AppConfig): ConfigRepository = object : ConfigRepository {
-		private var current = initial
-		override suspend fun loadConfig(): OperationResult<AppConfig> = current.right()
-		override suspend fun saveConfig(config: AppConfig): OperationResult<Unit> {
-			current = config
-			return Unit.right()
-		}
-
-		override suspend fun getCurrentConfig(): AppConfig = current
-
-		override suspend fun setActiveProfile(name: String?): OperationResult<Unit> {
-			current = current.copy(activeProfile = name)
-			return Unit.right()
-		}
-	}
+	fun inMemoryRepo(initial: AppConfig): ConfigRepository = InMemoryConfigRepository(initial)
 
 	val root = tempdir().toPath()
 
@@ -280,7 +268,7 @@ class ConfigArchiveUseCaseTest : FunSpec({
 			{ it.exportProfile("p1", ConfigFormat.JSON) },
 		)
 		for ((export, readsNeeded) in exports.zip(listOf(2, 1, 2))) for (readsThatWork in 0 until readsNeeded) {
-			val repository: ConfigRepository = mockk {
+			val repository: ConfigRepository = savingConfigRepository {
 				coEvery { loadConfig() } returnsMany List(readsThatWork) { config } + listOf(unreadable.left())
 				coEvery { getCurrentConfig() } returns AppConfig()
 			}
@@ -909,9 +897,7 @@ class ConfigArchiveUseCaseTest : FunSpec({
 		val global = source.exportGlobal(ConfigFormat.JSON).shouldBeRight()
 		val profile = source.exportProfile("p1", ConfigFormat.JSON).shouldBeRight()
 		val failure = ConfigurationError.saveFailed(details = "disk full")
-		val failingRepo = object : ConfigRepository by inMemoryRepo(withP1) {
-			override suspend fun saveConfig(config: AppConfig): OperationResult<Unit> = failure.left()
-		}
+		val failingRepo = InMemoryConfigRepository(withP1).apply { saveFailure = failure }
 
 		/**
 		 * Run [import] with a configuration that cannot be saved over a store that holds a certificate in the

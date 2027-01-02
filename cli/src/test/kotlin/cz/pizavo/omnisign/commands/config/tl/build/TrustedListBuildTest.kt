@@ -173,7 +173,7 @@ class TrustedListBuildTest : FunSpec({
 			"It was being written in place, so what is there now may be incomplete.",
 		)
 		coVerify(exactly = 0) { manageTl.addTrustedList(any(), any()) }
-		coVerify(exactly = 0) { manageTl.upsertDraft(any()) }
+		coVerify(exactly = 0) { manageTl.keepStatusStarts(any()) }
 	}
 
 	test("compile reports a list it compiled but could not register, and exits non-zero") {
@@ -305,7 +305,7 @@ class TrustedListBuildTest : FunSpec({
 	test("compile keeps the draft as the compiler returns it, with the start the list states for a status") {
 		coEvery { manageTl.getDraft("internal") } returns draftWith(service).right()
 		every { compiler.compileTo(draftWith(service), any()) } returns dated
-		coEvery { manageTl.upsertDraft(any()) } returns Unit.right()
+		coEvery { manageTl.keepStatusStarts(any()) } returns Unit.right()
 
 		val result = Omnisign().test(
 			listOf("config", "tl", "build", "compile", "internal", "--out", File(tmpDir, "dated.xml").absolutePath),
@@ -313,7 +313,7 @@ class TrustedListBuildTest : FunSpec({
 
 		result.statusCode shouldBe 0
 		result.stderr shouldBe ""
-		coVerify(exactly = 1) { manageTl.upsertDraft(dated) }
+		coVerify(exactly = 1) { manageTl.keepStatusStarts(dated) }
 	}
 
 	test("compile saves nothing for a draft whose services all have a start, nor for one that does not compile") {
@@ -325,13 +325,13 @@ class TrustedListBuildTest : FunSpec({
 		Omnisign().test(listOf("config", "tl", "build", "compile", "internal") + output).statusCode shouldBe 0
 		Omnisign().test(listOf("config", "tl", "build", "compile", "internal") + output).statusCode shouldBe 1
 
-		coVerify(exactly = 0) { manageTl.upsertDraft(any()) }
+		coVerify(exactly = 0) { manageTl.keepStatusStarts(any()) }
 	}
 
 	test("compile says, also with --quiet, that it could not keep the start and what to do, and the list stands") {
 		coEvery { manageTl.getDraft("internal") } returns draftWith(service).right()
 		every { compiler.compileTo(any(), any()) } returns dated
-		coEvery { manageTl.upsertDraft(any()) } returns ConfigurationError.saveFailed(details = "disk full").left()
+		coEvery { manageTl.keepStatusStarts(any()) } returns ConfigurationError.saveFailed(details = "disk full").left()
 
 		val result = Omnisign().test(
 			listOf(
@@ -403,14 +403,30 @@ class TrustedListBuildTest : FunSpec({
 		result.stderr shouldContain "Draft 'internal' exists already, so nothing was changed"
 		result.stderr shouldContain "config tl build delete internal"
 		result.stdout shouldNotContain "Scheme information"
-		coVerify(exactly = 0) { manageTl.upsertDraft(any()) }
+		coVerify(exactly = 0) { manageTl.createDraft(any()) }
+		coVerify(exactly = 0) { manageTl.upsertTsp(any(), any()) }
+		coVerify(exactly = 0) { manageTl.deleteDraft(any()) }
+	}
+
+	test("create leaves alone a draft of its name that another program created while it asked for the scheme") {
+		coEvery { manageTl.createDraft(any()) } returns false.right()
+
+		val result = Omnisign().test(
+			listOf("config", "tl", "build", "create", "internal"),
+			stdin = (schemeAnswers + providerAnswers).joinToString("\n", postfix = "\n"),
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "Draft 'internal' exists already, so nothing was changed"
+		result.stdout shouldNotContain "Trust Service Providers"
+		coVerify(exactly = 1) { manageTl.createDraft(any()) }
 		coVerify(exactly = 0) { manageTl.upsertTsp(any(), any()) }
 		coVerify(exactly = 0) { manageTl.deleteDraft(any()) }
 	}
 
 	test("create asks nothing and saves nothing when the configuration that may hold such a draft cannot be read") {
 		coEvery { manageTl.getDraft("internal") } returns ConfigurationError.unreadable("/cfg/config.json").left()
-		coEvery { manageTl.upsertDraft(any()) } returns Unit.right()
+		coEvery { manageTl.createDraft(any()) } returns true.right()
 
 		val result = Omnisign().test(
 			listOf("config", "tl", "build", "create", "internal"),
@@ -420,11 +436,11 @@ class TrustedListBuildTest : FunSpec({
 		result.statusCode shouldBe 1
 		result.stderr shouldContain "The configuration file /cfg/config.json cannot be read"
 		result.stdout shouldNotContain "Scheme information"
-		coVerify(exactly = 0) { manageTl.upsertDraft(any()) }
+		coVerify(exactly = 0) { manageTl.createDraft(any()) }
 	}
 
 	test("create stops when the draft cannot be saved, and exits non-zero") {
-		coEvery { manageTl.upsertDraft(any()) } returns ConfigurationError.saveFailed(details = "disk full").left()
+		coEvery { manageTl.createDraft(any()) } returns ConfigurationError.saveFailed(details = "disk full").left()
 
 		val result = Omnisign().test(
 			listOf("config", "tl", "build", "create", "internal"),
@@ -439,7 +455,7 @@ class TrustedListBuildTest : FunSpec({
 
 	test("create asks for the territory again until it is two letters, and stores it in upper case") {
 		val savedDraft = slot<CustomTrustedListDraft>()
-		coEvery { manageTl.upsertDraft(capture(savedDraft)) } returns
+		coEvery { manageTl.createDraft(capture(savedDraft)) } returns
 			ConfigurationError.saveFailed(details = "stop here").left()
 		val answers = listOf("Slovakia", "S", " sk ") + schemeAnswers.drop(1).toMutableList().apply { set(5, "") }
 
@@ -455,7 +471,7 @@ class TrustedListBuildTest : FunSpec({
 	}
 
 	test("create stops at a provider it cannot save, and exits non-zero") {
-		coEvery { manageTl.upsertDraft(any()) } returns Unit.right()
+		coEvery { manageTl.createDraft(any()) } returns true.right()
 		coEvery { manageTl.upsertTsp("internal", any()) } returns
 			ConfigurationError.saveFailed(details = "disk full").left()
 
@@ -472,7 +488,7 @@ class TrustedListBuildTest : FunSpec({
 	test("create saves the scheme, a provider and its service from complete answers, then stops if not compiling") {
 		val savedDraft = slot<CustomTrustedListDraft>()
 		val savedTsp = slot<TrustServiceProviderDraft>()
-		coEvery { manageTl.upsertDraft(capture(savedDraft)) } returns Unit.right()
+		coEvery { manageTl.createDraft(capture(savedDraft)) } returns true.right()
 		coEvery { manageTl.upsertTsp("internal", capture(savedTsp)) } returns Unit.right()
 		coEvery { manageTl.getDraft("internal") } returns
 			ConfigurationError.draftNotFound("internal").left() andThen draft.right()
@@ -524,7 +540,7 @@ class TrustedListBuildTest : FunSpec({
 	test("create takes a certificate path and an output path pasted in quotes without the quotes") {
 		val savedTsp = slot<TrustServiceProviderDraft>()
 		val written = slot<Path>()
-		coEvery { manageTl.upsertDraft(any()) } returns Unit.right()
+		coEvery { manageTl.createDraft(any()) } returns true.right()
 		coEvery { manageTl.upsertTsp("internal", capture(savedTsp)) } returns Unit.right()
 		coEvery { manageTl.getDraft("internal") } returns
 			ConfigurationError.draftNotFound("internal").left() andThen draft.right()
@@ -549,7 +565,8 @@ class TrustedListBuildTest : FunSpec({
 
 	test("create keeps in the draft the start it stated for a service's status, as compile does") {
 		val kept = mutableListOf<CustomTrustedListDraft>()
-		coEvery { manageTl.upsertDraft(capture(kept)) } returns Unit.right()
+		coEvery { manageTl.createDraft(any()) } returns true.right()
+		coEvery { manageTl.keepStatusStarts(capture(kept)) } returns Unit.right()
 		coEvery { manageTl.upsertTsp("internal", any()) } returns Unit.right()
 		coEvery { manageTl.getDraft("internal") } returns
 			ConfigurationError.draftNotFound("internal").left() andThen draftWith(service).right()
@@ -569,7 +586,7 @@ class TrustedListBuildTest : FunSpec({
 	}
 
 	test("create says, as compile does, that the list it registered is unsigned and how to have it verified") {
-		coEvery { manageTl.upsertDraft(any()) } returns Unit.right()
+		coEvery { manageTl.createDraft(any()) } returns true.right()
 		coEvery { manageTl.upsertTsp("internal", any()) } returns Unit.right()
 		coEvery { manageTl.getDraft("internal") } returns
 			ConfigurationError.draftNotFound("internal").left() andThen draft.right()
@@ -591,7 +608,7 @@ class TrustedListBuildTest : FunSpec({
 
 	test("create asks again for a certificate whose path names no file, or is no path at all") {
 		val savedTsp = slot<TrustServiceProviderDraft>()
-		coEvery { manageTl.upsertDraft(any()) } returns Unit.right()
+		coEvery { manageTl.createDraft(any()) } returns true.right()
 		coEvery { manageTl.upsertTsp("internal", capture(savedTsp)) } returns Unit.right()
 		val absent = File(tmpDir, "absent.pem").absolutePath
 		val certificateAnswers = listOf(absent, "bad${Char(0)}name.pem", tmpDir.absolutePath, certificate.absolutePath)
@@ -610,7 +627,7 @@ class TrustedListBuildTest : FunSpec({
 
 	test("create registers the list by the address compile gives it, and reports an output path that is none") {
 		val registered = slot<CustomTrustedListConfig>()
-		coEvery { manageTl.upsertDraft(any()) } returns Unit.right()
+		coEvery { manageTl.createDraft(any()) } returns true.right()
 		coEvery { manageTl.upsertTsp("internal", any()) } returns Unit.right()
 		val absent = ConfigurationError.draftNotFound("internal").left()
 		coEvery { manageTl.getDraft("internal") } returnsMany listOf(absent, draft.right(), absent, draft.right())
@@ -644,7 +661,7 @@ class TrustedListBuildTest : FunSpec({
 		result.statusCode shouldBe 1
 		result.stderr shouldContain "The input ended before the wizard finished, so no draft was saved."
 		result.stdout shouldNotContain "This field is required."
-		coVerify(exactly = 0) { manageTl.upsertDraft(any()) }
+		coVerify(exactly = 0) { manageTl.createDraft(any()) }
 	}
 
 	test("create stops at an optional question the input ends before, instead of skipping it") {
@@ -656,11 +673,11 @@ class TrustedListBuildTest : FunSpec({
 		result.statusCode shouldBe 1
 		result.stderr shouldContain "so no draft was saved"
 		result.stdout shouldNotContain "Postal code"
-		coVerify(exactly = 0) { manageTl.upsertDraft(any()) }
+		coVerify(exactly = 0) { manageTl.createDraft(any()) }
 	}
 
 	test("create keeps the saved draft when the input ends at the service type list, saving no provider") {
-		coEvery { manageTl.upsertDraft(any()) } returns Unit.right()
+		coEvery { manageTl.createDraft(any()) } returns true.right()
 
 		val result = Omnisign().test(
 			listOf("config", "tl", "build", "create", "internal"),
@@ -674,7 +691,7 @@ class TrustedListBuildTest : FunSpec({
 	}
 
 	test("create keeps the saved draft when the input ends at the certificate question, saving no provider") {
-		coEvery { manageTl.upsertDraft(any()) } returns Unit.right()
+		coEvery { manageTl.createDraft(any()) } returns true.right()
 
 		val result = Omnisign().test(
 			listOf("config", "tl", "build", "create", "internal"),
@@ -689,7 +706,7 @@ class TrustedListBuildTest : FunSpec({
 	}
 
 	test("create neither compiles nor registers the draft when the input ends at a yes/no question") {
-		coEvery { manageTl.upsertDraft(any()) } returns Unit.right()
+		coEvery { manageTl.createDraft(any()) } returns true.right()
 		coEvery { manageTl.upsertTsp("internal", any()) } returns Unit.right()
 		coEvery { manageTl.getDraft("internal") } returns
 			ConfigurationError.draftNotFound("internal").left() andThen draft.right()

@@ -129,7 +129,8 @@ val jvmRepositoryModule = module {
 	single { SecretFileReader() }
 	single { EnvironmentSecretReader(get()) }
 	
-	single<ConfigRepository> { FileConfigRepository() }
+	single { SettingsLock(FileConfigRepository.getDefaultLockPath()) }
+	single<ConfigRepository> { FileConfigRepository(settingsLock = get()) }
 	single<TrustStore> { FileTrustStore() }
 	singleOf(::TrustedListRefreshSignal)
 	single { ProxyLoginGuard() }

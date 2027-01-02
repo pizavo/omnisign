@@ -4,12 +4,15 @@ import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
+import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.repository.changesBySaving
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
+import cz.pizavo.omnisign.domain.repository.savingConfigRepository
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
@@ -28,10 +31,13 @@ import io.mockk.slot
  */
 class SetGlobalConfigUseCaseTest : FunSpec({
 
-	val configRepository: ConfigRepository = mockk()
+	val configRepository = savingConfigRepository()
 	val useCase = SetGlobalConfigUseCase(configRepository)
 
-	beforeTest { clearMocks(configRepository) }
+	beforeTest {
+		clearMocks(configRepository)
+		configRepository.changesBySaving()
+	}
 
 	val baseConfig = AppConfig(
 		global = GlobalConfig(
@@ -163,6 +169,36 @@ class SetGlobalConfigUseCaseTest : FunSpec({
 
 		coEvery { configRepository.loadConfig() } returns unreadable.left()
 		useCase.check { this }.shouldBeLeft() shouldBe unreadable
+
+		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
+	}
+
+	test("changeAll saves the whole configuration once and answers with it") {
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
+		coEvery { configRepository.saveConfig(any()) } returns Unit.right()
+		val changed = AppConfig(
+			global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512),
+			schedulerConfig = SchedulerConfig(runAtHour = 5),
+		)
+
+		useCase.changeAll { current ->
+			current shouldBe baseConfig
+			changed
+		}.shouldBeRight() shouldBe changed
+
+		coVerify(exactly = 1) { configRepository.saveConfig(changed) }
+	}
+
+	test("changeAll and checkAll refuse a configuration that disables its own default, and save nothing") {
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
+		val refused = { current: AppConfig ->
+			current.copy(global = current.global.copy(disabledHashAlgorithms = setOf(HashAlgorithm.SHA256)))
+		}
+
+		val refusal = ConfigurationError.cannotDisableDefaultHash(HashAlgorithm.SHA256.name)
+		useCase.changeAll(refused).shouldBeLeft() shouldBe refusal
+		useCase.checkAll(refused).shouldBeLeft() shouldBe refusal
+		useCase.checkAll { it.copy(activeProfile = "p1") }.shouldBeRight()
 
 		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
 	}

@@ -34,6 +34,7 @@ import cz.pizavo.omnisign.domain.usecase.GetConfigUseCase
 import cz.pizavo.omnisign.domain.usecase.ManageProfileUseCase
 import cz.pizavo.omnisign.domain.usecase.ValidateDocumentUseCase
 import cz.pizavo.omnisign.lumo.LumoTheme
+import cz.pizavo.omnisign.savingConfigRepository
 import cz.pizavo.omnisign.ui.platform.DocumentOpenController
 import cz.pizavo.omnisign.ui.platform.LocalAppDateFormat
 import cz.pizavo.omnisign.ui.platform.LocalAppLocale
@@ -88,7 +89,7 @@ class IslandLayoutTrustedListsTest : FunSpec({
 	 * Returns a configuration repository that keeps the configuration in [stored].
 	 */
 	fun repositoryOver(stored: MutableStateFlow<AppConfig>): ConfigRepository {
-		val repository = mockk<ConfigRepository>()
+		val repository = savingConfigRepository()
 		coEvery { repository.loadConfig() } answers { stored.value.right() }
 		coEvery { repository.getCurrentConfig() } answers { stored.value }
 		coEvery { repository.saveConfig(any()) } answers {

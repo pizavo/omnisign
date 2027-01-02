@@ -1,7 +1,5 @@
 package cz.pizavo.omnisign.domain.usecase
 
-import arrow.core.getOrElse
-import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
@@ -45,10 +43,10 @@ private val logger = KotlinLogging.logger {}
  * The credential store, which may wait for a keyring to be unlocked, is opened only when there is such a password to
  * move, and nothing is moved while it keeps passwords in memory only, as it then holds none from earlier runs. A
  * password the store cannot read, or will not take under its new key, stays where it is, still named, and the next
- * start tries again. The configuration is read again just before it is saved, and when that read fails
- * ([ConfigRepository.loadConfig]), nothing is saved; a timestamp server that changed meanwhile is left as it now is.
- * An entry it moved is deleted once the saved configuration no longer names its old key; one it did not move is never
- * deleted.
+ * start tries again. The keys are then renamed in one change of the configuration
+ * ([ConfigRepository.changeConfig]), which waits for no credential store; when the configuration cannot be read for
+ * it, nothing is saved, and a timestamp server that changed meanwhile is left as it now is. An entry it moved is
+ * deleted once the saved configuration no longer names its old key; one it did not move is never deleted.
  *
  * @property configRepository Reads the configuration and saves the changed keys.
  * @property credentialStore The credential store, resolved only when there is a password to move.
@@ -106,12 +104,13 @@ class MigrateTsaCredentialKeysUseCase(
 		}
 		if (changes.isEmpty()) return 0.right()
 
-		val fresh = configRepository.loadConfig().getOrElse { return it.left() }
-		val unchanged = timestampServers(fresh).toSet()
-		val applied = changes.filterKeys { it in unchanged }
-		if (applied.isEmpty()) return 0.right()
-		val updated = rekeyed(fresh, applied)
-		return configRepository.saveConfig(updated).map {
+		var applied = emptyMap<NamedServer, String?>()
+		return configRepository.changeConfig { stored ->
+			val unchanged = timestampServers(stored).toSet()
+			applied = changes.filterKeys { it in unchanged }
+			rekeyed(stored, applied).right()
+		}.map { updated ->
+			if (applied.isEmpty()) return@map 0
 			val stillNamed = timestampServers(updated).mapNotNullTo(HashSet()) { it.server.credentialKey }
 			moved.filterNot { it in stillNamed }.forEach {
 				store?.deletePassword(TimestampServerConfig.CREDENTIAL_SERVICE, it)

@@ -25,6 +25,7 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.usecase.GetConfigUseCase
 import cz.pizavo.omnisign.domain.usecase.SetGlobalConfigUseCase
 import cz.pizavo.omnisign.lumo.LumoTheme
+import cz.pizavo.omnisign.savingConfigRepository
 import cz.pizavo.omnisign.ui.platform.LocalAppDateFormat
 import cz.pizavo.omnisign.ui.platform.LocalAppLocale
 import cz.pizavo.omnisign.ui.platform.LocalDocumentSaver
@@ -51,7 +52,7 @@ class IslandLayoutAlgorithmExpiryTest : FunSpec({
 
 	test("the settings show the dates of the policy, and are locked again when they are opened again") {
 		val config = AppConfig(global = GlobalConfig())
-		val repository = mockk<ConfigRepository>()
+		val repository = savingConfigRepository()
 		coEvery { repository.loadConfig() } returns config.right()
 		coEvery { repository.getCurrentConfig() } returns config
 		val port = mockk<PolicyAlgorithmDatesPort>()

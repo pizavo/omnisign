@@ -1,7 +1,6 @@
 package cz.pizavo.omnisign.cli
 
-import arrow.core.getOrElse
-import arrow.core.left
+import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
@@ -13,10 +12,9 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
  * starts it sets the job up again for itself only when the program the configuration names is gone, so that it
  * leaves a job the CLI registered alone while the CLI is where it was.
  *
- * The values go into the configuration as [ConfigRepository.loadConfig] reads it now, and the scheduler's other
- * settings, such as the staleness warning's, are kept. A configuration that cannot be read is not saved at all:
- * [ConfigRepository.getCurrentConfig] would stand the defaults in for it in a process that has read nothing yet,
- * and saving those would replace every profile, renewal job and setting the file holds.
+ * The values go into the configuration that is stored now ([ConfigRepository.changeConfig]), and the scheduler's
+ * other settings, such as the staleness warning's, are kept. A configuration that cannot be read is not saved at
+ * all.
  *
  * @param cliExecutablePath The program the job starts, stored as [SchedulerConfig.cliExecutablePath].
  * @param runAtHour The hour of the day the job runs at.
@@ -30,9 +28,8 @@ suspend fun ConfigRepository.saveSchedulerRegistration(
 	runAtHour: Int,
 	runAtMinute: Int,
 	logFilePath: String?,
-): OperationResult<Unit> {
-	val current = loadConfig().getOrElse { return it.left() }
-	return saveConfig(
+): OperationResult<Unit> =
+	changeConfig { current ->
 		current.copy(
 			schedulerConfig = current.schedulerConfig.copy(
 				cliExecutablePath = cliExecutablePath,
@@ -40,6 +37,5 @@ suspend fun ConfigRepository.saveSchedulerRegistration(
 				runAtMinute = runAtMinute,
 				logFilePath = logFilePath,
 			),
-		),
-	)
-}
+		).right()
+	}.map { }

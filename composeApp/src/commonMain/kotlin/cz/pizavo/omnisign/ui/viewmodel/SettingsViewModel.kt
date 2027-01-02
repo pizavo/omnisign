@@ -7,9 +7,8 @@ import arrow.core.flatMap
 import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.ExpiringAlgorithm
-import cz.pizavo.omnisign.domain.model.config.GlobalConfig
-import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
@@ -27,7 +26,6 @@ import cz.pizavo.omnisign.domain.port.RenewalRunRecordStore
 import cz.pizavo.omnisign.domain.port.SchedulerPort
 import cz.pizavo.omnisign.domain.model.trust.TrustedListLoadProgress
 import cz.pizavo.omnisign.domain.port.TrustedListRefreshPort
-import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.domain.usecase.GetConfigUseCase
@@ -52,10 +50,10 @@ import kotlin.time.Instant
 /**
  * ViewModel managing the global configuration settings dialog state.
  *
- * Loads the current [GlobalConfig] via [GetConfigUseCase], exposes it as a
- * [GlobalConfigEditState] for two-way binding, and persists changes via
- * [SetGlobalConfigUseCase]. Renewal jobs are loaded from [cz.pizavo.omnisign.domain.model.config.AppConfig.renewalJobs]
- * and saved back via [ConfigRepository] alongside the global config.
+ * Loads the current [cz.pizavo.omnisign.domain.model.config.GlobalConfig], the renewal jobs and the
+ * scheduler settings via [GetConfigUseCase], exposes them as a [GlobalConfigEditState] for two-way
+ * binding, and persists what the user changed of them via [SetGlobalConfigUseCase], in a single change
+ * of the stored configuration.
  *
  * When a [SchedulerPort] is available, the OS-level renewal scheduler is
  * automatically installed or removed on save, and when a configuration archive is
@@ -65,8 +63,8 @@ import kotlin.time.Instant
  * [GlobalConfigEditState.schedulerSwitchOn].
  *
  * @param getConfigUseCase Use-case for reading the current application configuration.
- * @param setGlobalConfigUseCase Use-case for updating and persisting the global configuration.
- * @param configRepository Repository for persisting renewal jobs at the [cz.pizavo.omnisign.domain.model.config.AppConfig] level.
+ * @param setGlobalConfigUseCase Use-case for updating and persisting the global configuration, together with the
+ *   renewal jobs and the scheduler settings.
  * @param credentialStore Optional OS credential store for persisting TSA passwords.
  * @param schedulerPort Optional scheduler port for managing the OS-level daily renewal job.
  * @param autoDetectedExecutablePath Auto-detected absolute path of the running executable.
@@ -99,7 +97,6 @@ import kotlin.time.Instant
 class SettingsViewModel(
     private val getConfigUseCase: GetConfigUseCase,
     private val setGlobalConfigUseCase: SetGlobalConfigUseCase,
-    private val configRepository: ConfigRepository? = null,
     private val credentialStore: CredentialStore? = null,
     private val schedulerPort: SchedulerPort? = null,
     private val autoDetectedExecutablePath: String? = null,
@@ -260,8 +257,8 @@ class SettingsViewModel(
                     _state.update { it.copy(error = SettingsError.Domain(error.localizableText())) }
                 },
                 ifRight = { appConfig ->
-                    val hasStored = withContext(ioDispatcher) { hasStoredTsaPassword(appConfig.global) }
-                    val hasStoredProxy = withContext(ioDispatcher) { hasStoredProxyPassword(appConfig.global) }
+                    val hasStored = withContext(ioDispatcher) { hasStoredTsaPassword(appConfig.global.timestampServer) }
+                    val hasStoredProxy = withContext(ioDispatcher) { hasStoredProxyPassword(appConfig.global.proxy) }
                     val schedulerStatus = withContext(ioDispatcher) { schedulerStatus() }
                     val needsLingering = schedulerNeedsLingering(schedulerStatus)
                     val runRecord = withContext(ioDispatcher) {
@@ -380,7 +377,7 @@ class SettingsViewModel(
     }
 
     /**
-     * Persist the current edit state as the global configuration.
+     * Persist what the user changed in the edit state since it was loaded or last saved.
      *
      * Nothing happens while a save is already running, nor before [load] has read the configuration,
      * so that the blank form shown until then is never written. A field whose value is out of its
@@ -389,19 +386,18 @@ class SettingsViewModel(
      * memory only, as the configuration would then name a password that is gone once the application
      * closes.
      *
-     * Otherwise [SetGlobalConfigUseCase.check] is asked whether the settings can be saved, so that
+     * Otherwise [SetGlobalConfigUseCase.checkAll] is asked whether the settings can be saved, so that
      * settings that are refused, or a configuration that cannot be read, leave no password behind.
      * Then a newly entered TSA password and a proxy password are stored in the OS credential store,
      * both or neither where that is possible, as [storePasswords] tells, which can wait for the
-     * keyring to be unlocked. The configuration is then read again, so that what the CLI or another
-     * instance of the application saved while the dialog was open, that wait included, is kept: the
-     * [GlobalConfigEditState] is applied to the global configuration as it is saved through
-     * [SetGlobalConfigUseCase], keeping what the dialog does not show, and the renewal jobs and
-     * scheduler settings are saved after it. A password the store does not keep becomes the error and
-     * nothing is saved, so the configuration never names a password that is not there; a failed read,
-     * or a failed write of either part, becomes the error too, and the scheduler is then left as it
-     * was. A password stored before such a failure stays in the form, and the next save stores it
-     * again.
+     * keyring to be unlocked. The global settings, the renewal jobs and the scheduler settings are then
+     * saved in a single change of the configuration as it is stored by that time
+     * ([SetGlobalConfigUseCase.changeAll]). Only what the user changed goes into it
+     * ([GlobalConfigEditState.putOnto]), so what the CLI or another instance of the application saved
+     * while the dialog was open, that wait included, is kept. A password the store does not keep becomes
+     * the error and nothing is saved, so the configuration never names a password that is not there; a
+     * failed read or write becomes the error too, and the scheduler is then left as it was. A password
+     * stored before such a failure stays in the form, and the next save stores it again.
      *
      * When [load] runs again while the save runs, as when the dialog is opened again or an archive is
      * imported, the save still writes everything, the OS scheduler job and the staged certificate
@@ -415,7 +411,8 @@ class SettingsViewModel(
      */
     fun save(onSuccess: () -> Unit = {}) {
         val current = _state.value
-        if (current.saving || _initialState.value == null) return
+        val loadedForm = _initialState.value
+        if (current.saving || loadedForm == null) return
         val refusal = current.invalidFieldError
             ?: SettingsError.TsaPasswordNotKept.takeIf {
                 current.storesTimestampPassword && credentialStore?.isPersistent == false
@@ -430,35 +427,56 @@ class SettingsViewModel(
         _state.update { it.copy(saving = true, error = null) }
         val session = loadJob
         saveJob = viewModelScope.launch {
-            setGlobalConfigUseCase.check { current.appliedTo(this) }
+            var written = current
+            val change = { stored: AppConfig ->
+                written = current.putOnto(formOf(stored), loadedForm)
+                written.appliedTo(stored)
+            }
+            setGlobalConfigUseCase.checkAll(change)
                 .mapLeft { SettingsError.Domain(it.localizableText()) }
                 .flatMap { withContext(ioDispatcher) { storePasswords(current) } }
                 .flatMap {
-                    setGlobalConfigUseCase { current.appliedTo(this) }
-                        .flatMap { saveAppLevelConfig(current) }
+                    setGlobalConfigUseCase.changeAll(change)
                         .mapLeft { SettingsError.Domain(it.localizableText()) }
                 }
                 .fold(
                     ifLeft = { error -> updateStateWithin(session) { it.copy(saving = false, error = error) } },
-                    ifRight = { finishSave(current, session, onSuccess) },
+                    ifRight = { finishSave(current, written, session, onSuccess) },
                 )
         }
     }
 
     /**
-     * Finish a save of [saved], the edit state as it was when Save was clicked, once the
-     * configuration is written: sync the OS scheduler, apply the staged certificate changes, and
-     * make [saved] the new baseline, with a TSA password the credential store now keeps cleared from
-     * it and from the form, unless the form's password was changed meanwhile. Both take the timestamp
-     * server the save wrote as [GlobalConfigEditState.loadedTimestampServer], and whether the store
-     * holds a password under its key as [GlobalConfigEditState.hasStoredPassword], and the proxy
-     * fields take the proxy and its password the same way ([ProxyEditState.savedAs]). Edits made
-     * while the save ran stay in the form, unsaved, and keep the dialog open, so they are neither
-     * lost nor taken for saved. A scheduler job that could not be registered or removed is marked as
+     * The edit state that [config] shows, as it is stored now, without what has to be asked elsewhere:
+     * the credential store, the OS scheduler and the trust store.
+     */
+    private fun formOf(config: AppConfig): GlobalConfigEditState = GlobalConfigEditState.from(
+        config = config.global,
+        renewalJobs = config.renewalJobs,
+        availableProfiles = config.profiles.keys.sorted(),
+        activeProfile = config.activeProfile,
+        schedulerConfig = config.schedulerConfig,
+        schedulerAutoDetectedPath = autoDetectedExecutablePath,
+    )
+
+    /**
+     * Finish a save that was clicked while the edit state was [clicked], once [written], what it made of
+     * the stored configuration ([GlobalConfigEditState.putOnto]), is saved: sync the OS scheduler with it,
+     * so that the job follows what is stored also where another program changed it, apply the staged
+     * certificate changes, and make [written] the new baseline, with a TSA password the credential store
+     * now keeps cleared from it and from the form, unless the form's password was changed meanwhile. The
+     * form takes over what it shows otherwise than [written] does, unless that was edited while the save
+     * ran: such edits stay in the form, unsaved, and keep the dialog open, so they are neither lost nor
+     * taken for saved. Both take the timestamp server the save wrote as
+     * [GlobalConfigEditState.loadedTimestampServer], and whether the store holds a password under its key
+     * as [GlobalConfigEditState.hasStoredPassword], and the proxy fields take the proxy and its password
+     * the same way ([ProxyEditState.savedAs]). Certificate changes that fail stay staged in the form, with
+     * the rest saved all the same. A scheduler job that could not be registered or removed is marked as
      * [GlobalConfigEditState.schedulerInstallPending] in the form, also when the certificate changes
      * fail too, which keeps Save enabled to try again, unless the OS scheduler cannot register the
      * job at all, as on Linux without a systemd user instance. A changed choice of the title bar that
-     * cannot be saved stays unsaved in the form too, and is the error unless the scheduler gave one.
+     * cannot be saved stays unsaved in the form too, and is the error unless the scheduler or the
+     * certificates gave one.
      * Whether the job, once registered, stops running while the user is logged out is read again, as
      * [GlobalConfigEditState.schedulerNeedsLingering] tells. A request to switch the job on is done with
      * once the job is no longer switched off, and stays in the form, unsaved, while it still is. A
@@ -466,7 +484,13 @@ class SettingsViewModel(
      * settings the save left. When [session] has ended since, as [updateStateWithin] tells, the form,
      * its baseline and [onSuccess] are left alone, as [save] tells.
      */
-    private suspend fun finishSave(saved: GlobalConfigEditState, session: Job?, onSuccess: () -> Unit) {
+    private suspend fun finishSave(
+        clicked: GlobalConfigEditState,
+        written: GlobalConfigEditState,
+        session: Job?,
+        onSuccess: () -> Unit,
+    ) {
+        val saved = withContext(ioDispatcher) { withStoredPasswords(written, clicked) }
         val (schedulerError, schedulerStatus) = withContext(ioDispatcher) {
             val err = syncScheduler(saved)
             err to schedulerStatus()
@@ -476,7 +500,6 @@ class SettingsViewModel(
         val titleBarBefore = _initialState.value?.useNativeTitleBar ?: saved.useNativeTitleBar
         val titleBarSaved = !isLinuxDesktop || saveUseNativeTitleBar(saved.useNativeTitleBar) ||
             saved.useNativeTitleBar == titleBarBefore
-        val error = schedulerError ?: SettingsError.TitleBarNotSaved.takeUnless { titleBarSaved }
 
         val store = trustStore
         val certError = store?.let {
@@ -490,23 +513,12 @@ class SettingsViewModel(
             }
         }
         val schedulerInstallPending = schedulerError != null && schedulerAvailable()
-        if (certError != null) {
-            updateStateWithin(session) {
-                it.copy(
-                    saving = false,
-                    error = SettingsError.Domain(certError.localizableText()),
-                    schedulerStatus = schedulerStatus,
-                    schedulerSwitchOn = it.schedulerSwitchOn && stillSwitchedOff,
-                    schedulerInstallPending = schedulerInstallPending,
-                    schedulerNeedsLingering = needsLingering,
-                )
-            }
-            return
-        }
+        val error = certError?.let { SettingsError.Domain(it.localizableText()) }
+            ?: schedulerError
+            ?: SettingsError.TitleBarNotSaved.takeUnless { titleBarSaved }
 
-        val listedCerts = store?.let { withContext(ioDispatcher) { it.list(TrustScope.Global) } }
-        val newBaseline = listedCerts?.getOrNull().orEmpty()
-        val certsReadError = listedCerts?.leftOrNull()?.localizableText()
+        val listedCerts = store?.takeIf { certError == null }
+            ?.let { withContext(ioDispatcher) { it.list(TrustScope.Global) } }
         val passwordKept = credentialStore != null && saved.storesTimestampPassword
         val passwordStored = if (saved.storesTimestampPassword) passwordKept else saved.keepsStoredPassword
         val savedServer = saved.savedTimestampServer
@@ -521,30 +533,24 @@ class SettingsViewModel(
             hasStoredPassword = passwordStored,
             loadedTimestampServer = savedServer,
             proxy = saved.proxy.savedAs(saved.proxy, proxyPasswordKept),
-            trustedCertificates = newBaseline,
-            trustedCertsReadError = certsReadError,
             pendingTrustedCertAdds = emptyList(),
             pendingTrustedCertRemovals = emptySet(),
-            trustedCertAddError = null,
         ).withAlgorithmConstraintsSavedAs(saved)
             .let { if (passwordKept) it.copy(timestampPassword = Sensitive("")) else it }
         val stillOpen = updateStateWithin(session) { live ->
-            live.copy(
-                saving = false,
-                error = error,
-                schedulerStatus = schedulerStatus,
-                schedulerSwitchOn = live.schedulerSwitchOn && stillSwitchedOff,
-                schedulerInstallPending = schedulerInstallPending,
-                schedulerNeedsLingering = needsLingering,
-                hasStoredPassword = passwordStored,
-                loadedTimestampServer = savedServer,
-                proxy = live.proxy.savedAs(saved.proxy, proxyPasswordKept),
-                trustedCertificates = newBaseline,
-                trustedCertsReadError = certsReadError,
-                pendingTrustedCertAdds = live.pendingTrustedCertAdds - saved.pendingTrustedCertAdds.toSet(),
-                pendingTrustedCertRemovals = live.pendingTrustedCertRemovals - saved.pendingTrustedCertRemovals,
-                trustedCertAddError = null,
-            ).withAlgorithmConstraintsSavedAs(saved).let {
+            live.putOnto(stored = baseline, loaded = clicked).let {
+                it.copy(
+                    saving = false,
+                    error = error,
+                    schedulerStatus = schedulerStatus,
+                    schedulerSwitchOn = it.schedulerSwitchOn && stillSwitchedOff,
+                    schedulerInstallPending = schedulerInstallPending,
+                    schedulerNeedsLingering = needsLingering,
+                    hasStoredPassword = passwordStored,
+                    loadedTimestampServer = savedServer,
+                    proxy = it.proxy.savedAs(saved.proxy, proxyPasswordKept),
+                )
+            }.withAlgorithmConstraintsSavedAs(saved).let {
                 if (passwordKept && it.timestampUsername == saved.timestampUsername) {
                     it.copy(
                         timestampPassword = it.timestampPassword.takeUnless { password ->
@@ -554,12 +560,45 @@ class SettingsViewModel(
                 } else {
                     it
                 }
+            }.let {
+                if (certError != null) it else it.copy(
+                    trustedCertificates = listedCerts?.getOrNull().orEmpty(),
+                    trustedCertsReadError = listedCerts?.leftOrNull()?.localizableText(),
+                    pendingTrustedCertAdds = it.pendingTrustedCertAdds - saved.pendingTrustedCertAdds.toSet(),
+                    pendingTrustedCertRemovals = it.pendingTrustedCertRemovals - saved.pendingTrustedCertRemovals,
+                    trustedCertAddError = null,
+                )
             }
         }
         if (!stillOpen) return
         _initialState.value = baseline
-        if (schedulerError == null && _state.value.contentEquals(baseline)) onSuccess()
+        if (certError == null && schedulerError == null && _state.value.contentEquals(baseline)) onSuccess()
     }
+
+    /**
+     * [written], what a save of [clicked] wrote, with whether the credential store holds the passwords of its
+     * timestamp server and its proxy. The store, which can wait for the keyring to be unlocked, is asked only
+     * about one that another program put into the configuration meanwhile.
+     *
+     * Blocks while the keyring asks to be unlocked, so callers run it on [ioDispatcher].
+     */
+    private fun withStoredPasswords(
+        written: GlobalConfigEditState,
+        clicked: GlobalConfigEditState,
+    ): GlobalConfigEditState = written.copy(
+        hasStoredPassword = if (written.loadedTimestampServer == clicked.loadedTimestampServer) {
+            clicked.hasStoredPassword
+        } else {
+            hasStoredTsaPassword(written.loadedTimestampServer)
+        },
+        proxy = written.proxy.copy(
+            hasStoredPassword = if (written.proxy.loaded == clicked.proxy.loaded) {
+                clicked.proxy.hasStoredPassword
+            } else {
+                hasStoredProxyPassword(written.proxy.loaded)
+            },
+        ),
+    )
 
     /**
      * Apply [transform] to the edit state, unless [session], the run of [load] that read the form a
@@ -579,24 +618,24 @@ class SettingsViewModel(
     }
 
     /**
-     * Check whether a TSA password is stored under the credential key of [config]'s timestamp server,
-     * provided the key belongs to that server ([TimestampServerConfig.ownCredentialKey]).
+     * Check whether a TSA password is stored under the credential key of [server], provided the key belongs
+     * to that server ([TimestampServerConfig.ownCredentialKey]).
      *
      * Blocks while the keyring asks to be unlocked, so callers run it on [ioDispatcher].
      */
-    private fun hasStoredTsaPassword(config: GlobalConfig): Boolean {
-        val key = config.timestampServer?.ownCredentialKey() ?: return false
+    private fun hasStoredTsaPassword(server: TimestampServerConfig?): Boolean {
+        val key = server?.ownCredentialKey() ?: return false
         return credentialStore?.getPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key) != null
     }
 
     /**
-     * Check whether a proxy password is stored under the credential key of [config]'s proxy, provided the
-     * key belongs to that proxy and its username ([HttpProxyConfig.ownCredentialKey]).
+     * Check whether a proxy password is stored under the credential key of [proxy], provided the key belongs
+     * to that proxy and its username ([HttpProxyConfig.ownCredentialKey]).
      *
      * Blocks while the keyring asks to be unlocked, so callers run it on [ioDispatcher].
      */
-    private fun hasStoredProxyPassword(config: GlobalConfig): Boolean {
-        val key = config.proxy?.ownCredentialKey() ?: return false
+    private fun hasStoredProxyPassword(proxy: HttpProxyConfig?): Boolean {
+        val key = proxy?.ownCredentialKey() ?: return false
         return credentialStore?.getPassword(HttpProxyConfig.CREDENTIAL_SERVICE, key) != null
     }
 
@@ -687,37 +726,7 @@ class SettingsViewModel(
     }
 
     /**
-     * Persist renewal jobs and scheduler config from [editState] into the
-     * application configuration, as [ConfigRepository.loadConfig] reads it now, in a single atomic
-     * write via [ConfigRepository].
-     *
-     * @return `Unit` when the write succeeded or there is no [configRepository], otherwise the error
-     *   of the read, after which nothing is written, or of the write.
-     */
-    private suspend fun saveAppLevelConfig(editState: GlobalConfigEditState): OperationResult<Unit> {
-        val repo = configRepository ?: return Unit.right()
-        val appConfig = repo.loadConfig().getOrElse { return it.left() }
-        val jobMap = editState.renewalJobs.associateBy { it.name }
-        val defaults = SchedulerConfig()
-        val schedulerCfg = SchedulerConfig(
-            cliExecutablePath = editState.effectiveSchedulerExecutablePath,
-            runAtHour = editState.schedulerHour.toIntOrNull()?.coerceIn(0, 23) ?: defaults.runAtHour,
-            runAtMinute = editState.schedulerMinute.toIntOrNull()?.coerceIn(0, 59) ?: defaults.runAtMinute,
-            logFilePath = editState.schedulerLogFile.trim().ifBlank { null },
-            stalenessNotificationEnabled = editState.stalenessNotificationEnabled,
-            stalenessThresholdDays = editState.stalenessThresholdDays.toIntOrNull()?.coerceAtLeast(1)
-                ?: defaults.stalenessThresholdDays,
-        )
-        return repo.saveConfig(
-            appConfig.copy(
-                renewalJobs = jobMap,
-                schedulerConfig = schedulerCfg,
-            )
-        )
-    }
-
-    /**
-     * Synchronize the OS scheduler with the current edit state.
+     * Synchronize the OS scheduler with [editState], which shows what is stored.
      *
      * When renewal jobs exist and an executable path is available (auto-detected or
      * manually entered), the scheduler is installed (or updated), unless its run time or log file
@@ -738,12 +747,11 @@ class SettingsViewModel(
         if (editState.renewalJobs.isNotEmpty() && exePath != null) {
             editState.schedulerFieldError?.let { return it }
             return try {
-                val defaults = SchedulerConfig()
                 port.install(
                     cliExecutablePath = exePath,
-                    runAtHour = editState.schedulerHour.toIntOrNull()?.coerceIn(0, 23) ?: defaults.runAtHour,
-                    runAtMinute = editState.schedulerMinute.toIntOrNull()?.coerceIn(0, 59) ?: defaults.runAtMinute,
-                    logFilePath = editState.schedulerLogFile.trim().ifBlank { null },
+                    runAtHour = editState.savedRunHour,
+                    runAtMinute = editState.savedRunMinute,
+                    logFilePath = editState.savedSchedulerLogFile,
                     switchOn = editState.schedulerSwitchOn,
                 )
                 null
@@ -905,15 +913,7 @@ class SettingsViewModel(
     private suspend fun syncImportedScheduler(): SettingsError? =
         getConfigUseCase().fold(
             ifLeft = { null },
-            ifRight = { appConfig ->
-                val imported = GlobalConfigEditState.from(
-                    config = appConfig.global,
-                    renewalJobs = appConfig.renewalJobs,
-                    schedulerConfig = appConfig.schedulerConfig,
-                    schedulerAutoDetectedPath = autoDetectedExecutablePath,
-                )
-                withContext(ioDispatcher) { syncScheduler(imported) }
-            },
+            ifRight = { appConfig -> withContext(ioDispatcher) { syncScheduler(formOf(appConfig)) } },
         )
 }
 

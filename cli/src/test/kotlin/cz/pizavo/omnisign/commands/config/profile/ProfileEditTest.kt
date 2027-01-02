@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.commands.config.profile
 
+import arrow.core.flatMap
 import arrow.core.left
 import arrow.core.right
 import com.github.ajalt.clikt.testing.test
@@ -68,6 +69,10 @@ import org.koin.dsl.module
  *
  * No edit of the algorithm settings writes a policy update date, by which the expiration levels are judged:
  * the validation policy has its own.
+ *
+ * The options go onto the profile as it is stored when the edit is saved, so that what another program changed in
+ * it meanwhile is kept. The mock of [ManageProfileUseCase.edit] reads the profile with its `get` and saves it with
+ * its `upsert`, which stand for what is stored and what is saved.
  */
 class ProfileEditTest : FunSpec({
 
@@ -93,6 +98,10 @@ class ProfileEditTest : FunSpec({
 		coEvery { configRepository.getCurrentConfig() } returns AppConfig()
 		every { credentialStore.isPersistent } returns true
 		every { credentialStore.setPassword(any(), any(), any()) } returns Unit.right()
+		coEvery { manageProfile.edit(any(), any()) } coAnswers {
+			val edit = secondArg<suspend (ProfileConfig) -> ProfileConfig>()
+			manageProfile.get(firstArg()).flatMap { manageProfile.upsert(edit(it)) }
+		}
 	}
 
 	val existing = ProfileConfig(
@@ -433,6 +442,70 @@ class ProfileEditTest : FunSpec({
 		result.statusCode shouldBe 0
 		updated.captured.timestampServer shouldBe foreign?.copy(credentialKey = null, timeout = 9000)
 		result.stderr shouldContain "belonged to another server, so it no longer names it and none is sent to"
+	}
+
+	test("puts the options onto the profile as another program has changed it by the time of the save") {
+		val updated = slot<ProfileConfig>()
+		val meanwhile = existing.copy(
+			description = "Renamed by the desktop app",
+			signatureLevel = SignatureLevel.PADES_BASELINE_LTA,
+			timestampServer = TimestampServerConfig(
+				url = "https://other.example.com",
+				username = "other-user",
+				credentialKey = "other-user@https://other.example.com",
+			),
+		)
+		coEvery { manageProfile.get(existing.name) } returnsMany listOf(existing.right(), meanwhile.right())
+		coEvery { manageProfile.upsert(capture(updated)) } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf("config", "profile", "edit", existing.name, "-H", "SHA512", "--timestamp-timeout", "9000"),
+		)
+
+		result.statusCode shouldBe 0
+		updated.captured shouldBe meanwhile.copy(
+			hashAlgorithm = HashAlgorithm.SHA512,
+			timestampServer = meanwhile.timestampServer?.copy(timeout = 9000),
+		)
+	}
+
+	test("names no password for the server another program has chosen since the password was stored for the old one") {
+		val updated = slot<ProfileConfig>()
+		val other = TimestampServerConfig(
+			url = "https://other.example.com",
+			username = "tsa-user",
+			credentialKey = "tsa-user@https://other.example.com",
+		)
+		coEvery { manageProfile.get(existing.name) } returnsMany
+			listOf(existing.right(), existing.copy(timestampServer = other).right())
+		coEvery { manageProfile.upsert(capture(updated)) } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf("config", "profile", "edit", existing.name, "--timestamp-password", "s3cret"),
+		)
+
+		result.statusCode shouldBe 0
+		verify {
+			credentialStore.setPassword(
+				TimestampServerConfig.CREDENTIAL_SERVICE, "tsa-user@https://tsa.example.com", "s3cret".sensitive()
+			)
+		}
+		updated.captured.timestampServer shouldBe other
+	}
+
+	test("refuses the custom policy when another program has removed its file meanwhile, and saves nothing") {
+		val withFile = existing.copy(validation = ValidationConfig(customPolicyPath = "/policies/stored.xml"))
+		coEvery { manageProfile.get(existing.name) } returnsMany
+			listOf(withFile.right(), existing.copy(validation = null).right())
+		coEvery { manageProfile.upsert(any()) } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf("config", "profile", "edit", existing.name, "--validation-policy", "CUSTOM_FILE"),
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "validates against a policy file, and none is set, so nothing was saved"
+		coVerify(exactly = 0) { manageProfile.upsert(any()) }
 	}
 
 	test("refuses TSA options while the profile has no timestamp server URL, and saves nothing") {

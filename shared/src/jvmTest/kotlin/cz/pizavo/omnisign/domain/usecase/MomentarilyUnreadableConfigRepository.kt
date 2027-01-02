@@ -7,6 +7,7 @@ import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
+import cz.pizavo.omnisign.domain.repository.SavingConfigRepository
 
 /**
  * A [ConfigRepository] whose configuration cannot be read once and can be from then on, as when another program
@@ -14,7 +15,7 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
  *
  * @property stored The configuration it holds; a save replaces it.
  */
-internal class MomentarilyUnreadableConfigRepository(var stored: AppConfig) : ConfigRepository {
+internal class MomentarilyUnreadableConfigRepository(var stored: AppConfig) : SavingConfigRepository {
 
 	/** What [loadConfig] fails with while the configuration cannot be read. */
 	val unreadable: ConfigurationError = ConfigurationError.unreadable("/home/alice/.config/omnisign/config.json")

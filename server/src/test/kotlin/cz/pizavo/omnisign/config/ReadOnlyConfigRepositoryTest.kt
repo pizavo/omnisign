@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.config
 
+import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
@@ -28,9 +29,14 @@ class ReadOnlyConfigRepositoryTest : FunSpec({
 		repo.loadConfig().getOrNull() shouldBe appConfig
 	}
 
-	test("saveConfig is rejected with a read-only SaveFailed error") {
-		val result = repo.saveConfig(AppConfig())
+	test("a change is rejected with a read-only SaveFailed error, without being made") {
+		var made = false
+		val result = repo.changeConfig {
+			made = true
+			it.right()
+		}
 		result.isLeft() shouldBe true
 		result.swap().getOrNull().shouldBeInstanceOf<ConfigurationError.SaveFailed>()
+		made shouldBe false
 	}
 })

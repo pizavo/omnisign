@@ -1,7 +1,11 @@
 package cz.pizavo.omnisign.ui.model
 
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
+import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
+import cz.pizavo.omnisign.domain.model.config.ProfileConfig
+import cz.pizavo.omnisign.domain.model.config.RenewalJob
+import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateRef
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
@@ -491,6 +495,41 @@ class GlobalConfigEditStateTest : FunSpec({
 
 		state.contentEquals(loaded) shouldBe true
 		state.appliedTo(GlobalConfig()) shouldBe loaded.appliedTo(GlobalConfig())
+	}
+
+	test("appliedTo writes the renewal jobs and the daily job's settings with the global ones, and nothing else") {
+		val app = AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")), activeProfile = "work")
+		val job = RenewalJob(name = "archive", globs = listOf("archive/*.pdf"))
+		val scheduler = SchedulerConfig(
+			cliExecutablePath = "/opt/omnisign/bin/OmniSign",
+			runAtHour = 5,
+			runAtMinute = 55,
+			logFilePath = "renewal.log",
+			stalenessNotificationEnabled = false,
+			stalenessThresholdDays = 21,
+		)
+		val state = GlobalConfigEditState.from(
+			config = app.global,
+			renewalJobs = mapOf("archive" to job),
+			schedulerConfig = scheduler,
+		)
+		val saved = state.appliedTo(app)
+		val global = state.appliedTo(app.global)
+
+		saved shouldBe app.copy(global = global, renewalJobs = mapOf("archive" to job), schedulerConfig = scheduler)
+		state.copy(
+			renewalJobs = emptyList(),
+			schedulerHour = "",
+			schedulerMinute = "",
+			schedulerLogFile = " ",
+			stalenessThresholdDays = "",
+		).appliedTo(saved) shouldBe app.copy(
+			global = global,
+			schedulerConfig = SchedulerConfig(
+				cliExecutablePath = scheduler.cliExecutablePath,
+				stalenessNotificationEnabled = false,
+			),
+		)
 	}
 
 	test("toString does not show the TSA password") {
