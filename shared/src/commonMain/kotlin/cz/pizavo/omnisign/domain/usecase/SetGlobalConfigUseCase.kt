@@ -10,7 +10,8 @@ import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 
 /**
- * Use case for updating the global (default) configuration.
+ * Use case for updating the global (default) configuration, on its own or together with the settings
+ * outside it that one form shows with it.
  */
 class SetGlobalConfigUseCase(
     private val configRepository: ConfigRepository
@@ -28,7 +29,18 @@ class SetGlobalConfigUseCase(
      * @return Unit on success or an error.
      */
     suspend operator fun invoke(update: GlobalConfig.() -> GlobalConfig): OperationResult<Unit> =
-        configRepository.changeConfig { updated(it, update) }.map { }
+        changeAll { it.copy(global = it.global.update()) }.map { }
+
+    /**
+     * Apply [update] to the whole stored configuration and persist it, in a single change, under the
+     * conditions of [invoke]. It is for a form that shows settings outside the global config too, such as
+     * the renewal jobs, which then are saved with it or not at all.
+     *
+     * @param update Makes the new configuration from the one that is stored when it is changed.
+     * @return The configuration as it was saved, or an error.
+     */
+    suspend fun changeAll(update: (AppConfig) -> AppConfig): OperationResult<AppConfig> =
+        configRepository.changeConfig { accepted(update(it)) }
 
     /**
      * Whether [invoke] refuses [update] for its algorithms, or because the stored configuration cannot be
@@ -42,15 +54,16 @@ class SetGlobalConfigUseCase(
      * @return Unit when nothing known now stands in the way, or the error [invoke] would return.
      */
     suspend fun check(update: GlobalConfig.() -> GlobalConfig): OperationResult<Unit> =
-        configRepository.loadConfig().flatMap { updated(it, update) }.map { }
+        checkAll { it.copy(global = it.global.update()) }
 
     /**
-     * [current] with [update] applied to its global config, or the error that refuses it before anything is
-     * saved, as [invoke] describes.
+     * Whether [changeAll] refuses [update], found out without saving anything, as [check] does for
+     * [invoke].
      */
-    private fun updated(current: AppConfig, update: GlobalConfig.() -> GlobalConfig): OperationResult<AppConfig> {
-        val updated = current.copy(global = current.global.update())
-        updated.global.disabledDefaultError()?.let { return it.left() }
-        return updated.right()
-    }
+    suspend fun checkAll(update: (AppConfig) -> AppConfig): OperationResult<Unit> =
+        configRepository.loadConfig().flatMap { accepted(update(it)) }.map { }
+
+    /** [updated], or the error that refuses it before anything is saved, as [invoke] describes. */
+    private fun accepted(updated: AppConfig): OperationResult<AppConfig> =
+        updated.global.disabledDefaultError()?.left() ?: updated.right()
 }

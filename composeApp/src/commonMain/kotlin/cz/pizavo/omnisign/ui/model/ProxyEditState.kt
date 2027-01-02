@@ -126,6 +126,30 @@ data class ProxyEditState(
 		}
 
 	/**
+	 * These fields as they are to be saved over [stored], the fields of the proxy the configuration holds by then,
+	 * when the form was loaded as [loadedForm].
+	 *
+	 * Whether there is a proxy, its host, port, username and password are one setting. Once the user changed any of
+	 * them, the proxy of the form is the one to save, with the credential key of the proxy it was [loaded] with.
+	 * Otherwise the stored proxy stays, with a credential key of its own, so that a password is never paired with
+	 * another proxy than the one it was stored for. The hosts reached directly are a setting of their own, unless
+	 * the stored configuration has no proxy whose hosts they would be.
+	 */
+	fun putOnto(stored: ProxyEditState, loadedForm: ProxyEditState): ProxyEditState {
+		val proxy = if (namesProxyOf(loadedForm)) stored else this
+		return if (stored.enabled) {
+			proxy.copy(bypassHosts = valueToSave(bypassHosts, loadedForm.bypassHosts, stored.bypassHosts))
+		} else {
+			proxy
+		}
+	}
+
+	/** Whether this form and the [other] one agree on the proxy and the login to it. */
+	private fun namesProxyOf(other: ProxyEditState): Boolean =
+		enabled == other.enabled && host == other.host && port == other.port && username == other.username &&
+			password == other.password
+
+	/**
 	 * This form once [written], the form as a save wrote it, is saved: [loaded] is the proxy the save
 	 * wrote, and [hasStoredPassword] tells whether a password is stored under its key, the one the
 	 * save stored when [passwordKept], or the one kept from before. The [password] is cleared when the

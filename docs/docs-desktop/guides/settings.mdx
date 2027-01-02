@@ -19,11 +19,21 @@ last time it was open has finished. Until it has, its settings cannot be changed
 [Import & Export](#import--export) and [Language & Region](#language--region); when the configuration
 cannot be read, or is missing and cannot be created, the dialog says why and they stay that way.
 A field whose value is out of its range is marked in red, and Save refuses it with an error that
-names the field. Save reads the configuration again before it writes, so a setting the dialog does
-not show keeps what the CLI saved while the dialog was open. When part of a save fails, setting up
-or removing the [renewal scheduler](#scheduler) included, the dialog shows the error and stays open
-with Save enabled, so you can save again; a change made while a save is still running stays in the
-dialog as unsaved.
+names the field. When part of a save fails, setting up or removing the
+[renewal scheduler](#scheduler) included, the dialog shows the error and stays open with Save
+enabled, so you can save again; a change made while a save is still running stays in the dialog as
+unsaved.
+
+Save writes only what you changed. Everything else stays as it is stored by then, so what the CLI
+saved while the dialog was open is kept, and a dialog that stays open shows it. Where both changed
+the same setting, yours counts:
+
+- of the [disabled algorithms](#disabled-algorithms), the trusted lists, the PKCS#11 libraries and
+  the renewal jobs, each one is a setting of its own, so those that only the other program added,
+  changed or removed stay as it left them;
+- the timestamp server with its URL and login is one setting, and so are the proxy with its login, the
+  validation policy with its file, and the hour and the minute of the daily run. If you change only
+  the timeout of a timestamp server that was replaced meanwhile, the new server gets that timeout.
 
 ![Settings dialog](/img/desktop/settings-overview.avif)
 

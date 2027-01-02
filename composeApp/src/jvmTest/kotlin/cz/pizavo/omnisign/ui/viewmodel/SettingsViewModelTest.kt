@@ -32,6 +32,7 @@ import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.domain.usecase.GetConfigUseCase
 import cz.pizavo.omnisign.domain.usecase.SetGlobalConfigUseCase
+import cz.pizavo.omnisign.holding
 import cz.pizavo.omnisign.savingConfigRepository
 import cz.pizavo.omnisign.store
 import cz.pizavo.omnisign.ui.model.GlobalConfigEditState
@@ -342,7 +343,7 @@ class SettingsViewModelTest : FunSpec({
                 ).right()
             }
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore,
+                getConfig, setGlobalConfig, credentialStore,
                 ioDispatcher = testDispatcher, trustStore = trustStore,
             )
             vm.load()
@@ -371,7 +372,7 @@ class SettingsViewModelTest : FunSpec({
                 TrustStoreError.parseFailed("Not a certificate").left()
             }
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore,
+                getConfig, setGlobalConfig, credentialStore,
                 ioDispatcher = testDispatcher, trustStore = trustStore,
             )
             vm.load()
@@ -419,7 +420,7 @@ class SettingsViewModelTest : FunSpec({
                     notAfter = Instant.parse("2030-01-01T00:00:00Z"),
                 )
                 val vm = SettingsViewModel(
-                    getConfig, setGlobalConfig, configRepository, credentialStore,
+                    getConfig, setGlobalConfig, credentialStore,
                     ioDispatcher = testDispatcher, trustStore = trustStore,
                 )
                 vm.load()
@@ -458,7 +459,7 @@ class SettingsViewModelTest : FunSpec({
             coEvery { trustStore.list(TrustScope.Global) } returns emptyList<TrustedCertificate>().right()
             coEvery { trustStore.inspect(any()) } returns failure.left()
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore,
+                getConfig, setGlobalConfig, credentialStore,
                 ioDispatcher = testDispatcher, trustStore = trustStore,
             )
             vm.load()
@@ -664,9 +665,9 @@ class SettingsViewModelTest : FunSpec({
         }
     }
 
-    test("save writes nothing more once a read fails, shows why, and leaves the scheduler alone") {
+    test("save writes nothing once a read fails, shows why, and leaves the scheduler alone") {
         val unreadable = ConfigurationError.unreadable("/cfg/config.json")
-        for ((readsThatWork, writes) in listOf(1 to 0, 2 to 0, 3 to 1)) {
+        for (readsThatWork in 1..2) {
             withClue("the read after $readsThatWork that work fails") {
                 runTest(testDispatcher) {
                     clearMocks(configRepository, schedulerPort)
@@ -676,7 +677,7 @@ class SettingsViewModelTest : FunSpec({
                     coEvery { configRepository.getCurrentConfig() } returns AppConfig()
                     coEvery { configRepository.saveConfig(any()) } returns Unit.right()
                     val vm = SettingsViewModel(
-                        getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                        getConfig, setGlobalConfig, credentialStore, schedulerPort,
                         ioDispatcher = testDispatcher,
                     )
                     vm.load()
@@ -686,7 +687,7 @@ class SettingsViewModelTest : FunSpec({
                     vm.save()
                     advanceUntilIdle()
 
-                    coVerify(exactly = writes) { configRepository.saveConfig(any()) }
+                    coVerify(exactly = 0) { configRepository.saveConfig(any()) }
                     vm.state.value.saving shouldBe false
                     vm.state.value.error shouldBe SettingsError.Domain(unreadable.text)
                     verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any(), any()) }
@@ -917,7 +918,7 @@ class SettingsViewModelTest : FunSpec({
             )
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore,
+                getConfig, setGlobalConfig, credentialStore,
                 ioDispatcher = testDispatcher, trustStore = trustStore,
             )
             vm.load()
@@ -952,7 +953,7 @@ class SettingsViewModelTest : FunSpec({
             val saved = mutableListOf<AppConfig>()
             coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
-            val vm = SettingsViewModel(getConfig, setGlobalConfig, configRepository, credentialStore, ioDispatcher = testDispatcher)
+            val vm = SettingsViewModel(getConfig, setGlobalConfig, credentialStore, ioDispatcher = testDispatcher)
             vm.load()
             advanceUntilIdle()
 
@@ -999,15 +1000,15 @@ class SettingsViewModelTest : FunSpec({
         }
     }
 
-    test("save shows the error, leaves the scheduler alone and keeps the dialog open when the renewal jobs cannot be written") {
+    test("save shows the error, leaves the scheduler alone and keeps the dialog open when nothing can be written") {
         runTest(testDispatcher) {
             coEvery { configRepository.loadConfig() } returns baseConfig.right()
             coEvery { configRepository.getCurrentConfig() } returns baseConfig
             val failure = ConfigurationError.saveFailed("The disk is full")
-            coEvery { configRepository.saveConfig(any()) } returnsMany listOf(Unit.right(), failure.left())
+            coEvery { configRepository.saveConfig(any()) } returns failure.left()
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = testDispatcher,
             )
@@ -1022,7 +1023,7 @@ class SettingsViewModelTest : FunSpec({
             advanceUntilIdle()
 
             successCalled shouldBe false
-            coVerify(exactly = 2) { configRepository.saveConfig(any()) }
+            coVerify(exactly = 1) { configRepository.saveConfig(any()) }
             verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any(), any()) }
             verify(exactly = 0) { schedulerPort.uninstall() }
             vm.state.value.error shouldBe SettingsError.Domain(failure.text)
@@ -1037,7 +1038,7 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.getCurrentConfig() } returns baseConfig
             coEvery { configRepository.saveConfig(any()) } returns Unit.right()
 
-            val vm = SettingsViewModel(getConfig, setGlobalConfig, configRepository, credentialStore, ioDispatcher = testDispatcher)
+            val vm = SettingsViewModel(getConfig, setGlobalConfig, credentialStore, ioDispatcher = testDispatcher)
             vm.load()
             advanceUntilIdle()
             val loaded = vm.state.value
@@ -1404,7 +1405,6 @@ class SettingsViewModelTest : FunSpec({
             val vm = SettingsViewModel(
                 GetConfigUseCase(repository),
                 SetGlobalConfigUseCase(repository),
-                repository,
                 credentialStore,
                 ioDispatcher = testDispatcher,
             )
@@ -1452,7 +1452,6 @@ class SettingsViewModelTest : FunSpec({
             val vm = SettingsViewModel(
                 GetConfigUseCase(dialogRepository),
                 SetGlobalConfigUseCase(dialogRepository),
-                dialogRepository,
                 credentialStore,
                 ioDispatcher = testDispatcher,
             )
@@ -1505,7 +1504,6 @@ class SettingsViewModelTest : FunSpec({
             val vm = SettingsViewModel(
                 GetConfigUseCase(dialogRepository),
                 SetGlobalConfigUseCase(dialogRepository),
-                dialogRepository,
                 credentialStore,
                 ioDispatcher = testDispatcher,
             )
@@ -1543,7 +1541,7 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.saveConfig(any()) } returns Unit.right()
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 ioDispatcher = testDispatcher,
             )
             vm.load()
@@ -1568,7 +1566,7 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.getCurrentConfig() } returns baseConfig
             coEvery { configRepository.saveConfig(any()) } returns Unit.right()
 
-            val vm = SettingsViewModel(getConfig, setGlobalConfig, configRepository, ioDispatcher = testDispatcher)
+            val vm = SettingsViewModel(getConfig, setGlobalConfig, ioDispatcher = testDispatcher)
             vm.load()
             advanceUntilIdle()
             vm.updateState {
@@ -1709,7 +1707,7 @@ class SettingsViewModelTest : FunSpec({
             val configWithJobs = baseConfig.copy(renewalJobs = mapOf("nightly" to job))
             coEvery { configRepository.loadConfig() } returns configWithJobs.right()
 
-            val vm = SettingsViewModel(getConfig, setGlobalConfig, configRepository, credentialStore, ioDispatcher = testDispatcher)
+            val vm = SettingsViewModel(getConfig, setGlobalConfig, credentialStore, ioDispatcher = testDispatcher)
             vm.load()
             advanceUntilIdle()
 
@@ -1729,7 +1727,7 @@ class SettingsViewModelTest : FunSpec({
             )
             coEvery { configRepository.loadConfig() } returns configWithProfiles.right()
 
-            val vm = SettingsViewModel(getConfig, setGlobalConfig, configRepository, credentialStore, ioDispatcher = testDispatcher)
+            val vm = SettingsViewModel(getConfig, setGlobalConfig, credentialStore, ioDispatcher = testDispatcher)
             vm.load()
             advanceUntilIdle()
 
@@ -1744,7 +1742,7 @@ class SettingsViewModelTest : FunSpec({
             val saved = mutableListOf<AppConfig>()
             coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
-            val vm = SettingsViewModel(getConfig, setGlobalConfig, configRepository, credentialStore, ioDispatcher = testDispatcher)
+            val vm = SettingsViewModel(getConfig, setGlobalConfig, credentialStore, ioDispatcher = testDispatcher)
             vm.load()
             advanceUntilIdle()
 
@@ -1771,7 +1769,7 @@ class SettingsViewModelTest : FunSpec({
             val saved = mutableListOf<AppConfig>()
             coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
-            val vm = SettingsViewModel(getConfig, setGlobalConfig, configRepository, credentialStore, ioDispatcher = testDispatcher)
+            val vm = SettingsViewModel(getConfig, setGlobalConfig, credentialStore, ioDispatcher = testDispatcher)
             vm.load()
             advanceUntilIdle()
 
@@ -1790,7 +1788,7 @@ class SettingsViewModelTest : FunSpec({
         runTest(testDispatcher) {
             coEvery { configRepository.loadConfig() } returns baseConfig.right()
 
-            val vm = SettingsViewModel(getConfig, setGlobalConfig, configRepository, credentialStore, ioDispatcher = testDispatcher)
+            val vm = SettingsViewModel(getConfig, setGlobalConfig, credentialStore, ioDispatcher = testDispatcher)
             vm.load()
             advanceUntilIdle()
 
@@ -1808,7 +1806,7 @@ class SettingsViewModelTest : FunSpec({
         runTest(testDispatcher) {
             coEvery { configRepository.loadConfig() } returns baseConfig.right()
 
-            val vm = SettingsViewModel(getConfig, setGlobalConfig, configRepository, credentialStore, ioDispatcher = testDispatcher)
+            val vm = SettingsViewModel(getConfig, setGlobalConfig, credentialStore, ioDispatcher = testDispatcher)
             vm.load()
             advanceUntilIdle()
 
@@ -1838,7 +1836,9 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.loadConfig() } returns config.right()
             every { schedulerPort.status() } returns SchedulerStatus.INSTALLED
 
-            val vm = SettingsViewModel(getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort, ioDispatcher = testDispatcher)
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, credentialStore, schedulerPort, ioDispatcher = testDispatcher,
+            )
             vm.load()
             advanceUntilIdle()
 
@@ -1860,7 +1860,7 @@ class SettingsViewModelTest : FunSpec({
             every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED andThen SchedulerStatus.INSTALLED
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = testDispatcher,
             )
@@ -1894,7 +1894,9 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.saveConfig(any()) } returns Unit.right()
             every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED andThen SchedulerStatus.INSTALLED
 
-            val vm = SettingsViewModel(getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort, ioDispatcher = testDispatcher)
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, credentialStore, schedulerPort, ioDispatcher = testDispatcher,
+            )
             vm.load()
             advanceUntilIdle()
 
@@ -1928,7 +1930,9 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.saveConfig(any()) } returns Unit.right()
             every { schedulerPort.status() } returns SchedulerStatus.INSTALLED andThen SchedulerStatus.NOT_INSTALLED
 
-            val vm = SettingsViewModel(getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort, ioDispatcher = testDispatcher)
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, credentialStore, schedulerPort, ioDispatcher = testDispatcher,
+            )
             vm.load()
             advanceUntilIdle()
 
@@ -1962,7 +1966,7 @@ class SettingsViewModelTest : FunSpec({
                     if (!refuses) status = SchedulerStatus.NOT_INSTALLED else failure?.let { throw it }
                 }
                 val vm = SettingsViewModel(
-                    getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                    getConfig, setGlobalConfig, credentialStore, schedulerPort,
                     autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                     ioDispatcher = testDispatcher,
                 )
@@ -2003,7 +2007,7 @@ class SettingsViewModelTest : FunSpec({
                 }
                 every { schedulerPort.uninstall() } throws IllegalStateException("The service manager cannot be asked")
                 val vm = SettingsViewModel(
-                    getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                    getConfig, setGlobalConfig, credentialStore, schedulerPort,
                     ioDispatcher = testDispatcher,
                 )
                 vm.load()
@@ -2026,7 +2030,7 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.getCurrentConfig() } returns baseConfig
             coEvery { configRepository.saveConfig(any()) } returns Unit.right()
 
-            val vm = SettingsViewModel(getConfig, setGlobalConfig, configRepository, credentialStore, null, ioDispatcher = testDispatcher)
+            val vm = SettingsViewModel(getConfig, setGlobalConfig, credentialStore, null, ioDispatcher = testDispatcher)
             vm.load()
             advanceUntilIdle()
 
@@ -2055,7 +2059,7 @@ class SettingsViewModelTest : FunSpec({
             val logFile = Path("renewal.log").absolutePathString()
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = testDispatcher,
             )
@@ -2091,7 +2095,9 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.getCurrentConfig() } returns baseConfig
             coEvery { configRepository.saveConfig(any()) } returns Unit.right()
 
-            val vm = SettingsViewModel(getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort, ioDispatcher = testDispatcher)
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, credentialStore, schedulerPort, ioDispatcher = testDispatcher,
+            )
             vm.load()
             advanceUntilIdle()
 
@@ -2116,7 +2122,7 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.loadConfig() } returns baseConfig.right()
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = testDispatcher,
             )
@@ -2132,7 +2138,9 @@ class SettingsViewModelTest : FunSpec({
         runTest(testDispatcher) {
             coEvery { configRepository.loadConfig() } returns baseConfig.right()
 
-            val vm = SettingsViewModel(getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort, ioDispatcher = testDispatcher)
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, credentialStore, schedulerPort, ioDispatcher = testDispatcher,
+            )
             vm.load()
             advanceUntilIdle()
 
@@ -2148,7 +2156,7 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.loadConfig() } returns config.right()
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = testDispatcher,
             )
@@ -2187,7 +2195,9 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.loadConfig() } returns baseConfig.right()
             coEvery { configRepository.getCurrentConfig() } returns baseConfig
 
-            val vm = SettingsViewModel(getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort, ioDispatcher = testDispatcher)
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, credentialStore, schedulerPort, ioDispatcher = testDispatcher,
+            )
             vm.load()
             advanceUntilIdle()
 
@@ -2208,7 +2218,9 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.loadConfig() } returns baseConfig.right()
             coEvery { configRepository.getCurrentConfig() } returns baseConfig
 
-            val vm = SettingsViewModel(getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort, ioDispatcher = testDispatcher)
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, credentialStore, schedulerPort, ioDispatcher = testDispatcher,
+            )
             vm.load()
             advanceUntilIdle()
 
@@ -2234,7 +2246,7 @@ class SettingsViewModelTest : FunSpec({
             every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = testDispatcher,
             )
@@ -2258,9 +2270,7 @@ class SettingsViewModelTest : FunSpec({
 
     test("a scheduler install failure keeps Save enabled, and saving again installs it and closes the dialog") {
         runTest(testDispatcher) {
-            coEvery { configRepository.loadConfig() } returns baseConfig.right()
-            coEvery { configRepository.getCurrentConfig() } returns baseConfig
-            coEvery { configRepository.saveConfig(any()) } returns Unit.right()
+            configRepository.holding(baseConfig)
             var installAttempts = 0
             every { schedulerPort.install(any(), any(), any(), any(), any()) } answers {
                 installAttempts++
@@ -2271,7 +2281,7 @@ class SettingsViewModelTest : FunSpec({
             }
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = testDispatcher,
             )
@@ -2315,7 +2325,7 @@ class SettingsViewModelTest : FunSpec({
             every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = testDispatcher, trustStore = trustStore,
             )
@@ -2350,7 +2360,7 @@ class SettingsViewModelTest : FunSpec({
             every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = testDispatcher,
             )
@@ -2381,7 +2391,7 @@ class SettingsViewModelTest : FunSpec({
             }
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = testDispatcher,
             )
@@ -2409,7 +2419,7 @@ class SettingsViewModelTest : FunSpec({
             every { schedulerPort.status() } returns SchedulerStatus.INSTALLED
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = testDispatcher,
             )
@@ -2428,7 +2438,7 @@ class SettingsViewModelTest : FunSpec({
             every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = testDispatcher,
             )
@@ -2448,7 +2458,7 @@ class SettingsViewModelTest : FunSpec({
             every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 ioDispatcher = testDispatcher,
             )
             vm.load()
@@ -2468,7 +2478,7 @@ class SettingsViewModelTest : FunSpec({
                 schedulerConfig = SchedulerConfig(cliExecutablePath = "/opt/omnisign/bin/OmniSign"),
             ).right()
 
-            val vm = SettingsViewModel(getConfig, setGlobalConfig, configRepository, credentialStore, ioDispatcher = testDispatcher)
+            val vm = SettingsViewModel(getConfig, setGlobalConfig, credentialStore, ioDispatcher = testDispatcher)
             vm.load()
             advanceUntilIdle()
 
@@ -2485,7 +2495,7 @@ class SettingsViewModelTest : FunSpec({
             every { schedulerPort.isAvailable() } returns false
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = testDispatcher,
             )
@@ -2506,7 +2516,7 @@ class SettingsViewModelTest : FunSpec({
             every { schedulerPort.isAvailable() } throws IllegalStateException("probe interrupted")
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = testDispatcher,
             )
@@ -2531,7 +2541,7 @@ class SettingsViewModelTest : FunSpec({
             every { schedulerPort.isAvailable() } returns false
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = testDispatcher,
             )
@@ -2564,7 +2574,7 @@ class SettingsViewModelTest : FunSpec({
             every { schedulerPort.isAvailable() } answers { askedOnIo = io.running; true }
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = io,
             )
@@ -2589,7 +2599,7 @@ class SettingsViewModelTest : FunSpec({
             every { schedulerPort.isAvailable() } answers { askedOnIo = io.running; true }
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = io,
             )
@@ -2614,7 +2624,7 @@ class SettingsViewModelTest : FunSpec({
             every { schedulerPort.needsLingering() } answers { askedOnIo = io.running; true }
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort, ioDispatcher = io,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort, ioDispatcher = io,
             )
             vm.load()
             advanceUntilIdle()
@@ -2632,7 +2642,7 @@ class SettingsViewModelTest : FunSpec({
             every { schedulerPort.needsLingering() } returns true
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 ioDispatcher = testDispatcher,
             )
             vm.load()
@@ -2650,7 +2660,7 @@ class SettingsViewModelTest : FunSpec({
             every { schedulerPort.needsLingering() } throws IllegalStateException("loginctl hung up")
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 ioDispatcher = testDispatcher,
             )
             vm.load()
@@ -2670,7 +2680,7 @@ class SettingsViewModelTest : FunSpec({
             every { schedulerPort.needsLingering() } returns true
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = testDispatcher,
             )
@@ -2701,7 +2711,7 @@ class SettingsViewModelTest : FunSpec({
             every { schedulerPort.needsLingering() } returns true
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 ioDispatcher = testDispatcher,
             )
             vm.load()
@@ -2742,7 +2752,7 @@ class SettingsViewModelTest : FunSpec({
         every { schedulerPort.uninstall() } answers { status = SchedulerStatus.NOT_INSTALLED }
         every { schedulerPort.needsLingering() } returns true
         val vm = SettingsViewModel(
-            getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+            getConfig, setGlobalConfig, credentialStore, schedulerPort,
             autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
             ioDispatcher = testDispatcher, trustStore = storesCertificates,
         )
@@ -2932,7 +2942,7 @@ class SettingsViewModelTest : FunSpec({
 
             try {
                 val vm = SettingsViewModel(
-                    getConfig, setGlobalConfig, configRepository, credentialStore,
+                    getConfig, setGlobalConfig, credentialStore,
                     isLinuxDesktop = true, ioDispatcher = testDispatcher,
                 )
                 vm.load()
@@ -2961,7 +2971,7 @@ class SettingsViewModelTest : FunSpec({
 
             try {
                 val vm = SettingsViewModel(
-                    getConfig, setGlobalConfig, configRepository, credentialStore,
+                    getConfig, setGlobalConfig, credentialStore,
                     isLinuxDesktop = true, ioDispatcher = testDispatcher,
                 )
                 vm.load()
@@ -3003,7 +3013,7 @@ class SettingsViewModelTest : FunSpec({
 
             try {
                 val vm = SettingsViewModel(
-                    getConfig, setGlobalConfig, configRepository, credentialStore,
+                    getConfig, setGlobalConfig, credentialStore,
                     isLinuxDesktop = false, ioDispatcher = testDispatcher,
                 )
                 vm.load()
@@ -3138,7 +3148,7 @@ class SettingsViewModelTest : FunSpec({
                 status = SchedulerStatus.INSTALLED
             }
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = testDispatcher, configArchive = archive,
             )
@@ -3169,7 +3179,7 @@ class SettingsViewModelTest : FunSpec({
                 status = SchedulerStatus.NOT_INSTALLED
             }
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = io, configArchive = archive,
             )
@@ -3196,7 +3206,7 @@ class SettingsViewModelTest : FunSpec({
             every { schedulerPort.install(any(), any(), any(), any(), any()) } throws
                 IllegalStateException("schtasks failed")
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = testDispatcher, configArchive = archive,
             )
@@ -3218,7 +3228,7 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.loadConfig() } returns baseConfig.right()
             every { schedulerPort.status() } returns SchedulerStatus.INSTALLED
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = testDispatcher, configArchive = archive,
             )
@@ -3239,7 +3249,7 @@ class SettingsViewModelTest : FunSpec({
             coEvery { archive.importFullConfig(any()) } returns Unit.right()
             coEvery { configRepository.loadConfig() } returns failure.left()
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = testDispatcher, configArchive = archive,
             )
@@ -3266,7 +3276,7 @@ class SettingsViewModelTest : FunSpec({
             every { schedulerPort.install(any(), any(), any(), any(), any()) } throws
                 IllegalStateException("schtasks failed")
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = testDispatcher, configArchive = archive,
             )
@@ -3296,7 +3306,7 @@ class SettingsViewModelTest : FunSpec({
                 vm.save()
             }
             vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = testDispatcher, configArchive = archive,
             )
@@ -3343,7 +3353,7 @@ class SettingsViewModelTest : FunSpec({
             }
             every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = testDispatcher, configArchive = archive,
             )
@@ -3386,7 +3396,7 @@ class SettingsViewModelTest : FunSpec({
                 coEvery { configRepository.loadConfig() } returns
                     baseConfig.copy(renewalJobs = mapOf("nightly" to job), schedulerConfig = schedulerConfig).right()
                 val vm = SettingsViewModel(
-                    getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                    getConfig, setGlobalConfig, credentialStore, schedulerPort,
                     autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                     ioDispatcher = testDispatcher, configArchive = archive,
                 )
@@ -3411,7 +3421,7 @@ class SettingsViewModelTest : FunSpec({
                 baseConfig.copy(schedulerConfig = SchedulerConfig(logFilePath = "omnisign.log")).right()
             every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                getConfig, setGlobalConfig, credentialStore, schedulerPort,
                 autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
                 ioDispatcher = testDispatcher, configArchive = archive,
             )
@@ -3543,7 +3553,7 @@ class SettingsViewModelTest : FunSpec({
             ).right()
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore,
+                getConfig, setGlobalConfig, credentialStore,
                 ioDispatcher = testDispatcher, trustStore = trustStore,
             )
             vm.load()
@@ -3589,7 +3599,7 @@ class SettingsViewModelTest : FunSpec({
             coEvery { trustStore.list(TrustScope.Global) } returns failure.left()
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore,
+                getConfig, setGlobalConfig, credentialStore,
                 ioDispatcher = testDispatcher, trustStore = trustStore,
             )
             vm.load()
@@ -3626,7 +3636,7 @@ class SettingsViewModelTest : FunSpec({
             coEvery { trustStore.add(TrustScope.Global, any(), any(), any()) } returns failure.left()
 
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configRepository, credentialStore,
+                getConfig, setGlobalConfig, credentialStore,
                 ioDispatcher = testDispatcher, trustStore = trustStore,
             )
             vm.load()
