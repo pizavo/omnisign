@@ -32,8 +32,11 @@ the same setting, yours counts:
   the renewal jobs, each one is a setting of its own, so those that only the other program added,
   changed or removed stay as it left them;
 - the timestamp server with its URL and login is one setting, and so are the proxy with its login, the
-  validation policy with its file, and the hour and the minute of the daily run. If you change only
-  the timeout of a timestamp server that was replaced meanwhile, the new server gets that timeout.
+  validation policy with its file, and the hour and the minute of the daily run;
+- the timeout and the hash algorithm of the timestamp server are each a setting of their own. If you
+  change only the timeout of a server that was replaced meanwhile, the new server gets that timeout,
+  and if you change only the login of a server that got another timeout meanwhile, it keeps that one.
+  If both of you replaced the server, yours comes with the timeout and the hash algorithm you see.
 
 ![Settings dialog](/img/desktop/settings-overview.avif)
 

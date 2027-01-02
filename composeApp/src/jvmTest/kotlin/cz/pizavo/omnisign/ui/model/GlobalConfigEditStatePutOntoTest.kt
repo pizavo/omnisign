@@ -435,6 +435,14 @@ class GlobalConfigEditStatePutOntoTest : FunSpec({
 		}
 	}
 
+	test("a login entered for the timestamp server keeps the timeout and the hash another program gave it") {
+		val tuned = loaded.copy(timestampTimeout = "7000", timestampHashAlgorithm = HashAlgorithm.SHA256)
+		val form = loaded.copy(timestampPassword = Sensitive("secret"))
+
+		form.putOnto(stored = tuned, loaded = loaded) shouldBe
+			form.copy(timestampTimeout = "7000", timestampHashAlgorithm = HashAlgorithm.SHA256)
+	}
+
 	test("a password goes with the server it was stored for, whichever of the two servers is saved") {
 		val timeoutChanged = loaded.copy(timestampTimeout = "9000").putOnto(changedByOthers, loaded)
 		timeoutChanged.savedTimestampServer shouldBe changedByOthers.loadedTimestampServer?.copy(timeout = 9_000)

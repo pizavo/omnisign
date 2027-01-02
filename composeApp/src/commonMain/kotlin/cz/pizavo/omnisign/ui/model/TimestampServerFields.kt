@@ -33,19 +33,28 @@ internal data class TimestampServerFields(
 	 *
 	 * Whether there is a server, its URL, the username and the password are one setting. Once the user changed any
 	 * of them, the server of the form is the one to save, with the credential key of the server it was [loaded]
-	 * with. Otherwise the stored server stays, with a credential key of its own, and takes only a timeout or a hash
-	 * algorithm that the user changed. So a password is never paired with another server than the one it was stored
-	 * for.
+	 * with. Otherwise the stored server stays, with a credential key of its own. So a password is never paired with
+	 * another server than the one it was stored for.
+	 *
+	 * The timeout and the hash algorithm are settings of their own, each saved as stored unless the user changed it,
+	 * as long as the stored ones are those of a server the form knows: the one it was loaded with or the one it
+	 * names now. When the form's server takes the place of any other one, or of none, it comes with the timeout and
+	 * the hash algorithm the form shows.
 	 */
-	fun putOnto(stored: TimestampServerFields, loadedForm: TimestampServerFields): TimestampServerFields =
-		if (namesServerOf(loadedForm)) {
-			stored.copy(
+	fun putOnto(stored: TimestampServerFields, loadedForm: TimestampServerFields): TimestampServerFields {
+		val server = if (namesServerOf(loadedForm)) stored else this
+		return if (server === stored || stored.isAt(loadedForm.url) || stored.isAt(url)) {
+			server.copy(
 				timeout = valueToSave(timeout, loadedForm.timeout, stored.timeout),
 				hashAlgorithm = valueToSave(hashAlgorithm, loadedForm.hashAlgorithm, stored.hashAlgorithm),
 			)
 		} else {
-			this
+			server
 		}
+	}
+
+	/** Whether these fields hold a timestamp server whose URL is [serverUrl]. */
+	private fun isAt(serverUrl: String): Boolean = enabled && url.trim() == serverUrl.trim()
 
 	/** Whether these fields and the [other] ones agree on the server and the login to it. */
 	private fun namesServerOf(other: TimestampServerFields): Boolean =

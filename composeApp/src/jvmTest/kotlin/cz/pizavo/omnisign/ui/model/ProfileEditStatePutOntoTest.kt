@@ -280,6 +280,13 @@ class ProfileEditStatePutOntoTest : FunSpec({
 		}
 	}
 
+	test("a login entered for the timestamp server keeps the timeout and the hash another program gave it") {
+		val tuned = server.copy(timeout = 7_000, hashAlgorithm = HashAlgorithm.SHA256)
+
+		saved(form.copy(timestampUsername = "carol"), loaded.copy(timestampServer = tuned)) shouldBe
+			loaded.copy(timestampServer = tuned.copy(username = "carol"))
+	}
+
 	test("a form without the profile it was loaded from, or without a stored one, is saved as it is") {
 		val changed = form.copy(description = "mine", loadedProfile = null)
 
