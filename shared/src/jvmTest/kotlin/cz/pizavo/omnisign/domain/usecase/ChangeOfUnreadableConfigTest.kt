@@ -73,7 +73,7 @@ class ChangeOfUnreadableConfigTest : FunSpec({
 		},
 		"a trusted list removed" to { ManageTrustedListsUseCase(it).removeTrustedList("list") },
 		"a profile's trusted list removed" to { ManageTrustedListsUseCase(it).removeTrustedList("list", "work") },
-		"a draft saved" to { ManageTrustedListsUseCase(it).upsertDraft(CustomTrustedListDraft(name = "new")) },
+		"a draft saved" to { ManageTrustedListsUseCase(it).createDraft(CustomTrustedListDraft(name = "new")).map { } },
 		"when a draft's service got its status" to {
 			ManageTrustedListsUseCase(it)
 				.keepStatusStarts(CustomTrustedListDraft("draft", trustServiceProviders = dated))

@@ -48,7 +48,8 @@ import kotlin.io.path.absolute
  * The name of a draft that exists already is refused before the first question, and nothing is
  * changed: the wizard would replace that draft, providers and services included, with the new one,
  * and Ctrl+C would then delete it. For the same reason it asks nothing while the configuration cannot
- * be read, since such a draft may be in it.
+ * be read, since such a draft may be in it, and ends the same way when another program has created a
+ * draft of that name by the time the scheme is to be saved.
  */
 class TrustedListBuildCreate : CliktCommand(name = "create"), KoinComponent {
 	private val manageTl: ManageTrustedListsUseCase by inject()
@@ -70,16 +71,7 @@ class TrustedListBuildCreate : CliktCommand(name = "create"), KoinComponent {
 	override fun run(): Unit = runBlocking {
 		val existing = manageTl.getDraft(name)
 		existing.onLeft { if (it is ConfigurationError.LoadFailed) failWith(it) }
-		if (existing.isRight()) {
-			echo(
-				"❌ Draft '$name' exists already, so nothing was changed: the wizard starts a new draft, which " +
-						"would replace it, providers and services included. Change its providers and services with " +
-						"'config tl build tsp add' and 'service add', or delete it with " +
-						"'config tl build delete $name' and run the wizard again.",
-				err = true
-			)
-			throw ProgramResult(1)
-		}
+		if (existing.isRight()) failWithExistingDraft()
 		val draftCreated = AtomicBoolean(false)
 		
 		val shutdownHook = thread(start = false, name = "tl-wizard-cleanup") {
@@ -104,6 +96,20 @@ class TrustedListBuildCreate : CliktCommand(name = "create"), KoinComponent {
 			}
 			throw ProgramResult(1)
 		}
+	}
+	
+	/**
+	 * Say that there is a draft named [name] already and that it was left as it is, and end with status 1.
+	 */
+	private fun failWithExistingDraft(): Nothing {
+		echo(
+			"❌ Draft '$name' exists already, so nothing was changed: the wizard starts a new draft, which " +
+					"would replace it, providers and services included. Change its providers and services with " +
+					"'config tl build tsp add' and 'service add', or delete it with " +
+					"'config tl build delete $name' and run the wizard again.",
+			err = true
+		)
+		throw ProgramResult(1)
 	}
 	
 	/**
@@ -154,7 +160,10 @@ class TrustedListBuildCreate : CliktCommand(name = "create"), KoinComponent {
 			schemeName = schemeName,
 			schemeInformationUri = schemeInformationUri,
 		)
-		manageTl.upsertDraft(draft).onLeft { failWith(it, "Failed to save draft") }
+		manageTl.createDraft(draft).fold(
+			ifLeft = { failWith(it, "Failed to save draft") },
+			ifRight = { created -> if (!created) failWithExistingDraft() },
+		)
 		draftCreated.store(true)
 		
 		t.println("\n── Step 2: Trust Service Providers ──────────────────────────")

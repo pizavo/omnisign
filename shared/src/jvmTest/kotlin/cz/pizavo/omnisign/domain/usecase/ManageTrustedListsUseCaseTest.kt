@@ -244,25 +244,25 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 			.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>()
 	}
 
-	test("upsertDraft stores a new draft") {
+	test("createDraft stores a new draft") {
 		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
-		useCase.upsertDraft(draft("d1")).shouldBeRight()
+		useCase.createDraft(draft("d1")).shouldBeRight() shouldBe true
 
 		saved.captured.tlDrafts.shouldContainKey("d1")
 	}
 
-	test("upsertDraft replaces existing draft") {
+	test("createDraft leaves a draft of that name as it is, and says so") {
 		val existing = baseConfig.copy(tlDrafts = mapOf("d1" to draft("d1", listOf(tsp("old")))))
 		coEvery { configRepository.loadConfig() } returns existing.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
-		useCase.upsertDraft(draft("d1", listOf(tsp("new")))).shouldBeRight()
+		useCase.createDraft(draft("d1", listOf(tsp("new")))).shouldBeRight() shouldBe false
 
-		saved.captured.tlDrafts["d1"]?.trustServiceProviders?.first()?.name shouldBe "new"
+		saved.captured shouldBe existing
 	}
 
 	test("keepStatusStarts puts the starts of a compiled draft into the stored one and keeps what changed meanwhile") {

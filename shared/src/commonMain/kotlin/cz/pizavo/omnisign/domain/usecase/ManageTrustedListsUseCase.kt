@@ -128,12 +128,18 @@ class ManageTrustedListsUseCase(
 	}
 	
 	/**
-	 * Create or replace a TL builder draft.
+	 * Store [draft] as a new TL builder draft, unless a draft of its name is stored by then, which stays as it is:
+	 * another program may have created it since [getDraft] was asked.
 	 *
-	 * @param draft The draft to store.
+	 * @return Whether [draft] was stored, or the error of the read or the save.
 	 */
-	suspend fun upsertDraft(draft: CustomTrustedListDraft): OperationResult<Unit> =
-		configRepository.changeConfig { it.withDraft(draft).right() }.map { }
+	suspend fun createDraft(draft: CustomTrustedListDraft): OperationResult<Boolean> {
+		var created = false
+		return configRepository.changeConfig { config ->
+			created = draft.name !in config.tlDrafts
+			(if (created) config.withDraft(draft) else config).right()
+		}.map { created }
+	}
 	
 	/**
 	 * Keep when the status of each service of the stored draft named as [dated] began, as the list compiled from
