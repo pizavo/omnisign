@@ -18,6 +18,9 @@ class InMemoryConfigRepository(@Volatile var stored: AppConfig = AppConfig()) : 
 	/** The error every save fails with, or `null` while saves work. */
 	var saveFailure: ConfigurationError? = null
 
+	/** What every save waits for before it saves or fails, as one waits for another program that is saving. */
+	var beforeSave: suspend () -> Unit = {}
+
 	/** How often the configuration was saved. */
 	var saves = 0
 		private set
@@ -27,6 +30,7 @@ class InMemoryConfigRepository(@Volatile var stored: AppConfig = AppConfig()) : 
 	override suspend fun getCurrentConfig(): AppConfig = stored
 
 	override suspend fun saveConfig(config: AppConfig): OperationResult<Unit> {
+		beforeSave()
 		saveFailure?.let { return it.left() }
 		stored = config
 		saves++

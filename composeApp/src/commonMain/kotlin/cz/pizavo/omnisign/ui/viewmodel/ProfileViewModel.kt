@@ -268,7 +268,10 @@ class ProfileViewModel(
     }
 
     /**
-     * Cancel editing and return to the profile list view.
+     * Cancel editing and return to the profile list view. A save that still runs is not cancelled.
+     *
+     * An error the list got while the editor was open, as a reload or a save of an editor left earlier brings one,
+     * has not been seen yet, so the list shows it.
      */
     fun cancelEdit() {
         _initialEditState.value = null
@@ -276,7 +279,6 @@ class ProfileViewModel(
             it.copy(
                 mode = ProfilePanelMode.Listing,
                 editState = null,
-                error = null,
             )
         }
     }
@@ -354,63 +356,73 @@ class ProfileViewModel(
      * while the credential store keeps passwords in memory only, where it would be gone once the
      * application exits, is refused the same way before anything is stored
      * ([ProfileError.TsaPasswordNotKept]). An error from the save or from
-     * the trust store is kept as localizable text, so the panel shows it in the UI's language. After one
-     * from the trust store, the profile is saved and the editor stays open for the staged certificates
-     * ([stayOpenAfterSave]).
+     * the trust store is kept as localizable text, so the panel shows it in the UI's language.
+     *
+     * The form can be edited while the save runs. Such edits are neither saved nor lost: they stay in the
+     * form, which then stays open, as it does after an error ([finishSave]). When the editor is left
+     * meanwhile, also when it or another one is opened since, the save still writes everything but leaves
+     * the editor alone, and an error is shown with the profile list. Nothing happens while a save of the
+     * form already runs.
      */
     fun saveEdit() {
-        val editState = _state.value.editState ?: return
+        val editState = _state.value.editState?.takeUnless { it.saving } ?: return
         if (editState.storesTimestampPassword && credentialStore?.isPersistent == false) {
             _state.update { it.copy(editState = editState.copy(error = ProfileError.TsaPasswordNotKept)) }
             return
         }
+        val loadedForm = _initialEditState.value
         _state.update { it.copy(editState = editState.copy(saving = true, error = null)) }
         viewModelScope.launch {
             manageProfileUseCase.checkUpsertFrom { profileToSave(editState, it) }
                 .flatMap { withContext(ioDispatcher) { storeTsaPasswordIfNeeded(editState) } }
                 .flatMap { manageProfileUseCase.upsertFrom { profileToSave(editState, it) } }
                 .fold(
-                    ifLeft = { error ->
-                        _state.update {
-                            it.copy(
-                                editState = editState.copy(
-                                    saving = false,
-                                    error = ProfileError.Domain(error.localizableText()),
-                                ),
-                            )
+                    ifLeft = { refusal ->
+                        val error = ProfileError.Domain(refusal.localizableText())
+                        if (isBeingSaved(loadedForm)) {
+                            updateEditState { it.copy(saving = false, error = error) }
+                        } else {
+                            _state.update { it.copy(error = error) }
                         }
                     },
-                    ifRight = { saved ->
-                        val store = trustStore
-                        val certError = if (store != null) {
-                            applyStagedTrustedCertChanges(
-                                store = store,
-                                scope = TrustScope.Profile(editState.profileName),
-                                removals = editState.pendingTrustedCertRemovals,
-                                additions = editState.pendingTrustedCertAdds,
-                            )
-                        } else {
-                            null
-                        }
-                        if (certError != null) {
-                            stayOpenAfterSave(
-                                clicked = editState,
-                                saved = saved,
-                                error = ProfileError.Domain(certError.localizableText()),
-                            )
-                        } else {
-                            _initialEditState.value = null
-                            _state.update {
-                                it.copy(
-                                    mode = ProfilePanelMode.Listing,
-                                    editState = null,
-                                )
-                            }
-                            refresh()
-                        }
-                    },
+                    ifRight = { saved -> finishSave(editState, saved, loadedForm) },
                 )
         }
+    }
+
+    /**
+     * Whether the editor that was open when a save was clicked, with [loadedForm] as what its form was compared
+     * with, is still open and waits for that save. Each opening of an editor loads a form of its own, so an editor
+     * that was left, and opened again since, is not taken for it, whichever profile it shows.
+     */
+    private fun isBeingSaved(loadedForm: ProfileEditState?): Boolean =
+        _initialEditState.value === loadedForm && _state.value.editState?.saving == true
+
+    /**
+     * Finish a save that was clicked while the form was [clicked], once the profile is stored as [saved]: apply the
+     * staged certificate changes, return to the profile list and reload it. The editor stays open when the trust
+     * store refused a certificate, whose error it then shows, and when the form was edited while the save ran
+     * ([stayOpenAfterSave]). An editor that no longer waits for this save ([isBeingSaved], which [loadedForm] is
+     * for) is left alone, and the list then shows the error.
+     */
+    private suspend fun finishSave(clicked: ProfileEditState, saved: ProfileConfig, loadedForm: ProfileEditState?) {
+        val error = trustStore?.let { store ->
+            applyStagedTrustedCertChanges(
+                store = store,
+                scope = TrustScope.Profile(clicked.profileName),
+                removals = clicked.pendingTrustedCertRemovals,
+                additions = clicked.pendingTrustedCertAdds,
+            )
+        }?.let { ProfileError.Domain(it.localizableText()) }
+        val shown = when {
+            !isBeingSaved(loadedForm) -> false
+            error == null && _state.value.editState?.contentEquals(clicked) == true -> {
+                cancelEdit()
+                false
+            }
+            else -> stayOpenAfterSave(clicked, saved, error, loadedForm)
+        }
+        reload(error.takeUnless { shown })
     }
 
     /**
@@ -426,23 +438,35 @@ class ProfileViewModel(
         )
 
     /**
-     * Leave the editor open with [error] after a save that was [clicked] and wrote [saved], but whose staged
-     * certificates the trust store refused. They stay staged, and every other field shows [saved] and has it as
-     * its new baseline, so that the next save takes none of them for a change of the user, unless it was edited
-     * while the save ran. A TSA password the save stored is cleared from the form. Nothing happens when that
-     * editor was left meanwhile, also when it was opened again since, as a form loaded anew is not being saved.
+     * Leave the editor open with [error], if any, after a save that was [clicked] and wrote [saved]. Every field
+     * shows [saved] and has it as its new baseline, so that the next save takes none of them for a change of the
+     * user, unless it was edited while the save ran. A TSA password the save stored is cleared from the form. The
+     * staged certificates stay staged when the trust store refused one, and otherwise only those that were staged
+     * while the save ran, as the others are among those the trust store lists.
+     *
+     * @return Whether the editor still waited for the save ([isBeingSaved]). If not, it is left alone.
      */
-    private suspend fun stayOpenAfterSave(clicked: ProfileEditState, saved: ProfileConfig, error: ProfileError) {
+    private suspend fun stayOpenAfterSave(
+        clicked: ProfileEditState,
+        saved: ProfileConfig,
+        error: ProfileError?,
+        loadedForm: ProfileEditState?,
+    ): Boolean {
+        val hasStored = withContext(ioDispatcher) { hasStoredTsaPassword(saved) }
+        val listed = trustStore?.takeIf { error == null }?.list(TrustScope.Profile(saved.name))
         val baseline = ProfileEditState.from(
             profile = saved,
-            hasStoredPassword = withContext(ioDispatcher) { hasStoredTsaPassword(saved) },
-            trustedCertificates = clicked.trustedCertificates,
+            hasStoredPassword = hasStored,
+            trustedCertificates = if (listed == null) clicked.trustedCertificates else listed.getOrNull().orEmpty(),
         ).copy(
             trustedCertsAvailable = clicked.trustedCertsAvailable,
-            trustedCertsReadError = clicked.trustedCertsReadError,
+            trustedCertsReadError = if (listed == null) {
+                clicked.trustedCertsReadError
+            } else {
+                listed.leftOrNull()?.localizableText()
+            },
         )
-        val open = _state.value.editState
-        if (open?.profileName != saved.name || !open.saving) return
+        if (!isBeingSaved(loadedForm)) return false
         _initialEditState.value = baseline
         updateEditState { live ->
             live.putOnto(stored = baseline, loaded = clicked).copy(
@@ -450,8 +474,16 @@ class ProfileViewModel(
                 hasStoredPassword = baseline.hasStoredPassword,
                 saving = false,
                 error = error,
-            )
+            ).let {
+                if (listed == null) it else it.copy(
+                    trustedCertificates = baseline.trustedCertificates,
+                    trustedCertsReadError = baseline.trustedCertsReadError,
+                    pendingTrustedCertAdds = it.pendingTrustedCertAdds - clicked.pendingTrustedCertAdds.toSet(),
+                    pendingTrustedCertRemovals = it.pendingTrustedCertRemovals - clicked.pendingTrustedCertRemovals,
+                )
+            }
         }
+        return true
     }
 
     /**

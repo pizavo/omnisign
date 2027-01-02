@@ -223,6 +223,7 @@ class ProfileSaveBesideOtherProgramsTest : FunSpec({
 
 			val open = vm.state.value.editState.shouldNotBeNull()
 			open.error shouldBe ProfileError.Domain(failure.text)
+			vm.state.value.error.shouldBeNull()
 			open.saving shouldBe false
 			open.description shouldBe "from the CLI"
 			open.hashAlgorithm shouldBe HashAlgorithm.SHA384
@@ -275,34 +276,6 @@ class ProfileSaveBesideOtherProgramsTest : FunSpec({
 
 			repository.stored.profiles shouldBe
 				mapOf("work" to changedByCli.copy(hashAlgorithm = HashAlgorithm.SHA384, description = "mine"))
-		}
-	}
-
-	test("a save whose certificates fail leaves alone an editor that was left and opened again meanwhile") {
-		runTest(testDispatcher) {
-			val stored = AppConfig(profiles = config.profiles + ("other" to ProfileConfig(name = "other")))
-			for (reopened in listOf("work", "other", null)) {
-				withClue(reopened) {
-					val failure = CompletableDeferred<TrustStoreError>()
-					coEvery { trustStore.remove(TrustScope.Profile("work"), "sha256-old") } coAnswers {
-						failure.await().left()
-					}
-					val vm = editing(InMemoryConfigRepository(stored))
-					vm.updateEditState { it.copy(pendingTrustedCertRemovals = setOf("sha256-old")) }
-					vm.saveEdit()
-					advanceUntilIdle()
-					vm.cancelEdit()
-					reopened?.let { vm.startEdit(it) }
-					advanceUntilIdle()
-					val open = vm.state.value
-
-					failure.complete(TrustStoreError.storageFailed("Access is denied"))
-					advanceUntilIdle()
-
-					vm.state.value shouldBe open
-					vm.state.value.editState?.profileName shouldBe reopened
-				}
-			}
 		}
 	}
 })

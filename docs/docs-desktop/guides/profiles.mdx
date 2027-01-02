@@ -36,6 +36,9 @@ rules as [Settings](settings.mdx): every other setting keeps the value it has wh
 has no field for, too, such as a validation policy or algorithm expiration settings set with the CLI,
 or OCSP and CRL timeouts from an imported profile.
 
+A change made while a save is still running stays in the editor as unsaved. If you leave the editor
+before the save has finished, it goes on, and an error is shown above the list of profiles.
+
 ### Signing overrides
 
 | Setting              | Description                                                                                             |
