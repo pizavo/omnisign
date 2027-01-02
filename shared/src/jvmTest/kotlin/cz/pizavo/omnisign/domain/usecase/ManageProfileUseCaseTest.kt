@@ -558,6 +558,52 @@ class ManageProfileUseCaseTest : FunSpec({
 		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
 	}
 
+	test("upsertFrom saves what it makes of the stored configuration in one change, also a profile that is gone") {
+		val stored = baseConfig.copy(profiles = mapOf("work" to profile("work", hash = HashAlgorithm.SHA384)))
+		coEvery { trustStore.scopes() } returns emptySet<TrustScope>().right()
+		val saved = slot<AppConfig>()
+		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
+		val make = { current: AppConfig ->
+			(current.profiles["work"] ?: profile("work")).copy(description = "Office")
+		}
+
+		for (config in listOf(stored, baseConfig)) {
+			clearMocks(configRepository, answers = false)
+			coEvery { configRepository.loadConfig() } returns config.right()
+			val made = make(config)
+
+			useCase.checkUpsertFrom(make).shouldBeRight()
+			useCase.upsertFrom(make).shouldBeRight() shouldBe made
+
+			saved.captured shouldBe config.copy(profiles = mapOf("work" to made))
+			coVerify(exactly = 1) { configRepository.changeConfig(any()) }
+			coVerify(exactly = 1) { configRepository.saveConfig(any()) }
+		}
+	}
+
+	test("upsertFrom and checkUpsertFrom refuse the profile they make as upsert does, and save nothing") {
+		coEvery { configRepository.loadConfig() } returns
+			baseConfig.copy(profiles = mapOf("work" to profile("work", hash = HashAlgorithm.SHA384))).right()
+		val disabling = { current: AppConfig ->
+			current.profiles.getValue("work").copy(disabledHashAlgorithms = setOf(HashAlgorithm.SHA384))
+		}
+
+		val disabled = ConfigurationError.profileDisablesOwnHash("work", "SHA384")
+		useCase.upsertFrom(disabling).shouldBeLeft() shouldBe disabled
+		useCase.checkUpsertFrom(disabling).shouldBeLeft() shouldBe disabled
+		val reserved = ConfigurationError.profileNameReserved("none")
+		useCase.upsertFrom { profile("none") }.shouldBeLeft() shouldBe reserved
+		useCase.checkUpsertFrom { profile("none") }.shouldBeLeft() shouldBe reserved
+
+		val failure = ConfigurationError.loadFailed(details = "config.json is not valid JSON")
+		coEvery { configRepository.loadConfig() } returns failure.left()
+		useCase.upsertFrom { profile("work") }.shouldBeLeft() shouldBe failure
+		useCase.checkUpsertFrom { profile("work") }.shouldBeLeft() shouldBe failure
+
+		coVerify(exactly = 0) { trustStore.scopes() }
+		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
+	}
+
 	test("remove keeps the certificates of a profile that another program creates once the removed one is gone") {
 		val stored = MutableStateFlow(baseConfig.copy(profiles = mapOf("work" to profile("work"))))
 		coEvery { configRepository.loadConfig() } answers { stored.value.right() }

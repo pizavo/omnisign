@@ -75,6 +75,38 @@ class ManageProfileUseCase(
     }
 
     /**
+     * Save a profile that [make] works out from the stored configuration: [upsert] with what [make] returns for
+     * the configuration as it is stored at that moment, in the same change of it. A form that was open while
+     * another program could change the profile saves through this, so that it puts what the user changed onto the
+     * profile as it is stored rather than replace it with the one it was opened with. Unlike [edit], it also saves
+     * a profile that is stored no longer.
+     *
+     * @param make Makes the profile from the stored configuration. It must wait for no person and no network, as
+     *   [ConfigRepository.changeConfig] describes.
+     * @return The saved profile, or an error, such as the one for a profile that [upsert] refuses.
+     */
+    suspend fun upsertFrom(make: suspend (AppConfig) -> ProfileConfig): OperationResult<ProfileConfig> {
+        lateinit var profile: ProfileConfig
+        return configRepository.changeConfig { current ->
+            profile = make(current)
+            profile.disabledOverrideError()?.left() ?: withProfile(profile, current)
+        }.map { profile }
+    }
+
+    /**
+     * Whether [upsertFrom] refuses what [make] works out from the configuration as it is stored now, found out
+     * without dropping or saving anything, as [checkUpsert] does for [upsert].
+     *
+     * @param make Makes the profile from the stored configuration.
+     * @return Unit when nothing known now stands in the way, or the error [upsertFrom] would return.
+     */
+    suspend fun checkUpsertFrom(make: suspend (AppConfig) -> ProfileConfig): OperationResult<Unit> =
+        configRepository.loadConfig().flatMap { current ->
+            val profile = make(current)
+            profile.disabledOverrideError()?.left() ?: acceptName(profile.name, current)
+        }
+
+    /**
      * Create a profile, refusing a name a stored profile already has.
      *
      * Behaves as [upsert] does for a name no stored profile owns. When a stored profile owns the name of

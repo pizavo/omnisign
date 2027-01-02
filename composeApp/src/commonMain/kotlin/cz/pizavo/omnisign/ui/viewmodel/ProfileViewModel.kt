@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import arrow.core.flatMap
 import arrow.core.getOrElse
 import arrow.core.right
+import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
@@ -343,16 +344,19 @@ class ProfileViewModel(
      * Persist the current edit state as a profile and return to the listing view.
      *
      * Stores a newly entered TSA password in the OS credential store first, which can wait for the
-     * keyring to be unlocked, but only once [ManageProfileUseCase.checkUpsert] accepts the profile, so
-     * that a profile that is refused leaves no password behind. The configuration is then read again,
-     * so that what Settings, an import or the CLI changed while the form was open, that wait included,
-     * is kept, as [profileToSave] tells. The result is saved through [ManageProfileUseCase.upsert]
-     * and the profile list is refreshed. A password the store does not keep becomes the error and
-     * nothing is saved, so the profile never names a password that is not there, and a failed read
-     * becomes the error too. A password entered while the credential store keeps passwords in
-     * memory only, where it would be gone once the application exits, is refused the same way
-     * before anything is stored ([ProfileError.TsaPasswordNotKept]). An error from the save or from
-     * the trust store is kept as localizable text, so the panel shows it in the UI's language.
+     * keyring to be unlocked, but only once [ManageProfileUseCase.checkUpsertFrom] accepts the profile,
+     * so that a profile that is refused leaves no password behind. What the user changed is then put
+     * onto the profile as it is stored by that time ([profileToSave]), in one change of the
+     * configuration ([ManageProfileUseCase.upsertFrom]), so that what Settings, an import or the CLI
+     * changed while the form was open, that wait included, is kept, and the profile list is refreshed.
+     * A password the store does not keep becomes the error and nothing is saved, so the profile never
+     * names a password that is not there, and a failed read becomes the error too. A password entered
+     * while the credential store keeps passwords in memory only, where it would be gone once the
+     * application exits, is refused the same way before anything is stored
+     * ([ProfileError.TsaPasswordNotKept]). An error from the save or from
+     * the trust store is kept as localizable text, so the panel shows it in the UI's language. After one
+     * from the trust store, the profile is saved and the editor stays open for the staged certificates
+     * ([stayOpenAfterSave]).
      */
     fun saveEdit() {
         val editState = _state.value.editState ?: return
@@ -362,11 +366,9 @@ class ProfileViewModel(
         }
         _state.update { it.copy(editState = editState.copy(saving = true, error = null)) }
         viewModelScope.launch {
-            profileToSave(editState)
-                .flatMap { manageProfileUseCase.checkUpsert(it) }
+            manageProfileUseCase.checkUpsertFrom { profileToSave(editState, it) }
                 .flatMap { withContext(ioDispatcher) { storeTsaPasswordIfNeeded(editState) } }
-                .flatMap { profileToSave(editState) }
-                .flatMap { manageProfileUseCase.upsert(it) }
+                .flatMap { manageProfileUseCase.upsertFrom { profileToSave(editState, it) } }
                 .fold(
                     ifLeft = { error ->
                         _state.update {
@@ -378,7 +380,7 @@ class ProfileViewModel(
                             )
                         }
                     },
-                    ifRight = {
+                    ifRight = { saved ->
                         val store = trustStore
                         val certError = if (store != null) {
                             applyStagedTrustedCertChanges(
@@ -391,14 +393,11 @@ class ProfileViewModel(
                             null
                         }
                         if (certError != null) {
-                            _state.update {
-                                it.copy(
-                                    editState = editState.copy(
-                                        saving = false,
-                                        error = ProfileError.Domain(certError.localizableText()),
-                                    ),
-                                )
-                            }
+                            stayOpenAfterSave(
+                                clicked = editState,
+                                saved = saved,
+                                error = ProfileError.Domain(certError.localizableText()),
+                            )
                         } else {
                             _initialEditState.value = null
                             _state.update {
@@ -415,16 +414,45 @@ class ProfileViewModel(
     }
 
     /**
-     * The profile that saving [editState] writes now, or why the configuration cannot be read: the form
-     * copied onto the profile as it is stored now, or as it was loaded when it is no longer stored, with
-     * a timestamp toggle left on Inherit resolved against the global level as it is now (see
+     * The profile that saving [editState] writes over the stored [config]: what the user changed in the form
+     * put onto the profile as it is stored there, or as it was loaded when it is no longer stored, with a
+     * timestamp toggle left on Inherit resolved against the global level of [config] (see
      * [ProfileEditState.toProfileConfig]).
      */
-    private suspend fun profileToSave(editState: ProfileEditState): OperationResult<ProfileConfig> =
-        getConfigUseCase().map { config ->
-            val stored = config.profiles[editState.profileName] ?: editState.loadedProfile
-            editState.toProfileConfig(config.global.defaultSignatureLevel, stored)
+    private fun profileToSave(editState: ProfileEditState, config: AppConfig): ProfileConfig =
+        editState.toProfileConfig(
+            globalLevel = config.global.defaultSignatureLevel,
+            base = config.profiles[editState.profileName] ?: editState.loadedProfile,
+        )
+
+    /**
+     * Leave the editor open with [error] after a save that was [clicked] and wrote [saved], but whose staged
+     * certificates the trust store refused. They stay staged, and every other field shows [saved] and has it as
+     * its new baseline, so that the next save takes none of them for a change of the user, unless it was edited
+     * while the save ran. A TSA password the save stored is cleared from the form. Nothing happens when that
+     * editor was left meanwhile, also when it was opened again since, as a form loaded anew is not being saved.
+     */
+    private suspend fun stayOpenAfterSave(clicked: ProfileEditState, saved: ProfileConfig, error: ProfileError) {
+        val baseline = ProfileEditState.from(
+            profile = saved,
+            hasStoredPassword = withContext(ioDispatcher) { hasStoredTsaPassword(saved) },
+            trustedCertificates = clicked.trustedCertificates,
+        ).copy(
+            trustedCertsAvailable = clicked.trustedCertsAvailable,
+            trustedCertsReadError = clicked.trustedCertsReadError,
+        )
+        val open = _state.value.editState
+        if (open?.profileName != saved.name || !open.saving) return
+        _initialEditState.value = baseline
+        updateEditState { live ->
+            live.putOnto(stored = baseline, loaded = clicked).copy(
+                loadedProfile = saved,
+                hasStoredPassword = baseline.hasStoredPassword,
+                saving = false,
+                error = error,
+            )
         }
+    }
 
     /**
      * Check whether a TSA password is stored under the credential key of [profile]'s timestamp server,

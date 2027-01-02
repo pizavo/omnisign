@@ -30,10 +30,11 @@ directories](../installation.mdx#configuration--log-directories) describes.
 ## Profile settings
 
 Each profile can override any combination of the following settings. Fields not specified
-in a profile inherit from the global configuration. Saving changes only what the editor shows:
-settings it has no field for, such as a validation policy or algorithm expiration settings set
-with the CLI, or OCSP and CRL timeouts from an imported profile, keep the values they have when
-you click **Save**, including changes the CLI made to them while the editor was open.
+in a profile inherit from the global configuration. Saving writes only what you changed, by the same
+rules as [Settings](settings.mdx): every other setting keeps the value it has when you click
+**Save**, including what the CLI changed while the editor was open. That holds for settings the editor
+has no field for, too, such as a validation policy or algorithm expiration settings set with the CLI,
+or OCSP and CRL timeouts from an imported profile.
 
 ### Signing overrides
 
