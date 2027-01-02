@@ -47,7 +47,7 @@ import kotlinx.coroutines.sync.withLock
  * from both the cache and the store — the UI would have nothing to highlight for
  * an orphaned name and the server would reject the eventual operation anyway.
  *
- * [saveConfig] always returns [ConfigurationError.SaveFailed] because the
+ * [changeConfig] always returns [ConfigurationError.SaveFailed] because the
  * server's `signing.yml` is provider-authored and the web target has no write
  * surface against it. [setActiveProfile] is the exception: it persists the new
  * selection in [profileSelectionStore] (not to the server) and reflects it in the
@@ -79,7 +79,9 @@ class RemoteConfigRepository(
         fetchAndCache()
     }
 
-    override suspend fun saveConfig(config: AppConfig): OperationResult<Unit> =
+    override suspend fun changeConfig(
+        change: suspend (AppConfig) -> OperationResult<AppConfig>,
+    ): OperationResult<AppConfig> =
         ConfigurationError.saveNotSupportedOnWeb(
             details = "The OmniSign server's configuration is provider-authored and read-only over the API",
         ).left()

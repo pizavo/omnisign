@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.remote
 
+import arrow.core.right
 import cz.pizavo.omnisign.api.model.responses.GlobalConfigResponse
 import cz.pizavo.omnisign.api.model.responses.ProfileConfigResponse
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
@@ -139,11 +140,13 @@ class RemoteConfigRepositoryTest : FunSpec({
 		repository.getCurrentConfig().activeProfile shouldBe "qualified"
 	}
 
-	test("refuses to save because the server's configuration is provider-authored") {
+	test("refuses to change because the server's configuration is provider-authored") {
 		val repository = RemoteConfigRepository(configClient(intArrayOf(0)), RecordingProfileSelectionStore())
 		val config = repository.loadConfig().shouldBeRight()
 
-		repository.saveConfig(config).shouldBeLeft()
+		repository.changeConfig { it.copy(activeProfile = null).right() }.shouldBeLeft()
+
+		repository.getCurrentConfig() shouldBe config
 	}
 
 	test("maps a fetch that failed for no reason the user can act on to the generic message") {

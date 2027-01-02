@@ -425,6 +425,9 @@ enum class MessageKey {
 	 */
 	CONFIG_UNREADABLE_NOT_OVERWRITTEN,
 
+	/** Another process is changing the configuration, so a change to it was not made. */
+	CONFIG_BUSY,
+
 	/** The on-disk configuration file is read-only, so a save that would replace it was refused (arg: file path). */
 	CONFIG_READ_ONLY,
 

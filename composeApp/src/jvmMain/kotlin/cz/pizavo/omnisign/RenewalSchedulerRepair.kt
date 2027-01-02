@@ -1,6 +1,6 @@
 package cz.pizavo.omnisign
 
-import arrow.core.flatMap
+import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
 import cz.pizavo.omnisign.domain.port.SchedulerPort
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
@@ -81,11 +81,9 @@ class RenewalSchedulerRepair(
 	 * logged, and the next start registers the job again.
 	 */
 	private suspend fun saveProgram(program: String) {
-		configRepository.loadConfig()
-			.flatMap { config ->
-				configRepository.saveConfig(
-					config.copy(schedulerConfig = config.schedulerConfig.copy(cliExecutablePath = program)),
-				)
+		configRepository
+			.changeConfig { config ->
+				config.copy(schedulerConfig = config.schedulerConfig.copy(cliExecutablePath = program)).right()
 			}
 			.onLeft { logger.warn { "Could not save $program as the program of the daily renewal job: ${it.message}" } }
 	}

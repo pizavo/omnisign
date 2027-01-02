@@ -22,10 +22,10 @@ import java.nio.file.Path
  *   given with a policy other than the custom one, or the custom policy is given while neither
  *   [policyFile] nor [fileInEffect] names a file.
  */
-suspend fun CliktCommand.requireUsableValidationPolicy(
+inline fun CliktCommand.requireUsableValidationPolicy(
 	policy: ValidationPolicyType?,
 	policyFile: Path?,
-	fileInEffect: suspend () -> String?,
+	fileInEffect: () -> String?,
 ): ValidationPolicyType? {
 	if (policyFile != null && policy != null && policy != ValidationPolicyType.CUSTOM_FILE) {
 		echo(

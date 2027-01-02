@@ -82,6 +82,21 @@ fun CliktCommand.withNewTimestampPassword(
 }
 
 /**
+ * This timestamp server, naming the password stored under [newKey] when that is the key of its URL and username
+ * ([TimestampServerConfig.credentialKeyFor]), or as it is for any other key and for `null`.
+ *
+ * A command stores a new password before it changes the configuration, so another program may have pointed the
+ * configuration at another server by the time it does. The password is not that server's, which then keeps the key
+ * it has.
+ */
+fun TimestampServerConfig.namingNewPassword(newKey: String?): TimestampServerConfig =
+	if (newKey != null && username?.let { TimestampServerConfig.credentialKeyFor(url, it) } == newKey) {
+		copy(credentialKey = newKey)
+	} else {
+		this
+	}
+
+/**
  * Stop the command, having saved nothing, when timestamp server settings would be stored while no timestamp
  * server URL is set. Saved without one, they would make a timestamp server that every timestamp fails
  * against, and a profile's timestamp server replaces the global one with all its settings. A password is

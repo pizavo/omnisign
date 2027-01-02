@@ -192,16 +192,31 @@ interface TrustStore {
  * be picked up again. A read-only store is left as it is.
  *
  * @param profileNames Names of the scopes that are kept: those [ownedProfileScopeNames] gives for the
- *   profiles of the configuration.
+ *   profiles of the configuration, which nobody else may change meanwhile.
  * @return Unit once every other profile scope is gone, or the first error, with the scopes before it
  *   already dropped.
  */
-suspend fun TrustStore.clearOrphanedProfileScopes(profileNames: Set<String>): OperationResult<Unit> {
+suspend fun TrustStore.clearOrphanedProfileScopes(profileNames: Set<String>): OperationResult<Unit> =
+	clearOrphanedProfileScopes { profileNames.right() }
+
+/**
+ * Drop the scope of every profile that is gone, as the other [clearOrphanedProfileScopes] does, while another
+ * program may be creating profiles.
+ *
+ * The profiles are read after the scopes are listed: a profile is saved before it is given a certificate, so the
+ * profile of every scope in that list is among those read, unless it is gone.
+ *
+ * @param profileNames Reads the names of the scopes that are kept, as the configuration has them at that moment.
+ * @return Unit once the scope of every profile that is gone is dropped, or the first error, with the scopes before
+ *   it already dropped.
+ */
+suspend fun TrustStore.clearOrphanedProfileScopes(
+	profileNames: suspend () -> OperationResult<Set<String>>,
+): OperationResult<Unit> {
 	if (readOnly) return Unit.right()
-	val orphaned = scopes().getOrElse { return it.left() }
-		.filterIsInstance<TrustScope.Profile>()
-		.filter { it.name !in profileNames }
-	for (scope in orphaned) clearProfileScope(scope.name).getOrElse { return it.left() }
+	val scopes = scopes().getOrElse { return it.left() }.filterIsInstance<TrustScope.Profile>()
+	val kept = profileNames().getOrElse { return it.left() }
+	for (scope in scopes.filter { it.name !in kept }) clearProfileScope(scope.name).getOrElse { return it.left() }
 	return Unit.right()
 }
 

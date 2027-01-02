@@ -83,6 +83,13 @@ sealed interface ConfigurationError : OperationError, LocalizableError {
 		fun unreadableNotOverwritten(path: String, details: String? = null, cause: Throwable? = null): SaveFailed =
 			SaveFailed(LocalizableText.of(MessageKey.CONFIG_UNREADABLE_NOT_OVERWRITTEN, path), details, cause)
 
+		/**
+		 * Another OmniSign process kept [lockFile] locked for as long as the change waited for it, so the
+		 * change was not made.
+		 */
+		fun busy(lockFile: String): SaveFailed =
+			SaveFailed(LocalizableText.of(MessageKey.CONFIG_BUSY), details = lockFile)
+
 		/** The configuration file at [path] is read-only, so a save that would replace it was refused. */
 		fun readOnly(path: String): SaveFailed =
 			SaveFailed(LocalizableText.of(MessageKey.CONFIG_READ_ONLY, path))

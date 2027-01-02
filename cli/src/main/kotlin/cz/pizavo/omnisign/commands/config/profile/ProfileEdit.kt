@@ -19,6 +19,7 @@ import cz.pizavo.omnisign.cli.PROFILE_TIMESTAMP_USERNAME_NOTE
 import cz.pizavo.omnisign.cli.asSensitive
 import cz.pizavo.omnisign.cli.expiryOverrides
 import cz.pizavo.omnisign.cli.failWith
+import cz.pizavo.omnisign.cli.namingNewPassword
 import cz.pizavo.omnisign.cli.refuseClearFlagClashes
 import cz.pizavo.omnisign.cli.requirePersistentCredentialStore
 import cz.pizavo.omnisign.cli.requireTimestampServerUrl
@@ -55,7 +56,8 @@ import org.koin.core.component.inject
  *
  * The TSA password is stored in the OS-native credential store (keychain) and
  * never written to the plain-text config file. It is stored last, after every check of the edit, so that an
- * edit that is refused stores none.
+ * edit that is refused stores none. The options are then applied to the profile as it is stored by that time
+ * ([ManageProfileUseCase.edit]), so that what another program changed in it meanwhile is kept.
  *
  * The file of the custom validation policy is stored absolute ([toStoredPath]), and giving it selects
  * that policy. The custom policy without a file, given here, kept in the profile or set in the global
@@ -214,24 +216,17 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 		manageProfile.get(name).fold(
 			ifLeft = { failWith(it) },
 			ifRight = { existing ->
-				val selectedPolicy = if (clearValidationPolicy) {
-					null
-				} else {
-					requireUsableValidationPolicy(validationPolicy, validationPolicyFile) {
-						existing.validation?.customPolicyPath
-							?: configRepository.getCurrentConfig().global.validation.customPolicyPath
-					}
-				}
-				val patched = buildPatchedProfile(existing, selectedPolicy)
+				val patched = buildPatchedProfile(existing)
 				patched.disabledOverrideError()?.let { failWith(it, "Failed to save profile") }
+				val newPassword = resolvePasswordOption(timestampPassword, passwordCallback)
 				val updated = patched.copy(
-					timestampServer = withNewTimestampPassword(
-						patched.timestampServer,
-						resolvePasswordOption(timestampPassword, passwordCallback),
-						credentialStore,
-					)
+					timestampServer = withNewTimestampPassword(patched.timestampServer, newPassword, credentialStore)
 				)
-				manageProfile.upsert(updated).fold(
+				val newKey = updated.timestampServer?.credentialKey.takeIf { newPassword != null }
+				manageProfile.edit(name) { stored ->
+					val edited = buildPatchedProfile(stored)
+					edited.copy(timestampServer = edited.timestampServer?.namingNewPassword(newKey))
+				}.fold(
 					ifLeft = { failWith(it, "Failed to save profile") },
 					ifRight = {
 						echo("✅ Profile '$name' updated.")
@@ -282,11 +277,20 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 	)
 	
 	/**
-	 * Merge the supplied options onto [existing], leaving untouched fields intact, with [policy], the
-	 * validation policy the options select ([requireUsableValidationPolicy]).
+	 * Merge the supplied options onto [existing], leaving untouched fields intact. Options that do not fit it,
+	 * such as the custom validation policy while no file is set for it, stop the command
+	 * ([requireUsableValidationPolicy]).
 	 */
 	@Suppress("CyclomaticComplexMethod")
-	private fun buildPatchedProfile(existing: ProfileConfig, policy: ValidationPolicyType?): ProfileConfig {
+	private suspend fun buildPatchedProfile(existing: ProfileConfig): ProfileConfig {
+		val policy = if (clearValidationPolicy) {
+			null
+		} else {
+			requireUsableValidationPolicy(validationPolicy, validationPolicyFile) {
+				existing.validation?.customPolicyPath
+					?: configRepository.getCurrentConfig().global.validation.customPolicyPath
+			}
+		}
 		val patchedTs = buildPatchedTimestampConfig(existing.timestampServer)
 		return existing.copy(
 			description = when {

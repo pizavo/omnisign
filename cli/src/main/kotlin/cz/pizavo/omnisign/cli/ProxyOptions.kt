@@ -24,7 +24,9 @@ import cz.pizavo.omnisign.platform.PasswordCallback
  * password is stored in the OS keychain under [HttpProxyConfig.CREDENTIAL_SERVICE], keyed by the
  * username, host and port ([HttpProxyConfig.credentialKeyFor]), and never in the configuration
  * file. A command checks the options with [check] before it stores anything, reads the password with
- * [newPassword], and then builds the proxy to save with [updated], which stores the password.
+ * [newPassword], and stores it with [updated], which builds the proxy to save. As another program may have
+ * changed the stored proxy by the time the command saves, it applies the options to that one then
+ * ([appliedTo]).
  */
 class ProxyOptions : OptionGroup(
 	name = "Proxy",
@@ -101,6 +103,22 @@ class ProxyOptions : OptionGroup(
 	 * password would be stored while [credentialStore] keeps nothing past this process.
 	 */
 	fun check(command: CliktCommand, existing: HttpProxyConfig?, credentialStore: CredentialStore) {
+		checkProxy(command, existing)
+		if (!clear && password != null && !credentialStore.isPersistent) {
+			refuse(
+				command,
+				"Cannot store the proxy password: no keyring is available, so it would be lost when this " +
+						"command exits. On Linux, the keyring is a Secret Service provider such as GNOME Keyring, " +
+						"KWallet or KeePassXC"
+			)
+		}
+	}
+
+	/**
+	 * Stop [command] with status 1 when the options cannot make a proxy out of [existing], as [check]
+	 * describes, the credential store aside.
+	 */
+	private fun checkProxy(command: CliktCommand, existing: HttpProxyConfig?) {
 		if (clear || !given) return
 		val effectiveHost = host?.trim() ?: existing?.host
 		when {
@@ -135,14 +153,6 @@ class ProxyOptions : OptionGroup(
 						"with --proxy-username, in the same command or an earlier one"
 			)
 		}
-		if (password != null && !credentialStore.isPersistent) {
-			refuse(
-				command,
-				"Cannot store the proxy password: no keyring is available, so it would be lost when this " +
-						"command exits. On Linux, the keyring is a Secret Service provider such as GNOME Keyring, " +
-						"KWallet or KeePassXC"
-			)
-		}
 	}
 
 	/**
@@ -173,23 +183,48 @@ class ProxyOptions : OptionGroup(
 		credentialStore: CredentialStore,
 		alreadyStored: String?,
 	): HttpProxyConfig? {
+		val patched = patched(existing)
+		val user = patched?.username
+		if (!given || newPassword == null || user == null) return patched
+		return patched.copy(
+			credentialKey = storePassword(
+				command, credentialStore, patched.host, patched.port, user, newPassword, alreadyStored
+			)
+		)
+	}
+
+	/**
+	 * The proxy to save over [existing], the one that is stored at the moment of the save, as [updated]
+	 * builds it over the one read before. [command] stops with status 1, having saved no setting, when the
+	 * options no longer make a proxy out of it, as when another program has just removed it.
+	 *
+	 * @param newKey The key [updated] has stored a new password under, or `null` for none. The proxy names
+	 *   it only when it is the key of its own host, port and username.
+	 */
+	fun appliedTo(command: CliktCommand, existing: HttpProxyConfig?, newKey: String?): HttpProxyConfig? {
+		checkProxy(command, existing)
+		val patched = patched(existing) ?: return null
+		val ownKey = patched.username?.let { HttpProxyConfig.credentialKeyFor(patched.host, patched.port, it) }
+		return if (given && newKey != null && newKey == ownKey) patched.copy(credentialKey = newKey) else patched
+	}
+
+	/**
+	 * [existing] with the options given applied, the new password aside: `null` for [clear], and [existing]
+	 * when no option of the group was given.
+	 */
+	private fun patched(existing: HttpProxyConfig?): HttpProxyConfig? {
 		if (clear) return null
 		if (!given) return existing
 		val effectiveHost = host?.trim() ?: existing?.host.orEmpty()
 		val effectivePort = port ?: existing?.port ?: HttpProxyConfig.MIN_PORT
 		val effectiveUsername = effectiveUsername(existing)
-		val credentialKey = when {
-			effectiveUsername == null -> null
-			newPassword != null -> storePassword(
-				command, credentialStore, effectiveHost, effectivePort, effectiveUsername, newPassword, alreadyStored
-			)
-			else -> existing?.credentialKeyKeptFor(effectiveHost, effectivePort, effectiveUsername)
-		}
 		return HttpProxyConfig(
 			host = effectiveHost,
 			port = effectivePort,
 			username = effectiveUsername,
-			credentialKey = credentialKey,
+			credentialKey = effectiveUsername?.let {
+				existing?.credentialKeyKeptFor(effectiveHost, effectivePort, it)
+			},
 			bypassHosts = when {
 				clearBypass -> emptyList()
 				bypass.isNotEmpty() -> bypass.map { it.trim() }

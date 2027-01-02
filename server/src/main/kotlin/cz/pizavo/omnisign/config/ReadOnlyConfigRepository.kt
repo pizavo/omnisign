@@ -12,7 +12,7 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
  * provider's `signing.yml` (see [SigningConfigLoader]).
  *
  * The server is read-only to its clients: the signing/validation policy is fixed at deploy
- * time, so [saveConfig] always fails and [loadConfig] / [getCurrentConfig] return the
+ * time, so [changeConfig] always fails and [loadConfig] / [getCurrentConfig] return the
  * immutable startup configuration. This binding replaces the desktop home-directory
  * [cz.pizavo.omnisign.data.repository.FileConfigRepository] — which writes a default file and
  * reads from the user's home directory — for the server process.
@@ -27,13 +27,15 @@ class ReadOnlyConfigRepository(private val config: AppConfig) : ConfigRepository
 	override suspend fun loadConfig(): OperationResult<AppConfig> = config.right()
 
 	/**
-	 * Reject the save: server signing configuration is fixed at startup and cannot be
+	 * Reject the change: server signing configuration is fixed at startup and cannot be
 	 * mutated at runtime.
 	 *
-	 * @param config Ignored.
+	 * @param change Not run.
 	 * @return A [ConfigurationError.SaveFailed] describing the read-only contract.
 	 */
-	override suspend fun saveConfig(config: AppConfig): OperationResult<Unit> =
+	override suspend fun changeConfig(
+		change: suspend (AppConfig) -> OperationResult<AppConfig>,
+	): OperationResult<AppConfig> =
 		ConfigurationError.serverReadOnly(
 			details = "The server loads its signing/validation policy from signing.yml at " +
 				"startup; runtime changes are not supported.",
@@ -45,7 +47,7 @@ class ReadOnlyConfigRepository(private val config: AppConfig) : ConfigRepository
 	override suspend fun getCurrentConfig(): AppConfig = config
 
 	/**
-	 * Reject the active-profile update for the same reason [saveConfig] does: the server's
+	 * Reject the active-profile update for the same reason [changeConfig] does: the server's
 	 * configuration is fixed at startup. The server is stateless for the per-session active
 	 * profile — operation routes apply whichever profile the request carries in its `profile`
 	 * field — so there is no notion of a server-side active-profile selection to update.

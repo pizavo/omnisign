@@ -9,7 +9,9 @@ import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.repository.changesBySaving
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
+import cz.pizavo.omnisign.domain.repository.savingConfigRepository
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
@@ -28,10 +30,13 @@ import io.mockk.slot
  */
 class SetGlobalConfigUseCaseTest : FunSpec({
 
-	val configRepository: ConfigRepository = mockk()
+	val configRepository = savingConfigRepository()
 	val useCase = SetGlobalConfigUseCase(configRepository)
 
-	beforeTest { clearMocks(configRepository) }
+	beforeTest {
+		clearMocks(configRepository)
+		configRepository.changesBySaving()
+	}
 
 	val baseConfig = AppConfig(
 		global = GlobalConfig(

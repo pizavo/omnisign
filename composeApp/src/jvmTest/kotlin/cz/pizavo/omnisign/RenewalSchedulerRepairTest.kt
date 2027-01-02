@@ -128,7 +128,7 @@ class RenewalSchedulerRepairTest : FunSpec({
 
 	test("registers the job again for the running program with the saved run time and log file, and saves it") {
 		val saved = configNaming(goneProgram)
-		configRepository.saveConfig(saved).shouldBeRight()
+		configRepository.store(saved).shouldBeRight()
 
 		val logged = loggedDuring { repair() }
 
@@ -139,7 +139,7 @@ class RenewalSchedulerRepairTest : FunSpec({
 	}
 
 	test("registers the job again without a log file when the saved one is blank") {
-		configRepository.saveConfig(configNaming(goneProgram, log = "  ")).shouldBeRight()
+		configRepository.store(configNaming(goneProgram, log = "  ")).shouldBeRight()
 
 		repair()
 
@@ -148,7 +148,7 @@ class RenewalSchedulerRepairTest : FunSpec({
 
 	test("registers a job the user switched off for the running program too, and does not switch it on") {
 		val saved = configNaming(goneProgram)
-		configRepository.saveConfig(saved).shouldBeRight()
+		configRepository.store(saved).shouldBeRight()
 		every { schedulerPort.status() } returns SchedulerStatus.SWITCHED_OFF
 
 		repair()
@@ -159,7 +159,7 @@ class RenewalSchedulerRepairTest : FunSpec({
 	}
 
 	test("takes a saved program that is no path the file system can take for one that is gone") {
-		configRepository.saveConfig(configNaming("C:/Omni${Char(0)}Sign/OmniSign.exe")).shouldBeRight()
+		configRepository.store(configNaming("C:/Omni${Char(0)}Sign/OmniSign.exe")).shouldBeRight()
 
 		repair()
 
@@ -168,13 +168,13 @@ class RenewalSchedulerRepairTest : FunSpec({
 	}
 
 	test("keeps what was saved to the configuration while the job was registered again") {
-		configRepository.saveConfig(configNaming(goneProgram)).shouldBeRight()
+		configRepository.store(configNaming(goneProgram)).shouldBeRight()
 		every { schedulerPort.install(any(), any(), any(), any(), any()) } answers {
 			runBlocking {
 				val settings = FileConfigRepository(configFile)
 				val current = settings.loadConfig().shouldBeRight()
 				val work = ProfileConfig(name = "work")
-				settings.saveConfig(current.copy(profiles = mapOf("work" to work))).shouldBeRight()
+				settings.store(current.copy(profiles = mapOf("work" to work))).shouldBeRight()
 			}
 		}
 
@@ -186,7 +186,7 @@ class RenewalSchedulerRepairTest : FunSpec({
 	}
 
 	test("leaves the job and the configuration alone while the saved program exists") {
-		configRepository.saveConfig(configNaming(programAt("omnisign-cli/omnisign.exe"))).shouldBeRight()
+		configRepository.store(configNaming(programAt("omnisign-cli/omnisign.exe"))).shouldBeRight()
 		val before = configFile.readText()
 
 		repair()
@@ -198,7 +198,7 @@ class RenewalSchedulerRepairTest : FunSpec({
 
 	test("leaves the job and the configuration alone when the configuration names no program") {
 		for (program in listOf(null, "", "  ")) {
-			configRepository.saveConfig(configNaming(program)).shouldBeRight()
+			configRepository.store(configNaming(program)).shouldBeRight()
 			val before = configFile.readText()
 
 			repair()
@@ -210,7 +210,7 @@ class RenewalSchedulerRepairTest : FunSpec({
 	}
 
 	test("leaves the job and the configuration alone when there are no renewal jobs") {
-		configRepository.saveConfig(configNaming(goneProgram, withJob = false)).shouldBeRight()
+		configRepository.store(configNaming(goneProgram, withJob = false)).shouldBeRight()
 		val before = configFile.readText()
 
 		repair()
@@ -220,7 +220,7 @@ class RenewalSchedulerRepairTest : FunSpec({
 	}
 
 	test("leaves the configuration alone and registers nothing when the job is not registered") {
-		configRepository.saveConfig(configNaming(goneProgram)).shouldBeRight()
+		configRepository.store(configNaming(goneProgram)).shouldBeRight()
 		val before = configFile.readText()
 		every { schedulerPort.status() } returns SchedulerStatus.NOT_INSTALLED
 
@@ -232,7 +232,7 @@ class RenewalSchedulerRepairTest : FunSpec({
 	}
 
 	test("leaves the job and the configuration alone when the program the app runs from is not known") {
-		configRepository.saveConfig(configNaming(goneProgram)).shouldBeRight()
+		configRepository.store(configNaming(goneProgram)).shouldBeRight()
 		val before = configFile.readText()
 
 		repair(program = null)
@@ -254,7 +254,7 @@ class RenewalSchedulerRepairTest : FunSpec({
 	}
 
 	test("logs a job it could not register again, and leaves the configuration as it was") {
-		configRepository.saveConfig(configNaming(goneProgram)).shouldBeRight()
+		configRepository.store(configNaming(goneProgram)).shouldBeRight()
 		val before = configFile.readText()
 		every { schedulerPort.install(any(), any(), any(), any(), any()) } throws
 			IllegalStateException("schtasks refused")
@@ -266,7 +266,7 @@ class RenewalSchedulerRepairTest : FunSpec({
 	}
 
 	test("logs a failure to ask whether the job is registered, and registers nothing") {
-		configRepository.saveConfig(configNaming(goneProgram)).shouldBeRight()
+		configRepository.store(configNaming(goneProgram)).shouldBeRight()
 		val before = configFile.readText()
 		every { schedulerPort.status() } throws IllegalStateException("no systemd user instance")
 
@@ -279,7 +279,7 @@ class RenewalSchedulerRepairTest : FunSpec({
 
 	test("logs a configuration it could not save once the job is registered again") {
 		val failure = ConfigurationError.saveFailed(details = "disk full")
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		coEvery { repository.loadConfig() } returns configNaming(goneProgram).right()
 		coEvery { repository.saveConfig(any()) } returns failure.left()
 
@@ -294,7 +294,7 @@ class RenewalSchedulerRepairTest : FunSpec({
 
 	test("saves nothing, and logs it, when the configuration cannot be read again once the job is registered") {
 		val failure = ConfigurationError.unreadable(configFile.toString())
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		coEvery { repository.loadConfig() } returnsMany listOf(configNaming(goneProgram).right(), failure.left())
 		coEvery { repository.getCurrentConfig() } returns AppConfig()
 		coEvery { repository.saveConfig(any()) } returns Unit.right()

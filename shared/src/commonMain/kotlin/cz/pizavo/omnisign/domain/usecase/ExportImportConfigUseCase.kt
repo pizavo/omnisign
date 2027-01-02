@@ -36,7 +36,9 @@ import kotlin.io.encoding.Base64
  * Export operations read from the active configuration and produce a serialized string. When it cannot be
  * read, they fail with the read ([ConfigRepository.loadConfig]): an export of what an operation falls back
  * to, the defaults for example, would replace the user's configuration once it is imported.
- * Import operations deserialize a string and merge the result into the stored configuration.
+ * Import operations deserialize a string and merge the result into the stored configuration, in one change
+ * of it ([ConfigRepository.changeConfig]), which nobody else changes meanwhile. What they change in the
+ * [TrustStore] before the save belongs to that change.
  *
  * An import that adds or drops a profile keeps the [TrustStore] in step, as [ManageProfileUseCase]
  * does: a profile's directly trusted certificates are kept under a scope keyed by its name alone, so
@@ -95,11 +97,9 @@ class ExportImportConfigUseCase(
 	 * profile owns is dropped before it is saved, and when it lacks a stored profile, again after it is
 	 * saved, so neither an imported profile nor one created later inherits the certificates of a profile
 	 * that is gone. A failure before the save leaves the configuration as it was; one after it returns
-	 * the error with the imported configuration saved. The stored profiles are read with
-	 * [ConfigRepository.loadConfig], so a stored configuration that cannot be read fails the import
-	 * before any scope is dropped. [ConfigRepository.getCurrentConfig] would fall back on the
-	 * configuration last read, or on the defaults, with no profiles, when none was read, as in a fresh
-	 * CLI process, and every stored profile's scope would then look orphaned.
+	 * the error with the imported configuration saved. A stored configuration that cannot be read fails
+	 * the import before any scope is dropped. By the time scopes are dropped after the save, another
+	 * program may have created a profile, so the profiles are read again for that.
 	 *
 	 * The certificates the configuration carries inline are moved into the [TrustStore]: those of the
 	 * global settings into the global scope, and those of a profile into the scope of its name, by
@@ -140,20 +140,25 @@ class ExportImportConfigUseCase(
 		config.global.invalidAlgorithmDateError()?.let { return it.left() }
 		config.profiles.values.firstNotNullOfOrNull { it.invalidAlgorithmDateError() }?.let { return it.left() }
 		val inline = inlineCertificates(config).getOrElse { return it.left() }
-		val current = configRepository.loadConfig().getOrElse { return it.left() }
-		val stored = current.profiles.ownedProfileScopeNames()
 		val imported = config.profiles.ownedProfileScopeNames()
-		if (!stored.containsAll(imported)) {
-			trustStore.clearOrphanedProfileScopes(stored).getOrElse { return it.left() }
-		}
-		val moved = storeInline(inline).getOrElse { return it.left() }
-		val saved = config.copy(
-			global = config.global.asImportedOver(current),
-			profiles = config.profiles.mapValues { (_, profile) -> profile.asImportedOver(current) },
-		)
-		configRepository.saveConfig(saved).getOrElse { return it.left() }
-		if (!imported.containsAll(stored)) {
-			trustStore.clearOrphanedProfileScopes(imported).getOrElse { return it.left() }
+		var dropsProfile = false
+		var moved = emptySet<Pair<TrustScope, String>>()
+		configRepository.changeConfig { current ->
+			val stored = current.profiles.ownedProfileScopeNames()
+			dropsProfile = !imported.containsAll(stored)
+			if (!stored.containsAll(imported)) {
+				trustStore.clearOrphanedProfileScopes(stored).getOrElse { return@changeConfig it.left() }
+			}
+			moved = storeInline(inline).getOrElse { return@changeConfig it.left() }
+			config.copy(
+				global = config.global.asImportedOver(current),
+				profiles = config.profiles.mapValues { (_, profile) -> profile.asImportedOver(current) },
+			).right()
+		}.getOrElse { return it.left() }
+		if (dropsProfile) {
+			trustStore.clearOrphanedProfileScopes {
+				configRepository.loadConfig().map { it.profiles.ownedProfileScopeNames() }
+			}.getOrElse { return it.left() }
 		}
 		return moved.right()
 	}
@@ -186,8 +191,8 @@ class ExportImportConfigUseCase(
 	 * before the section is saved without them, and a failure to store one leaves the configuration as
 	 * it was. The timestamp server's password is named by the key of its server and username, unless the
 	 * stored configuration names it by the username alone with the same URL and username, as [importApp]
-	 * describes. The stored configuration is read with [ConfigRepository.loadConfig], so one that cannot
-	 * be read fails the import before a certificate is stored.
+	 * describes. A stored configuration that cannot be read fails the import before a certificate is
+	 * stored.
 	 *
 	 * @param text Serialized global configuration text.
 	 * @param format Format of the supplied text.
@@ -216,9 +221,11 @@ class ExportImportConfigUseCase(
 		global.invalidAlgorithmDateError()?.let { return it.left() }
 		val inline = inlineCertificates(TrustScope.Global, global.validation.trustedCertificates)
 			.getOrElse { return it.left() }
-		val current = configRepository.loadConfig().getOrElse { return it.left() }
-		val moved = storeInline(inline).getOrElse { return it.left() }
-		return configRepository.saveConfig(current.copy(global = global.asImportedOver(current))).map { moved }
+		var moved = emptySet<Pair<TrustScope, String>>()
+		return configRepository.changeConfig { current ->
+			moved = storeInline(inline).getOrElse { return@changeConfig it.left() }
+			current.copy(global = global.asImportedOver(current)).right()
+		}.map { moved }
 	}
 	
 	/**
@@ -292,8 +299,8 @@ class ExportImportConfigUseCase(
 	 * replaces a stored profile of such a name is saved. Before a profile of a new name is
 	 * saved, every trust scope no profile owns is dropped, as [clearOrphanedProfileScopes] describes,
 	 * so it does not inherit the certificates of a removed profile of that name; when that fails,
-	 * nothing is saved. The stored profiles are read with [ConfigRepository.loadConfig], so a stored
-	 * configuration that cannot be read fails the import before any scope is dropped.
+	 * nothing is saved. A stored configuration that cannot be read fails the import before any scope is
+	 * dropped.
 	 *
 	 * The certificates the profile carries inline are moved into the scope of the name it is saved
 	 * under, as [importApp] describes: each is read before anything is changed, all are stored after
@@ -331,19 +338,20 @@ class ExportImportConfigUseCase(
 			TrustScope.Profile(finalProfile.name),
 			finalProfile.validation?.trustedCertificates.orEmpty(),
 		).getOrElse { return it.left() }
-		val current = configRepository.loadConfig().getOrElse { return it.left() }
-		val owned = current.profiles.ownedProfileScopeNames()
-		if (finalProfile.name !in owned) {
-			if (isProfileClearingWord(finalProfile.name)) {
-				return ConfigurationError.profileNameReserved(finalProfile.name).left()
+		var moved = emptySet<Pair<TrustScope, String>>()
+		return configRepository.changeConfig { current ->
+			val owned = current.profiles.ownedProfileScopeNames()
+			if (finalProfile.name !in owned) {
+				if (isProfileClearingWord(finalProfile.name)) {
+					return@changeConfig ConfigurationError.profileNameReserved(finalProfile.name).left()
+				}
+				trustStore.clearOrphanedProfileScopes(owned).getOrElse { return@changeConfig it.left() }
 			}
-			trustStore.clearOrphanedProfileScopes(owned).getOrElse { return it.left() }
-		}
-		val moved = storeInline(inline).getOrElse { return it.left() }
-		val updated = current.copy(
-			profiles = current.profiles + (finalProfile.name to finalProfile.asImportedOver(current))
-		)
-		return configRepository.saveConfig(updated).map { finalProfile.name to moved }
+			moved = storeInline(inline).getOrElse { return@changeConfig it.left() }
+			current.copy(
+				profiles = current.profiles + (finalProfile.name to finalProfile.asImportedOver(current))
+			).right()
+		}.map { finalProfile.name to moved }
 	}
 
 	/**

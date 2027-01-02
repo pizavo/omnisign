@@ -7,6 +7,7 @@ import arrow.core.right
 import cz.pizavo.omnisign.data.repository.FileConfigRepository
 import cz.pizavo.omnisign.data.repository.readConfigText
 import cz.pizavo.omnisign.data.serializer.decodeDocument
+import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
@@ -38,14 +39,16 @@ private val logger = KotlinLogging.logger {}
  * imports them into the store, and then clears the inline lists from the configuration.
  *
  * It is idempotent and cheap to run on every startup: once the file holds no inline entries it only
- * parses the file and returns. Each certificate is migrated independently — one whose Base64 cannot
- * be decoded, or which the store rejects as not a certificate, is logged and skipped. When the store
- * cannot take a certificate for any other reason, as when its index cannot be read, the migration
- * stops and leaves the inline lists in the configuration, so that no certificate is lost and the
- * next run tries again. The store deduplicates by fingerprint, so a re-run after a failed save or a
- * stopped migration is safe.
+ * parses the file and returns. When it holds some, they are read again in the change of the configuration
+ * that clears them ([ConfigRepository.changeConfig]), and moved again when they are no longer the same, so
+ * that no list is cleared that another program has just put a certificate in. Each certificate is migrated
+ * independently — one whose Base64 cannot be decoded, or which the store rejects as not a certificate, is
+ * logged and skipped. When the store cannot take a certificate for any other reason, as when its index
+ * cannot be read, the migration stops and leaves the inline lists in the configuration, so that no
+ * certificate is lost and the next run tries again. The store deduplicates by fingerprint, so a re-run
+ * after a failed save or a stopped migration is safe.
  *
- * @property configRepository Loads and saves the live configuration when clearing the inline lists.
+ * @property configRepository Changes the live configuration to clear the inline lists.
  * @property trustStore Destination store the inline certificates are imported into.
  * @property configPath On-disk config file read for the legacy inline bytes; defaults to the
  *   desktop/CLI config location.
@@ -65,9 +68,23 @@ class MigrateTrustedCertificatesUseCase(
 	 *   configuration fails.
 	 */
 	suspend operator fun invoke(): OperationResult<Int> {
-		val inlineByScope = readLegacyInlineCerts()
-		if (inlineByScope.isEmpty()) return 0.right()
+		val inline = readLegacyInlineCerts()
+		if (inline.isEmpty()) return 0.right()
+		var migrated = moveToTrustStore(inline).getOrElse { return it.left() }
+		return configRepository.changeConfig { config ->
+			val current = readLegacyInlineCerts()
+			if (current != inline) migrated = moveToTrustStore(current).getOrElse { return@changeConfig it.left() }
+			withoutInlineCerts(config).right()
+		}.map { migrated }
+	}
 
+	/**
+	 * Add the certificates of [inlineByScope] to the [TrustStore], each to its scope, skipping those that are no
+	 * certificates.
+	 *
+	 * @return The number of certificates the store took, or the error of one that it could not take.
+	 */
+	private suspend fun moveToTrustStore(inlineByScope: Map<TrustScope, List<LegacyInlineCert>>): OperationResult<Int> {
 		var migrated = 0
 		for ((scope, certs) in inlineByScope) {
 			for (cert in certs) {
@@ -96,7 +113,7 @@ class MigrateTrustedCertificatesUseCase(
 			}
 		}
 
-		return clearInlineCerts().map { migrated }
+		return migrated.right()
 	}
 
 	/**
@@ -140,13 +157,11 @@ class MigrateTrustedCertificatesUseCase(
 		}
 
 	/**
-	 * Clear the inline `trustedCertificates` lists from the saved configuration (global and every
-	 * profile), leaving the rest of the configuration untouched. A configuration that cannot be read
-	 * ([ConfigRepository.loadConfig]) is not saved, and the next run migrates the same certificates again.
+	 * [config] with its `trustedCertificates` lists (global and every profile) cleared, and the rest of it
+	 * untouched.
 	 */
-	private suspend fun clearInlineCerts(): OperationResult<Unit> {
-		val config = configRepository.loadConfig().getOrElse { return it.left() }
-		val cleared = config.copy(
+	private fun withoutInlineCerts(config: AppConfig): AppConfig =
+		config.copy(
 			global = config.global.copy(
 				validation = config.global.validation.copy(trustedCertificates = emptyList()),
 			),
@@ -155,8 +170,6 @@ class MigrateTrustedCertificatesUseCase(
 				profile.copy(validation = validation.copy(trustedCertificates = emptyList()))
 			},
 		)
-		return configRepository.saveConfig(cleared)
-	}
 
 	/**
 	 * A single legacy inline certificate read from the on-disk config.

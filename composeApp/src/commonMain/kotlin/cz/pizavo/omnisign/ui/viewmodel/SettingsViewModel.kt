@@ -688,15 +688,14 @@ class SettingsViewModel(
 
     /**
      * Persist renewal jobs and scheduler config from [editState] into the
-     * application configuration, as [ConfigRepository.loadConfig] reads it now, in a single atomic
-     * write via [ConfigRepository].
+     * application configuration that is stored now, in a single change of it
+     * ([ConfigRepository.changeConfig]).
      *
      * @return `Unit` when the write succeeded or there is no [configRepository], otherwise the error
      *   of the read, after which nothing is written, or of the write.
      */
     private suspend fun saveAppLevelConfig(editState: GlobalConfigEditState): OperationResult<Unit> {
         val repo = configRepository ?: return Unit.right()
-        val appConfig = repo.loadConfig().getOrElse { return it.left() }
         val jobMap = editState.renewalJobs.associateBy { it.name }
         val defaults = SchedulerConfig()
         val schedulerCfg = SchedulerConfig(
@@ -708,12 +707,12 @@ class SettingsViewModel(
             stalenessThresholdDays = editState.stalenessThresholdDays.toIntOrNull()?.coerceAtLeast(1)
                 ?: defaults.stalenessThresholdDays,
         )
-        return repo.saveConfig(
+        return repo.changeConfig { appConfig ->
             appConfig.copy(
                 renewalJobs = jobMap,
                 schedulerConfig = schedulerCfg,
-            )
-        )
+            ).right()
+        }.map { }
     }
 
     /**

@@ -18,7 +18,7 @@ import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.port.ConfigSerializerRegistry
-import cz.pizavo.omnisign.domain.repository.ConfigRepository
+import cz.pizavo.omnisign.domain.repository.SavingConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import eu.europa.esig.dss.enumerations.DigestAlgorithm
 import eu.europa.esig.dss.service.http.proxy.ProxyProperties
@@ -82,7 +82,7 @@ class HostileProxyImportTest : FunSpec({
 		/** The stored passwords, by the name of the entry in the keychain. */
 		val entries = mutableMapOf("${HttpProxyConfig.CREDENTIAL_SERVICE}|${proxy.credentialKey}" to PASSWORD)
 
-		private val repository = object : ConfigRepository {
+		private val repository = object : SavingConfigRepository {
 			override suspend fun loadConfig(): OperationResult<AppConfig> = config.right()
 
 			override suspend fun getCurrentConfig(): AppConfig = config

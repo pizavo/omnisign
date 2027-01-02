@@ -34,7 +34,7 @@ its own way:
 | `ServerCreditsRepository` | — | `RemoteServerCreditsRepository` |
 
 The server's `ReadOnlyConfigRepository` serves the configuration read from `signing.yml` and refuses
-to save one. The last two interfaces describe the server a client talks to, so only the web target
+to change it. The last two interfaces describe the server a client talks to, so only the web target
 implements them.
 
 **What it bought.** The ViewModels above them are *the same code on both platforms*. Not "similar" —

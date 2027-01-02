@@ -4,6 +4,7 @@ import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.*
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
+import cz.pizavo.omnisign.domain.repository.savingConfigRepository
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
@@ -16,7 +17,7 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
-import io.mockk.mockk
+import io.mockk.coVerify
 import io.mockk.slot
 
 /**
@@ -25,7 +26,7 @@ import io.mockk.slot
  */
 class ManageTrustedListsUseCaseTest : FunSpec({
 
-	val configRepository: ConfigRepository = mockk()
+	val configRepository = savingConfigRepository()
 	val useCase = ManageTrustedListsUseCase(configRepository)
 
 	val baseConfig = AppConfig()
@@ -99,6 +100,19 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 		useCase.addTrustedList(tl("profile-tl"), profileName = "p1").shouldBeRight()
 
 		saved.captured.profiles["p1"]?.validation shouldBe ValidationConfig(customTrustedLists = listOf(tl("profile-tl")))
+	}
+
+	test("addTrustedList replaces a profile's list of the same name and keeps its others") {
+		val validation = ValidationConfig(customTrustedLists = listOf(tl("other"), tl("profile-tl")))
+		val config = baseConfig.copy(profiles = mapOf("p1" to ProfileConfig(name = "p1", validation = validation)))
+		coEvery { configRepository.loadConfig() } returns config.right()
+		val saved = slot<AppConfig>()
+		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
+
+		val updated = CustomTrustedListConfig(name = "profile-tl", source = "https://new-url.com/tl.xml")
+		useCase.addTrustedList(updated, profileName = "p1").shouldBeRight()
+
+		saved.captured.profiles["p1"]?.validation?.customTrustedLists shouldBe listOf(tl("other"), updated)
 	}
 
 	test("addTrustedList returns error for unknown profile") {
@@ -249,6 +263,52 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 		useCase.upsertDraft(draft("d1", listOf(tsp("new")))).shouldBeRight()
 
 		saved.captured.tlDrafts["d1"]?.trustServiceProviders?.first()?.name shouldBe "new"
+	}
+
+	test("keepStatusStarts puts the starts of a compiled draft into the stored one and keeps what changed meanwhile") {
+		val start = TrustServiceStatusStart(
+			service("s1").typeIdentifier,
+			identity = "CN=s1",
+			status = service("s1").status,
+			since = "2026-01-01T00:00:00Z",
+		)
+		val compiled = draft(
+			"d1",
+			listOf(tsp("p1", listOf(service("s1"), service("s2"))), tsp("gone", listOf(service("s")))),
+		)
+		val dated = compiled.copy(
+			trustServiceProviders = compiled.trustServiceProviders.map { provider ->
+				provider.copy(services = provider.services.map { it.copy(statusStart = start) })
+			},
+		)
+		val changed = service("s2").copy(certificatePath = "/certs/renewed.pem")
+		val stored = draft(
+			"d1",
+			listOf(tsp("p1", listOf(service("s1"), changed, service("s3"))), tsp("p2", listOf(service("s1")))),
+		).copy(territory = "SK")
+		coEvery { configRepository.loadConfig() } returns baseConfig.copy(tlDrafts = mapOf("d1" to stored)).right()
+		val saved = slot<AppConfig>()
+		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
+
+		useCase.keepStatusStarts(dated).shouldBeRight()
+
+		saved.captured.tlDrafts shouldBe mapOf(
+			"d1" to stored.copy(
+				trustServiceProviders = listOf(
+					tsp("p1", listOf(service("s1").copy(statusStart = start), changed, service("s3"))),
+					tsp("p2", listOf(service("s1"))),
+				),
+			),
+		)
+	}
+
+	test("keepStatusStarts saves nothing for a draft that is gone by then") {
+		val repository = savingConfigRepository { coEvery { loadConfig() } returns baseConfig.right() }
+		val lists = ManageTrustedListsUseCase(repository)
+
+		lists.keepStatusStarts(draft("gone")).shouldBeLeft() shouldBe lists.getDraft("gone").shouldBeLeft()
+
+		coVerify(exactly = 0) { repository.saveConfig(any()) }
 	}
 
 	test("getDraft returns existing draft") {

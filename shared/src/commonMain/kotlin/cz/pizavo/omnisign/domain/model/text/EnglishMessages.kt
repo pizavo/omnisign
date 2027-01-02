@@ -359,6 +359,8 @@ internal object EnglishMessages {
 		MessageKey.CONFIG_UNREADABLE_NOT_OVERWRITTEN ->
 			"The configuration file %1\$s cannot be read, so the change was not saved. " +
 				"Fix the file, or move it elsewhere to start over from the defaults."
+		MessageKey.CONFIG_BUSY ->
+			"Another OmniSign process is changing the settings, so this change was not made. Try again in a moment."
 		MessageKey.CONFIG_READ_ONLY ->
 			"The configuration file %1\$s is read-only, so the change was not saved."
 		MessageKey.CONFIG_SERIALIZE_FAILED ->

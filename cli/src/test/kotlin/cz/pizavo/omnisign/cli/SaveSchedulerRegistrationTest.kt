@@ -8,6 +8,7 @@ import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
+import cz.pizavo.omnisign.savingConfigRepository
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
@@ -52,7 +53,7 @@ class SaveSchedulerRegistrationTest : FunSpec({
 		saved: CapturingSlot<AppConfig>,
 		result: OperationResult<Unit> = Unit.right(),
 		suspending: Boolean = true,
-	): ConfigRepository = mockk {
+	): ConfigRepository = savingConfigRepository {
 		coEvery { loadConfig() } coAnswers {
 			if (suspending) yield()
 			current.right()
@@ -117,7 +118,7 @@ class SaveSchedulerRegistrationTest : FunSpec({
 
 	test("saves nothing over a configuration it cannot read, and returns the read's error") {
 		val failure = ConfigurationError.unreadable("/home/me/.config/omnisign/config.json")
-		val repository = mockk<ConfigRepository> {
+		val repository = savingConfigRepository {
 			coEvery { loadConfig() } coAnswers {
 				yield()
 				failure.left()

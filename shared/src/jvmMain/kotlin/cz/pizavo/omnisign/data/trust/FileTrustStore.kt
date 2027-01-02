@@ -5,6 +5,7 @@ import arrow.core.flatMap
 import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.data.file.InterProcessLock
 import cz.pizavo.omnisign.data.file.moveOver
 import cz.pizavo.omnisign.data.file.movedWithin
 import cz.pizavo.omnisign.data.file.writeFully
@@ -50,7 +51,7 @@ private val logger = KotlinLogging.logger {}
  * Layout under [trustDir]:
  * - `contents.cbor` - the [TrustStoreIndex] (scopes, references, cached metadata).
  * - `sha256-<hex>.der` - one canonical-DER file per distinct certificate.
- * - `contents.lock` - the file of the [TrustStoreLock], always empty.
+ * - `contents.lock` - the file of the [InterProcessLock], always empty.
  *
  * Identity is the certificate's SHA-256 fingerprint, so dedup is structural (a file either exists
  * or it does not) and a file can be verified against its own name. Every file is written atomically
@@ -58,7 +59,7 @@ private val logger = KotlinLogging.logger {}
  *
  * The desktop app, the CLI and the scheduled renewal share the directory, so every operation works on the
  * index as it is on the disk now, and nothing of it is kept in memory. An operation that changes the store
- * reads, changes and writes it while it holds the [TrustStoreLock], so that it builds on what the last one
+ * reads, changes and writes it while it holds the [InterProcessLock], so that it builds on what the last one
  * wrote, in whatever process, and fails with [TrustStoreError.busy] when another process does not release the
  * lock in time. An operation that only reads needs no lock, since the index is replaced in one step. A
  * certificate can be removed by another process between the reading of the index and that of its file, so
@@ -94,7 +95,7 @@ private val logger = KotlinLogging.logger {}
 @OptIn(ExperimentalSerializationApi::class)
 class FileTrustStore(
 	private val trustDir: Path = defaultTrustDir(),
-	private val lock: TrustStoreLock = TrustStoreLock(trustDir.resolve(LOCK_FILE)),
+	private val lock: InterProcessLock = InterProcessLock(trustDir.resolve(LOCK_FILE), guarded = "trust store"),
 	private val move: (Path, Path) -> Unit = ::moveOver,
 ) : TrustStore {
 
@@ -487,7 +488,7 @@ class FileTrustStore(
 	 * instance and only under an exclusive [hold]: without one, such a file may be a certificate that another
 	 * process is adding, whose entry is not written yet.
 	 */
-	private fun deleteStrayFilesOnce(index: TrustStoreIndex, hold: TrustStoreLock.Hold) {
+	private fun deleteStrayFilesOnce(index: TrustStoreIndex, hold: InterProcessLock.Hold) {
 		if (strayFilesHandled) return
 		strayFilesHandled = true
 		if (!hold.exclusive) return

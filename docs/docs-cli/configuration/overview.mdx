@@ -18,7 +18,15 @@ Configuration is stored as JSON at a platform-specific location:
 | macOS   | `~/Library/Application Support/omnisign/config.json` |
 | Windows | `%APPDATA%\omnisign\config.json`                     |
 
-The desktop app reads and saves the same file, so update the CLI and the desktop app together. An older
+The desktop app and the scheduled renewal read and change the same file. Each of them builds a change
+on what the others have saved, and while one saves a change, the others wait, so that none is lost
+when you use them at the same time. A command that waited for more than about five seconds exits with
+status 1 and changes nothing; run it again then. `settings.lock`, an empty file beside
+`config.json`, belongs to this: leave it where it is. Version 1.24.0 of the CLI and version 1.18.0 of
+the desktop app, and those before them, do not wait, so one of them can still undo a change that the
+other app saves at the same moment.
+
+Update the CLI and the desktop app together also for the settings themselves. An older
 version reads a file that a newer one wrote, but works without the settings it does not know. A save
 keeps them in the file, each with the profile, renewal job, trusted list or other part of the
 configuration it belongs to. What you remove or rename there goes with all of its settings, and so do

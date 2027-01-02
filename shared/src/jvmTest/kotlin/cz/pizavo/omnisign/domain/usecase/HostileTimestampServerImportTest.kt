@@ -14,7 +14,7 @@ import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.port.ConfigSerializerRegistry
-import cz.pizavo.omnisign.domain.repository.ConfigRepository
+import cz.pizavo.omnisign.domain.repository.SavingConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import eu.europa.esig.dss.enumerations.DigestAlgorithm
@@ -120,7 +120,7 @@ class HostileTimestampServerImportTest : FunSpec({
 	 * @property entries The stored timestamp server passwords, by account.
 	 */
 	class Machine(var config: AppConfig, val entries: MutableMap<String, String>) {
-		private val repository = object : ConfigRepository {
+		private val repository = object : SavingConfigRepository {
 			override suspend fun loadConfig(): OperationResult<AppConfig> = config.right()
 
 			override suspend fun getCurrentConfig(): AppConfig = config

@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.ui.viewmodel
 
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.changesBySaving
 import cz.pizavo.omnisign.data.repository.FileConfigRepository
 import cz.pizavo.omnisign.domain.model.config.*
 import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
@@ -31,6 +32,8 @@ import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.domain.usecase.GetConfigUseCase
 import cz.pizavo.omnisign.domain.usecase.SetGlobalConfigUseCase
+import cz.pizavo.omnisign.savingConfigRepository
+import cz.pizavo.omnisign.store
 import cz.pizavo.omnisign.ui.model.GlobalConfigEditState
 import cz.pizavo.omnisign.ui.model.PendingTrustedCert
 import cz.pizavo.omnisign.ui.model.SettingsError
@@ -72,7 +75,7 @@ import kotlin.io.path.writeText
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsViewModelTest : FunSpec({
 
-    val configRepository: ConfigRepository = mockk()
+    val configRepository = savingConfigRepository()
     val credentialStore: CredentialStore = mockk(relaxed = true)
     val schedulerPort: SchedulerPort = mockk(relaxed = true)
     val getConfig = GetConfigUseCase(configRepository)
@@ -110,6 +113,7 @@ class SettingsViewModelTest : FunSpec({
 
     beforeTest {
         clearMocks(configRepository, credentialStore, schedulerPort)
+        configRepository.changesBySaving()
         every { credentialStore.isPersistent } returns true
         every { credentialStore.setPassword(any(), any(), any()) } returns Unit.right()
         every { schedulerPort.isAvailable() } returns true
@@ -666,6 +670,7 @@ class SettingsViewModelTest : FunSpec({
             withClue("the read after $readsThatWork that work fails") {
                 runTest(testDispatcher) {
                     clearMocks(configRepository, schedulerPort)
+                    configRepository.changesBySaving()
                     coEvery { configRepository.loadConfig() } returnsMany
                         List(readsThatWork) { baseConfig.right() } + listOf(unreadable.left())
                     coEvery { configRepository.getCurrentConfig() } returns AppConfig()
@@ -1417,7 +1422,7 @@ class SettingsViewModelTest : FunSpec({
                 profiles = mapOf("work" to ProfileConfig(name = "work")),
                 renewalJobs = mapOf("job" to RenewalJob(name = "job", globs = listOf("/docs/*.pdf"))),
             )
-            FileConfigRepository(configFile, testDispatcher).saveConfig(stored).shouldBeRight()
+            FileConfigRepository(configFile, testDispatcher).store(stored).shouldBeRight()
             vm.updateState { it.copy(defaultHashAlgorithm = HashAlgorithm.SHA384) }
             vm.save()
             advanceUntilIdle()
@@ -1443,7 +1448,7 @@ class SettingsViewModelTest : FunSpec({
         runTest(testDispatcher) {
             val configFile = configDir.toPath().resolve("config.json")
             val dialogRepository = FileConfigRepository(configFile, testDispatcher)
-            dialogRepository.saveConfig(baseConfig).shouldBeRight()
+            dialogRepository.store(baseConfig).shouldBeRight()
             val vm = SettingsViewModel(
                 GetConfigUseCase(dialogRepository),
                 SetGlobalConfigUseCase(dialogRepository),
@@ -1456,7 +1461,7 @@ class SettingsViewModelTest : FunSpec({
 
             val cliRepository = FileConfigRepository(configFile, testDispatcher)
             val cliConfig = cliRepository.loadConfig().shouldBeRight()
-            cliRepository.saveConfig(
+            cliRepository.store(
                 cliConfig.copy(
                     global = cliConfig.global.copy(
                         validation = cliConfig.global.validation.copy(
@@ -1486,12 +1491,12 @@ class SettingsViewModelTest : FunSpec({
         runTest(testDispatcher) {
             val configFile = configDir.toPath().resolve("config-keyring-wait.json")
             val dialogRepository = FileConfigRepository(configFile, testDispatcher)
-            dialogRepository.saveConfig(baseConfig).shouldBeRight()
+            dialogRepository.store(baseConfig).shouldBeRight()
             val cliRepository = FileConfigRepository(configFile, Dispatchers.Unconfined)
             every { credentialStore.setPassword(any(), any(), any()) } answers {
                 runBlocking {
                     val cliConfig = cliRepository.loadConfig().shouldBeRight()
-                    cliRepository.saveConfig(
+                    cliRepository.store(
                         cliConfig.copy(profiles = mapOf("work" to ProfileConfig(name = "work"))),
                     ).shouldBeRight()
                 }

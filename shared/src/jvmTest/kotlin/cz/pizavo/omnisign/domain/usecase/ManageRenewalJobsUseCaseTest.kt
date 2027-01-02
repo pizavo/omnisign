@@ -5,7 +5,9 @@ import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.repository.changesBySaving
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
+import cz.pizavo.omnisign.domain.repository.savingConfigRepository
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
@@ -26,12 +28,15 @@ import io.mockk.slot
  */
 class ManageRenewalJobsUseCaseTest : FunSpec({
 	
-	val configRepository: ConfigRepository = mockk()
+	val configRepository = savingConfigRepository()
 	val useCase = ManageRenewalJobsUseCase(configRepository)
 	
 	val baseConfig = AppConfig()
 	
-	beforeTest { clearMocks(configRepository) }
+	beforeTest {
+		clearMocks(configRepository)
+		configRepository.changesBySaving()
+	}
 	
 	fun job(name: String, globs: List<String> = listOf("/docs/**/*.pdf")) =
 		RenewalJob(name = name, globs = globs)

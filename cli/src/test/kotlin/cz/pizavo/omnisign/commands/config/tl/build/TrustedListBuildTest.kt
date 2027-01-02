@@ -173,7 +173,7 @@ class TrustedListBuildTest : FunSpec({
 			"It was being written in place, so what is there now may be incomplete.",
 		)
 		coVerify(exactly = 0) { manageTl.addTrustedList(any(), any()) }
-		coVerify(exactly = 0) { manageTl.upsertDraft(any()) }
+		coVerify(exactly = 0) { manageTl.keepStatusStarts(any()) }
 	}
 
 	test("compile reports a list it compiled but could not register, and exits non-zero") {
@@ -305,7 +305,7 @@ class TrustedListBuildTest : FunSpec({
 	test("compile keeps the draft as the compiler returns it, with the start the list states for a status") {
 		coEvery { manageTl.getDraft("internal") } returns draftWith(service).right()
 		every { compiler.compileTo(draftWith(service), any()) } returns dated
-		coEvery { manageTl.upsertDraft(any()) } returns Unit.right()
+		coEvery { manageTl.keepStatusStarts(any()) } returns Unit.right()
 
 		val result = Omnisign().test(
 			listOf("config", "tl", "build", "compile", "internal", "--out", File(tmpDir, "dated.xml").absolutePath),
@@ -313,7 +313,7 @@ class TrustedListBuildTest : FunSpec({
 
 		result.statusCode shouldBe 0
 		result.stderr shouldBe ""
-		coVerify(exactly = 1) { manageTl.upsertDraft(dated) }
+		coVerify(exactly = 1) { manageTl.keepStatusStarts(dated) }
 	}
 
 	test("compile saves nothing for a draft whose services all have a start, nor for one that does not compile") {
@@ -325,13 +325,13 @@ class TrustedListBuildTest : FunSpec({
 		Omnisign().test(listOf("config", "tl", "build", "compile", "internal") + output).statusCode shouldBe 0
 		Omnisign().test(listOf("config", "tl", "build", "compile", "internal") + output).statusCode shouldBe 1
 
-		coVerify(exactly = 0) { manageTl.upsertDraft(any()) }
+		coVerify(exactly = 0) { manageTl.keepStatusStarts(any()) }
 	}
 
 	test("compile says, also with --quiet, that it could not keep the start and what to do, and the list stands") {
 		coEvery { manageTl.getDraft("internal") } returns draftWith(service).right()
 		every { compiler.compileTo(any(), any()) } returns dated
-		coEvery { manageTl.upsertDraft(any()) } returns ConfigurationError.saveFailed(details = "disk full").left()
+		coEvery { manageTl.keepStatusStarts(any()) } returns ConfigurationError.saveFailed(details = "disk full").left()
 
 		val result = Omnisign().test(
 			listOf(
@@ -549,7 +549,8 @@ class TrustedListBuildTest : FunSpec({
 
 	test("create keeps in the draft the start it stated for a service's status, as compile does") {
 		val kept = mutableListOf<CustomTrustedListDraft>()
-		coEvery { manageTl.upsertDraft(capture(kept)) } returns Unit.right()
+		coEvery { manageTl.upsertDraft(any()) } returns Unit.right()
+		coEvery { manageTl.keepStatusStarts(capture(kept)) } returns Unit.right()
 		coEvery { manageTl.upsertTsp("internal", any()) } returns Unit.right()
 		coEvery { manageTl.getDraft("internal") } returns
 			ConfigurationError.draftNotFound("internal").left() andThen draftWith(service).right()

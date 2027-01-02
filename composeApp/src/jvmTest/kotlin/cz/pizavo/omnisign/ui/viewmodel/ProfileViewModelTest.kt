@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.ui.viewmodel
 
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.changesBySaving
 import cz.pizavo.omnisign.data.repository.FileConfigRepository
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.AppConfig
@@ -32,6 +33,8 @@ import cz.pizavo.omnisign.domain.usecase.ManageProfileUseCase
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.lumo.components.TriToggleState
+import cz.pizavo.omnisign.savingConfigRepository
+import cz.pizavo.omnisign.store
 import cz.pizavo.omnisign.ui.model.PendingTrustedCert
 import cz.pizavo.omnisign.ui.model.ProfileError
 import cz.pizavo.omnisign.ui.model.ProfilePanelMode
@@ -68,7 +71,7 @@ import kotlinx.coroutines.test.setMain
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProfileViewModelTest : FunSpec({
 
-    val configRepository: ConfigRepository = mockk()
+    val configRepository = savingConfigRepository()
     val profileScopes: TrustStore = mockk {
         every { readOnly } returns false
         coEvery { scopes() } returns emptySet<TrustScope>().right()
@@ -86,6 +89,7 @@ class ProfileViewModelTest : FunSpec({
 
     beforeTest {
         clearMocks(configRepository)
+        configRepository.changesBySaving()
         Dispatchers.setMain(testDispatcher)
     }
 
@@ -841,6 +845,7 @@ class ProfileViewModelTest : FunSpec({
         for (refusal in listOf(ownHashDisabled, unreadable)) {
             runTest(testDispatcher) {
                 clearMocks(configRepository)
+                configRepository.changesBySaving()
                 var readable = true
                 coEvery { configRepository.loadConfig() } answers {
                     if (readable) config.right() else unreadable.left()
@@ -1625,7 +1630,7 @@ class ProfileViewModelTest : FunSpec({
 
             folder.deleteExisting()
             val stored = AppConfig(GlobalConfig(pkcs11ProbeTimeoutSeconds = 77), mapOf("work" to profile("work")))
-            FileConfigRepository(configFile, testDispatcher).saveConfig(stored).shouldBeRight()
+            FileConfigRepository(configFile, testDispatcher).store(stored).shouldBeRight()
             vm.confirmCreate("new")
             advanceUntilIdle()
 
@@ -1640,7 +1645,7 @@ class ProfileViewModelTest : FunSpec({
         runTest(testDispatcher) {
             val configFile = configDir.toPath().resolve("config.json")
             val desktopRepository = FileConfigRepository(configFile, testDispatcher)
-            desktopRepository.saveConfig(
+            desktopRepository.store(
                 AppConfig(profiles = mapOf("dev" to ProfileConfig(name = "dev", ocsp = OcspConfig(timeout = 5000)))),
             ).shouldBeRight()
             val vm = ProfileViewModel(
@@ -1654,7 +1659,7 @@ class ProfileViewModelTest : FunSpec({
 
             val cliRepository = FileConfigRepository(configFile, testDispatcher)
             val cliConfig = cliRepository.loadConfig().shouldBeRight()
-            cliRepository.saveConfig(
+            cliRepository.store(
                 cliConfig.copy(
                     global = cliConfig.global.copy(defaultSignatureLevel = SignatureLevel.PADES_BASELINE_LTA),
                     profiles = mapOf("dev" to ProfileConfig(name = "dev"), "work" to ProfileConfig(name = "work")),

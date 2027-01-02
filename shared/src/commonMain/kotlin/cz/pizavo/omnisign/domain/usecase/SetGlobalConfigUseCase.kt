@@ -1,7 +1,6 @@
 package cz.pizavo.omnisign.domain.usecase
 
 import arrow.core.flatMap
-import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.AppConfig
@@ -22,13 +21,14 @@ class SetGlobalConfigUseCase(
      * Returns an error when the updated config would disable the currently selected
      * default hash or encryption algorithm, since that would make every subsequent
      * resolution fail immediately, as [disabledDefaultError] describes, and when the stored
-     * configuration cannot be read ([ConfigRepository.loadConfig]). Nothing is saved then.
+     * configuration cannot be read. Nothing is saved then. The global config is the one that is stored
+     * when it is changed ([ConfigRepository.changeConfig]).
      *
      * @param update A transformation applied to the existing [GlobalConfig].
      * @return Unit on success or an error.
      */
     suspend operator fun invoke(update: GlobalConfig.() -> GlobalConfig): OperationResult<Unit> =
-        updated(update).flatMap { configRepository.saveConfig(it) }
+        configRepository.changeConfig { updated(it, update) }.map { }
 
     /**
      * Whether [invoke] refuses [update] for its algorithms, or because the stored configuration cannot be
@@ -42,14 +42,13 @@ class SetGlobalConfigUseCase(
      * @return Unit when nothing known now stands in the way, or the error [invoke] would return.
      */
     suspend fun check(update: GlobalConfig.() -> GlobalConfig): OperationResult<Unit> =
-        updated(update).map { }
+        configRepository.loadConfig().flatMap { updated(it, update) }.map { }
 
     /**
-     * The stored configuration, as it is read now, with [update] applied to its global config, or the error
-     * that refuses it before anything is saved, as [invoke] describes.
+     * [current] with [update] applied to its global config, or the error that refuses it before anything is
+     * saved, as [invoke] describes.
      */
-    private suspend fun updated(update: GlobalConfig.() -> GlobalConfig): OperationResult<AppConfig> {
-        val current = configRepository.loadConfig().getOrElse { return it.left() }
+    private fun updated(current: AppConfig, update: GlobalConfig.() -> GlobalConfig): OperationResult<AppConfig> {
         val updated = current.copy(global = current.global.update())
         updated.global.disabledDefaultError()?.let { return it.left() }
         return updated.right()

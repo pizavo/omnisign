@@ -16,6 +16,7 @@ import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
+import cz.pizavo.omnisign.domain.repository.savingConfigRepository
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
@@ -89,7 +90,7 @@ class MigrateTsaCredentialKeysUseCaseTest : FunSpec({
 		/** What the read just before the save fails with, when the configuration cannot be read then. */
 		var unreadableAtSave: ConfigurationError? = null
 
-		private val repository: ConfigRepository = mockk {
+		private val repository: ConfigRepository = savingConfigRepository {
 			coEvery { getCurrentConfig() } answers { config }
 			coEvery { loadConfig() } answers { unreadableAtSave?.left() ?: (changedMeanwhile ?: config).right() }
 			coEvery { saveConfig(any()) } answers {
@@ -526,7 +527,7 @@ class MigrateTsaCredentialKeysUseCaseTest : FunSpec({
 
 		host.migrate().shouldBeRight() shouldBe 0
 
-		host.config shouldBe config
+		host.config shouldBe changed
 		host.entries["u"] shouldBe "pw"
 	}
 

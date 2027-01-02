@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.commands.schedule
 import arrow.core.left
 import arrow.core.right
 import com.github.ajalt.clikt.testing.test
+import cz.pizavo.omnisign.changesBySaving
 import cz.pizavo.omnisign.Omnisign
 import cz.pizavo.omnisign.cli.withRelativeFile
 import cz.pizavo.omnisign.data.service.OsSchedulerService
@@ -12,6 +13,7 @@ import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.result.SchedulerStatus
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
+import cz.pizavo.omnisign.savingConfigRepository
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.engine.spec.tempfile
@@ -52,7 +54,7 @@ import java.io.File
 class ScheduleInstallTest : FunSpec({
 
 	val scheduler: OsSchedulerService = mockk()
-	val configRepository: ConfigRepository = mockk()
+	val configRepository = savingConfigRepository()
 	val exe = tempfile("omnisign").apply { setExecutable(true) }.absolutePath
 	val current = AppConfig(
 		renewalJobs = mapOf("contracts" to RenewalJob(name = "contracts", globs = listOf("/srv/contracts/*.pdf"))),
@@ -69,7 +71,7 @@ class ScheduleInstallTest : FunSpec({
 		KoinExtension(
 			module {
 				single { scheduler }
-				single { configRepository }
+				single<ConfigRepository> { configRepository }
 			},
 			mode = KoinLifecycleMode.Test,
 		),
@@ -77,6 +79,7 @@ class ScheduleInstallTest : FunSpec({
 
 	beforeTest {
 		clearMocks(scheduler, configRepository)
+		configRepository.changesBySaving()
 		every { scheduler.status() } returns SchedulerStatus.NOT_INSTALLED
 		every { scheduler.install(any(), any(), any(), any(), any()) } just runs
 		coEvery { configRepository.loadConfig() } returns current.right()

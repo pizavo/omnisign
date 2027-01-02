@@ -47,16 +47,22 @@ import kotlin.io.path.setPosixFilePermissions
  *
  * The CLI, the desktop app and the scheduled renewal share the file, so every read, by
  * [getCurrentConfig] as much as by [loadConfig], reads it again: a change another process saved
- * reaches the next read instead of being hidden by an older copy, and a caller that reads the
- * configuration with [loadConfig], changes it and saves it builds on the latest one.
+ * reaches the next read instead of being hidden by an older copy.
  *
- * A [Mutex] orders the reads and writes of this instance, and [setActiveProfile] holds it from its
- * read to its save. A caller that reads with [loadConfig] and saves with [saveConfig] does not
- * hold it in between, and no lock spans processes, so a change that another caller or another
- * process saves between such a read and its save is replaced by that save. Other processes are not
- * locked out, so every write replaces the file atomically through a temporary file in the same
- * directory: a reader in any process sees the previous configuration or the new one, never a
- * half-written file, and a crash or a full disk during a save leaves the previous file in place.
+ * [changeConfig], and with it [setActiveProfile], holds the [SettingsLock] from its read to its save,
+ * which keeps out every other change, of this process and of the others, so a change is always built
+ * on the one before it. When another process keeps the lock for too long, the change fails with
+ * [ConfigurationError.busy] and the file stays as it is. Where the file cannot be locked at all, as
+ * on a network share without locks, the change is made all the same, and two processes that save in
+ * the same instant can then still undo each other's change, as can a hand edit or a version of
+ * OmniSign from before the lock, which do not know of it.
+ *
+ * A read takes no lock and creates no lock file, so that it works in a folder nobody may write to.
+ * It does not need one: every write replaces the file atomically through a temporary file in the same
+ * directory, so a reader in any process sees the previous configuration or the new one, never a
+ * half-written file, and a crash or a full disk during a save leaves the previous file in place. A
+ * [Mutex] orders the reads and writes of this instance among themselves, each on its own, so that a
+ * change can read the configuration while it is being made.
  * A configuration file that is a symbolic link stays one: the save replaces the file it leads to.
  * Windows refuses an atomic replace of a file that another program holds open, so a refused
  * replace is tried again for a moment before the save fails. As the temporary file is created
@@ -64,9 +70,9 @@ import kotlin.io.path.setPosixFilePermissions
  *
  * A configuration file that exists but cannot be decoded — a hand edit left it invalid, a write by
  * an older build was cut short, or a newer build wrote a value this one does not know — is never
- * replaced: [saveConfig] fails instead, because the file may hold profiles, renewal jobs and
- * settings that the configuration being saved lacks. The user fixes the file or moves it away, and
- * the next save works.
+ * replaced: a change fails instead, because the file may hold profiles, renewal jobs and settings
+ * that the configuration being saved lacks. That holds for a file that turned so between the read and
+ * the save too. The user fixes the file or moves it away, and the next change works.
  *
  * A setting this version does not know, as a newer one wrote it, is not part of the configuration
  * that a read answers with, so an export does not hold it, but a save keeps it in the file for as
@@ -79,8 +85,8 @@ import kotlin.io.path.setPosixFilePermissions
  * That refusal does not make the fallback of [getCurrentConfig] safe to build a change on. A file
  * may be out of reach for a moment only, as while another program holds it or while the network
  * folder it is in is away, and be readable again when the change is saved; the fallback, an older
- * configuration or the defaults, would then replace what the file holds. So a change is built on
- * [loadConfig], which fails with the read, and [setActiveProfile] fails with it too. A file counts as
+ * configuration or the defaults, would then replace what the file holds. So [changeConfig] reads as
+ * [loadConfig] does, and fails with the read. A file counts as
  * missing only when the file system says that there is none, not when it cannot tell, and [loadConfig]
  * answers with the defaults only once it has created the missing file with them. Where it cannot, as
  * while the folder of the file is away, it fails as well, so that no change is built on the defaults
@@ -94,14 +100,18 @@ import kotlin.io.path.setPosixFilePermissions
  * repeats nothing of the file ([decodeDocument]), whose URLs may hold credentials, as it also ends in
  * the log of a scheduled renewal.
  *
- * All file access runs on [ioDispatcher], so the repository is safe to call from a UI thread.
+ * All file access runs on [ioDispatcher], and so does the change a caller of [changeConfig] makes, so
+ * the repository is safe to call from a UI thread.
  *
  * @param configPath The configuration file.
  * @param ioDispatcher The dispatcher the file access runs on.
+ * @param settingsLock The lock every change holds. A process has a single one for the folder, which the
+ *   DI graph gives it.
  */
 class FileConfigRepository(
     private val configPath: Path = getDefaultConfigPath(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val settingsLock: SettingsLock = SettingsLock(configPath.resolveSibling(SETTINGS_LOCK_FILE)),
 ) : ConfigRepository {
 
     @OptIn(ExperimentalSerializationApi::class)
@@ -172,20 +182,26 @@ class FileConfigRepository(
     }
 
     /**
-     * Save [config] over the configuration file, unless the file exists and cannot be read or
-     * decoded, or is read-only: either way the file is left as it is and an error says why. What the
-     * file holds that this version does not know is kept.
+     * Make a change while holding [settingsLock], from the read of the file to the save, so that no
+     * other change comes between them. Fails like [loadConfig] when the file cannot be read or created,
+     * leaving it as it is, also when it can be read again a moment later.
      */
-    override suspend fun saveConfig(config: AppConfig): OperationResult<Unit> = withContext(ioDispatcher) {
-        mutex.withLock {
-            saveConfigInternal(config)
+    override suspend fun changeConfig(
+        change: suspend (AppConfig) -> OperationResult<AppConfig>,
+    ): OperationResult<AppConfig> = withContext(ioDispatcher) {
+        settingsLock.withLock {
+            loadConfig().flatMap { change(it) }.flatMap { changed ->
+                mutex.withLock { save(changed) }.map { changed }
+            }
         }
     }
 
     /**
-     * [saveConfig] for a caller that already holds [mutex], as [setActiveProfile] does.
+     * Save [config] over the configuration file, unless the file exists and cannot be read or
+     * decoded, or is read-only: either way the file is left as it is and an error says why. What the
+     * file holds that this version does not know is kept. The caller holds [mutex].
      */
-    private fun saveConfigInternal(config: AppConfig): OperationResult<Unit> {
+    private fun save(config: AppConfig): OperationResult<Unit> {
         val document = if (isMissing()) {
             json.encodeToJsonElement(config).jsonObject
         } else {
@@ -320,7 +336,7 @@ class FileConfigRepository(
      *
      * When the file cannot be read, decoded or created, returns the configuration this repository last
      * read or saved, or the defaults when it has none, and leaves the file as it is. That is for running
-     * an operation with it. A change is built on [loadConfig] instead: the file may be readable again by
+     * an operation with it. A change ([changeConfig]) never builds on it: the file may be readable again by
      * the time the change is saved, and the fallback would then replace what it holds.
      */
     override suspend fun getCurrentConfig(): AppConfig = withContext(ioDispatcher) {
@@ -328,25 +344,36 @@ class FileConfigRepository(
     }
 
     /**
-     * Save the active-profile selection into the configuration file, holding [mutex] from the read
-     * of the file to the save, so that no save of this repository comes between them. Fails like
-     * [loadConfig] when the file cannot be read or created, leaving it as it is, also when it can be
-     * read again a moment later.
+     * Save the active-profile selection into the configuration file, as [changeConfig] makes a change. A
+     * name that no profile in the file has by then, as another program may just have removed it, is
+     * refused with [ConfigurationError.profileNotFound].
      */
-    override suspend fun setActiveProfile(name: String?): OperationResult<Unit> = withContext(ioDispatcher) {
-        mutex.withLock {
-            loadLocked().flatMap { saveConfigInternal(it.copy(activeProfile = name)) }
-        }
-    }
+    override suspend fun setActiveProfile(name: String?): OperationResult<Unit> =
+        changeConfig { config ->
+            if (name != null && name !in config.profiles) {
+                ConfigurationError.profileNotFound(name).left()
+            } else {
+                config.copy(activeProfile = name).right()
+            }
+        }.map { }
 
     companion object {
         /** How many symbolic links a save follows from the configuration file before it gives up. */
         private const val MAX_SYMBOLIC_LINKS = 40
+
+        /** The name of the file beside the configuration file that [SettingsLock] locks. */
+        private const val SETTINGS_LOCK_FILE = "settings.lock"
 
         /**
          * Get the default configuration file path.
          * Uses the platform-specific user config directory resolved by [appConfigDirectory].
          */
         fun getDefaultConfigPath(): Path = appConfigDirectory().resolve("config.json")
+
+        /**
+         * Get the default path of the file that [SettingsLock] locks, in the directory of
+         * [getDefaultConfigPath].
+         */
+        fun getDefaultLockPath(): Path = getDefaultConfigPath().resolveSibling(SETTINGS_LOCK_FILE)
     }
 }

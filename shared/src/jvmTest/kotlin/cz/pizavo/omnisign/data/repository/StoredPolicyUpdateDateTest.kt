@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.repository
 
+import arrow.core.right
 import cz.pizavo.omnisign.ades.policy.AdESPolicy
 import cz.pizavo.omnisign.ades.policy.SigningKeyExpirationChecker
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
@@ -109,7 +110,7 @@ class StoredPolicyUpdateDateTest : FunSpec({
 		repository.getCurrentConfig() shouldBe configuration(null)
 		val loaded = repository.loadConfig().shouldBeRight()
 		loaded shouldBe configuration(null)
-		repository.saveConfig(loaded).shouldBeRight()
+		repository.changeConfig { it.right() }.shouldBeRight() shouldBe loaded
 
 		path.readText() shouldNotContain storedDate.toString()
 		FileConfigRepository(path).loadConfig().shouldBeRight() shouldBe configuration(null)

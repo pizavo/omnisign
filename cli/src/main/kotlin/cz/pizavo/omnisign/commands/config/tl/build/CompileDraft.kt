@@ -34,7 +34,7 @@ internal suspend fun CliktCommand.compileDraft(
 		throw ProgramResult(1)
 	}
 	if (dated == draft) return
-	manageTl.upsertDraft(dated).onLeft {
+	manageTl.keepStatusStarts(dated).onLeft {
 		echo(
 			"⚠️ The draft could not be saved: ${it.message}. The list states since when its services have their " +
 				"status, and the draft lacks those dates. Once it can be saved, compile the list again before you " +

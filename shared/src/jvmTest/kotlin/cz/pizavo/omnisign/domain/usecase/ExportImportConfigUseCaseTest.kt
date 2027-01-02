@@ -26,6 +26,8 @@ import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.domain.port.ConfigSerializerRegistry
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
+import cz.pizavo.omnisign.domain.repository.holding
+import cz.pizavo.omnisign.domain.repository.savingConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
@@ -86,7 +88,7 @@ import kotlin.time.Instant
  */
 class ExportImportConfigUseCaseTest : FunSpec({
 	
-	val configRepository: ConfigRepository = mockk()
+	val configRepository = savingConfigRepository()
 	val jsonSerializer = JsonConfigSerializer()
 	val registry = ConfigSerializerRegistry(listOf(jsonSerializer))
 	val trustStore: TrustStore = mockk {
@@ -321,7 +323,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 		val app = AppConfig(global, mapOf("p" to profile))
 		val file = tempdir().toPath().resolve("config.json")
 		val readBefore = FileConfigRepository(file)
-		readBefore.saveConfig(app).shouldBeRight()
+		readBefore.changeConfig { app.right() }.shouldBeRight()
 		file.writeText("{ not JSON")
 
 		for (repository in listOf(FileConfigRepository(file), readBefore)) {
@@ -349,7 +351,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 
 	test("importGlobal refuses a global section whose default hash algorithm it disables, and saves nothing") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		coEvery { repository.loadConfig() } returns baseConfig.right()
 		coEvery { repository.saveConfig(any()) } returns Unit.right()
 		val global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA384, disabledHashAlgorithms = setOf(HashAlgorithm.SHA384))
@@ -363,7 +365,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 
 	test("importApp refuses a configuration whose global default encryption algorithm it disables, and saves nothing") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		coEvery { repository.getCurrentConfig() } returns baseConfig
 		coEvery { repository.saveConfig(any()) } returns Unit.right()
 		val config = AppConfig(
@@ -382,7 +384,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 
 	test("importApp refuses a configuration with a profile that disables its own hash override, and saves nothing") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		coEvery { repository.getCurrentConfig() } returns baseConfig
 		coEvery { repository.saveConfig(any()) } returns Unit.right()
 		val config = AppConfig(
@@ -405,7 +407,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 
 	test("importProfile refuses a profile that disables its own hash override, and saves nothing") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		coEvery { repository.getCurrentConfig() } returns baseConfig
 		coEvery { repository.saveConfig(any()) } returns Unit.right()
 		val profile = ProfileConfig(
@@ -423,7 +425,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 
 	test("importProfile refuses a profile that disables its own encryption override, naming it as it would be saved") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		coEvery { repository.getCurrentConfig() } returns baseConfig
 		coEvery { repository.saveConfig(any()) } returns Unit.right()
 		val profile = ProfileConfig(
@@ -458,7 +460,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 		)
 
 	test("importGlobal refuses a global section with an override date not in the form YYYY-MM-DD, and saves nothing") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		coEvery { repository.loadConfig() } returns baseConfig.right()
 		coEvery { repository.saveConfig(any()) } returns Unit.right()
 		val global = GlobalConfig(validation = datedValidation(overrides = mapOf("SHA1" to "2030")))
@@ -473,7 +475,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 
 	test("importGlobal saves a global section whose algorithm dates are all in the form YYYY-MM-DD") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		coEvery { repository.loadConfig() } returns baseConfig.right()
 		coEvery { repository.saveConfig(any()) } returns Unit.right()
 		val global = GlobalConfig(
@@ -492,13 +494,13 @@ class ExportImportConfigUseCaseTest : FunSpec({
 		for (format in ConfigFormat.entries) {
 			for (date in listOf("2026-11-12", "1.2.2026")) {
 				withClue("$date in $format") {
-					val repository: ConfigRepository = mockk()
+					val repository = savingConfigRepository()
 					val saved = mutableListOf<AppConfig>()
 					coEvery { repository.getCurrentConfig() } returns AppConfig()
 					coEvery { repository.loadConfig() } returns AppConfig().right()
 					coEvery { repository.saveConfig(capture(saved)) } returns Unit.right()
 					val dated = datedValidation(date, overrides)
-					val source: ConfigRepository = mockk()
+					val source = savingConfigRepository()
 					coEvery { source.loadConfig() } returns AppConfig(
 						global = GlobalConfig(validation = dated),
 						profiles = mapOf("p1" to ProfileConfig(name = "p1", validation = dated)),
@@ -524,7 +526,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 
 	test("importApp refuses a profile's override date not in the form YYYY-MM-DD, and saves nothing") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		coEvery { repository.getCurrentConfig() } returns baseConfig
 		coEvery { repository.saveConfig(any()) } returns Unit.right()
 		val config = AppConfig(
@@ -555,7 +557,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 
 	test("importProfile refuses a date not in the form YYYY-MM-DD, showing what the file gives escaped") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		coEvery { repository.getCurrentConfig() } returns baseConfig
 		coEvery { repository.saveConfig(any()) } returns Unit.right()
 		val profile = ProfileConfig(
@@ -589,12 +591,29 @@ class ExportImportConfigUseCaseTest : FunSpec({
 		coEvery { clearProfileScope(any()) } returns Unit.right()
 	}
 
+	test("importApp keeps the trust scope of a profile another program created since the import was saved") {
+		val repository = savingConfigRepository()
+		repository.holding(baseConfig.copy(profiles = mapOf("p1" to baseProfile)))
+		val store = storeWithScopes("p1", "new")
+		coEvery { store.scopes() } coAnswers {
+			val imported = repository.loadConfig().shouldBeRight()
+			repository.holding(imported.copy(profiles = mapOf("new" to ProfileConfig(name = "new"))))
+			setOf(TrustScope.Profile("p1"), TrustScope.Profile("new")).right()
+		}
+		val serialized = jsonSerializer.serializeApp(AppConfig()).shouldBeRight()
+
+		ExportImportConfigUseCase(repository, registry, store).importApp(serialized, ConfigFormat.JSON).shouldBeRight()
+
+		coVerify(exactly = 1) { store.clearProfileScope("p1") }
+		coVerify(exactly = 0) { store.clearProfileScope("new") }
+	}
+
 	test("importApp drops the trust scope of a stored profile the imported configuration leaves out, once it is saved") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		val store = storeWithScopes("p1", "p2")
-		coEvery { repository.loadConfig() } returns
-			baseConfig.copy(profiles = mapOf("p1" to baseProfile, "p2" to baseProfile.copy(name = "p2"))).right()
-		coEvery { repository.saveConfig(any()) } returns Unit.right()
+		repository.holding(
+			baseConfig.copy(profiles = mapOf("p1" to baseProfile, "p2" to baseProfile.copy(name = "p2"))),
+		)
 		val serialized = jsonSerializer.serializeApp(baseConfig).shouldBeRight()
 
 		ExportImportConfigUseCase(repository, registry, store).importApp(serialized, ConfigFormat.JSON).shouldBeRight()
@@ -608,7 +627,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 
 	test("importApp drops a leftover trust scope of a profile it adds before it saves the configuration") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		val store = storeWithScopes("p1", "added")
 		coEvery { repository.loadConfig() } returns baseConfig.right()
 		coEvery { repository.saveConfig(any()) } returns Unit.right()
@@ -626,7 +645,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 
 	test("importApp saves nothing when a leftover trust scope of a profile it adds cannot be dropped") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		val failure = TrustStoreError.operationFailed(details = "index not writable")
 		val store = storeWithScopes("added")
 		coEvery { store.clearProfileScope("added") } returns failure.left()
@@ -641,7 +660,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 
 	test("importApp of the stored profiles leaves the trust store alone") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		val store = storeWithScopes("p1", "gone")
 		coEvery { repository.loadConfig() } returns baseConfig.right()
 		coEvery { repository.saveConfig(any()) } returns Unit.right()
@@ -654,7 +673,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 
 	test("importApp leaves the trust store alone when the configuration that drops a profile cannot be saved") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		val store = storeWithScopes("p1", "p2")
 		val failure = ConfigurationError.saveFailed(details = "disk full")
 		coEvery { repository.loadConfig() } returns
@@ -669,13 +688,13 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 
 	test("importApp returns the error of dropping the trust scope of a profile it leaves out, with the configuration saved") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		val failure = TrustStoreError.operationFailed(details = "index not writable")
 		val store = storeWithScopes("p1", "p2")
 		coEvery { store.clearProfileScope("p2") } returns failure.left()
-		coEvery { repository.loadConfig() } returns
-			baseConfig.copy(profiles = mapOf("p1" to baseProfile, "p2" to baseProfile.copy(name = "p2"))).right()
-		coEvery { repository.saveConfig(any()) } returns Unit.right()
+		repository.holding(
+			baseConfig.copy(profiles = mapOf("p1" to baseProfile, "p2" to baseProfile.copy(name = "p2"))),
+		)
 		val serialized = jsonSerializer.serializeApp(baseConfig).shouldBeRight()
 
 		ExportImportConfigUseCase(repository, registry, store).importApp(serialized, ConfigFormat.JSON)
@@ -685,7 +704,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 
 	test("importProfile under a new name drops every trust scope no profile owns before it saves, and under a stored name leaves the trust store alone") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		val store = storeWithScopes("p1", "imported", "gone")
 		coEvery { repository.loadConfig() } returns baseConfig.right()
 		coEvery { repository.saveConfig(any()) } returns Unit.right()
@@ -707,7 +726,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 
 	test("importProfile under a new name saves nothing when a leftover trust scope cannot be dropped") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		val failure = TrustStoreError.operationFailed(details = "index not writable")
 		val store = storeWithScopes("imported")
 		coEvery { store.clearProfileScope("imported") } returns failure.left()
@@ -721,7 +740,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 
 	test("importProfile refuses a new profile named none in any case, by the file or by the name it is given") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		val store = storeWithScopes("p1")
 		coEvery { repository.loadConfig() } returns baseConfig.right()
 		val imports = ExportImportConfigUseCase(repository, registry, store)
@@ -738,7 +757,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 
 	test("importProfile replaces a stored profile named none") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		coEvery { repository.loadConfig() } returns
 			baseConfig.copy(profiles = mapOf("none" to ProfileConfig(name = "none"))).right()
 		val saved = slot<AppConfig>()
@@ -754,7 +773,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 
 	test("importApp and importProfile drop no trust scope and save nothing when the stored configuration cannot be read") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		val store = storeWithScopes("p1", "p2")
 		val failure = ConfigurationError.loadFailed(details = "config.json is not valid JSON")
 		coEvery { repository.loadConfig() } returns failure.left()
@@ -773,12 +792,13 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 
 	test("importApp keeps the scopes of both the key and the name of a profile stored under a key other than its name") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		val store = storeWithScopes("p1", "P1", "p2", "added", "gone")
 		val renamed = baseProfile.copy(name = "P1")
 		val stored = baseConfig.copy(profiles = mapOf("p1" to renamed, "p2" to baseProfile.copy(name = "p2")))
-		coEvery { repository.loadConfig() } returns stored.right()
-		coEvery { repository.saveConfig(any()) } returns Unit.right()
+		repository.holding(
+			stored,
+		)
 		val imported = stored.copy(profiles = mapOf("p1" to renamed, "added" to ProfileConfig(name = "added")))
 		val serialized = jsonSerializer.serializeApp(imported).shouldBeRight()
 
@@ -792,7 +812,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 
 	test("importProfile of a new profile keeps the scope of the name of a profile stored under another key") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		val store = storeWithScopes("work", "Work", "gone")
 		coEvery { repository.loadConfig() } returns AppConfig(profiles = mapOf("work" to ProfileConfig(name = "Work"))).right()
 		coEvery { repository.saveConfig(any()) } returns Unit.right()
@@ -806,10 +826,9 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 
 	test("importApp that renames a profile stored under another key drops a leftover scope of its new name before it saves") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		val store = storeWithScopes("work", "Work", "Work2")
-		coEvery { repository.loadConfig() } returns AppConfig(profiles = mapOf("work" to ProfileConfig(name = "Work"))).right()
-		coEvery { repository.saveConfig(any()) } returns Unit.right()
+		repository.holding(AppConfig(profiles = mapOf("work" to ProfileConfig(name = "Work"))))
 		val imported = AppConfig(profiles = mapOf("work" to ProfileConfig(name = "Work2")))
 		val serialized = jsonSerializer.serializeApp(imported).shouldBeRight()
 
@@ -869,7 +888,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	fun profileJson(profile: ProfileConfig): String = jsonSerializer.serializeProfile(profile).shouldBeRight()
 
 	test("importGlobal of global settings exported before the trust store moves their certificates into the global scope and saves the settings without them") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		val store = newStore()
 		val saved = slot<AppConfig>()
 		coEvery { repository.loadConfig() } returns baseConfig.right()
@@ -907,7 +926,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 
 	test("importApp moves the global settings' inline certificates into the global scope and a new profile's into the scope of its name, keeping the references with only a path or with nothing") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		val store = newStore()
 		val saved = slot<AppConfig>()
 		coEvery { repository.loadConfig() } returns AppConfig().right()
@@ -939,7 +958,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 
 	test("importProfile reads an inline certificate broken into lines, with spaces and without its padding, into the scope of the name it saves the profile under") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		val store = newStore()
 		val saved = slot<AppConfig>()
 		coEvery { repository.loadConfig() } returns baseConfig.right()
@@ -983,7 +1002,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 
 		for ((broken, details) in cases) {
 			withClue(details) {
-				val repository: ConfigRepository = mockk()
+				val repository = savingConfigRepository()
 				val store = newStore()
 				val leftoverDer = selfSignedDer("Leftover")
 				val leftover = store.add(addedScope, leftoverDer, TrustedCertificateType.CA).shouldBeRight()
@@ -1033,7 +1052,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 
 	test("each import saves nothing when the trust store does not take a certificate the configuration carries inline") {
-		val repository: ConfigRepository = mockk()
+		val repository = savingConfigRepository()
 		val failure = TrustStoreError.storageFailed(details = "disk full")
 		val der = selfSignedDer("Refused")
 		val store: TrustStore = mockk {

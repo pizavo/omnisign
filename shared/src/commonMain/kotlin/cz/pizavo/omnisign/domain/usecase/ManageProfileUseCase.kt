@@ -46,17 +46,18 @@ class ManageProfileUseCase(
      * nothing is saved. A stored profile of such a name, saved before the name was refused, can still be
      * replaced.
      *
-     * Which profiles exist is read with [ConfigRepository.loadConfig], which fails when the stored
-     * configuration cannot be read. [ConfigRepository.getCurrentConfig] would fall back on the configuration
-     * last read, or on the defaults, with no profiles, when none was read, as in a fresh CLI process, and
-     * every stored profile's scope would then look orphaned. When the read fails, nothing is dropped or
-     * saved, and its error is returned.
+     * All of this is decided and done in one change of the configuration ([ConfigRepository.changeConfig]),
+     * on the profiles that are stored at that moment and that nobody else changes meanwhile, so the scope of
+     * a profile that another program has just created never looks orphaned. When the stored configuration
+     * cannot be read, nothing is dropped or saved, and the read's error is returned.
      *
      * @param profile The profile to add or replace.
      * @return Unit on success or an error.
      */
-    suspend fun upsert(profile: ProfileConfig): OperationResult<Unit> =
-        configFor(profile).flatMap { save(profile, it) }
+    suspend fun upsert(profile: ProfileConfig): OperationResult<Unit> {
+        profile.disabledOverrideError()?.let { return it.left() }
+        return configRepository.changeConfig { withProfile(profile, it) }.map { }
+    }
 
     /**
      * Whether [upsert] refuses [profile] for its algorithms or its name, or because the stored configuration
@@ -68,8 +69,10 @@ class ManageProfileUseCase(
      * @param profile The profile to add or replace.
      * @return Unit when nothing known now stands in the way, or the error [upsert] would return.
      */
-    suspend fun checkUpsert(profile: ProfileConfig): OperationResult<Unit> =
-        configFor(profile).map { }
+    suspend fun checkUpsert(profile: ProfileConfig): OperationResult<Unit> {
+        profile.disabledOverrideError()?.let { return it.left() }
+        return configRepository.loadConfig().flatMap { acceptName(profile.name, it) }
+    }
 
     /**
      * Create a profile, refusing a name a stored profile already has.
@@ -83,76 +86,98 @@ class ManageProfileUseCase(
      * @return Unit on success, or an error, such as the one naming a stored profile that has the name.
      */
     suspend fun create(profile: ProfileConfig): OperationResult<Unit> {
-        val current = configFor(profile).getOrElse { return it.left() }
-        if (profile.name in current.profiles.ownedProfileScopeNames()) {
-            return ConfigurationError.profileExists(profile.name).left()
-        }
-        return save(profile, current)
+        profile.disabledOverrideError()?.let { return it.left() }
+        return configRepository.changeConfig { current ->
+            if (profile.name in current.profiles.ownedProfileScopeNames()) {
+                ConfigurationError.profileExists(profile.name).left()
+            } else {
+                withProfile(profile, current)
+            }
+        }.map { }
     }
 
     /**
-     * The stored configuration that [profile] is to be saved into, or the error that refuses the profile
-     * before anything is dropped or saved: one of its own algorithms is disabled ([disabledOverrideError]),
-     * the configuration cannot be read ([ConfigRepository.loadConfig]), or its name is reserved.
+     * Change a stored profile: have [edit] make the new profile from the one that is stored at that moment,
+     * and save it as [upsert] does, in one change of the configuration. A setting that another program changes
+     * in the profile at the same time is thus kept, where [upsert] would replace it with that of a profile read
+     * earlier.
+     *
+     * @param name The name of the profile to edit.
+     * @param edit Makes the new profile from the stored one. It must wait for no person and no network, as
+     *   [ConfigRepository.changeConfig] describes.
+     * @return Unit on success, or an error, such as the one for a profile that does not exist or that
+     *   [upsert] refuses.
+     */
+    suspend fun edit(name: String, edit: suspend (ProfileConfig) -> ProfileConfig): OperationResult<Unit> =
+        configRepository.changeConfig { current ->
+            val stored = current.profiles[name]
+                ?: return@changeConfig ConfigurationError.profileNotFound(name).left()
+            val edited = edit(stored)
+            edited.disabledOverrideError()?.left() ?: withProfile(edited, current)
+        }.map { }
+
+    /**
+     * Refuse the name a profile is to be saved under in [current] when it is reserved.
      *
      * Reserved is the word standing for no profile, `none` in any case ([isProfileClearingWord]), for a
      * profile of a new name, since `config profile use` could never activate it. A stored profile that
      * already has such a name can still be replaced, so one saved before the name was refused keeps working.
      *
-     * @param profile The profile to save.
+     * @param name The name of the profile.
+     * @param current The stored configuration.
      */
-    private suspend fun configFor(profile: ProfileConfig): OperationResult<AppConfig> {
-        profile.disabledOverrideError()?.let { return it.left() }
-        val current = configRepository.loadConfig().getOrElse { return it.left() }
-        if (isProfileClearingWord(profile.name) && profile.name !in current.profiles.ownedProfileScopeNames()) {
-            return ConfigurationError.profileNameReserved(profile.name).left()
+    private fun acceptName(name: String, current: AppConfig): OperationResult<Unit> =
+        if (isProfileClearingWord(name) && name !in current.profiles.ownedProfileScopeNames()) {
+            ConfigurationError.profileNameReserved(name).left()
+        } else {
+            Unit.right()
         }
-        return current.right()
-    }
 
     /**
-     * Save [profile] into [current] under the profile's name. When no stored profile owns that name, every
-     * trust scope no profile owns is dropped first, as [upsert] describes, and when that fails, nothing is
-     * saved.
+     * [current] with [profile] under the profile's name. When no stored profile owns that name, every trust
+     * scope no profile owns is dropped first, as [upsert] describes, and when that fails, so does this.
      *
      * @param profile The profile to save.
-     * @param current The stored configuration, as [configFor] has just read it for the profile.
-     * @return Unit on success or an error.
+     * @param current The stored configuration that is being changed.
+     * @return The configuration to save, or the error that refuses the profile.
      */
-    private suspend fun save(profile: ProfileConfig, current: AppConfig): OperationResult<Unit> {
+    private suspend fun withProfile(profile: ProfileConfig, current: AppConfig): OperationResult<AppConfig> {
+        acceptName(profile.name, current).getOrElse { return it.left() }
         val owned = current.profiles.ownedProfileScopeNames()
         if (profile.name !in owned) {
             trustStore.clearOrphanedProfileScopes(owned).getOrElse { return it.left() }
         }
-        val updated = current.copy(profiles = current.profiles + (profile.name to profile))
-        return configRepository.saveConfig(updated)
+        return current.copy(profiles = current.profiles + (profile.name to profile)).right()
     }
 
     /**
      * Remove a profile by name, together with its directly trusted certificates.
      *
      * Once the configuration without the profile is saved, every trust scope no profile owns is dropped,
-     * the removed profile's among them, as [clearOrphanedProfileScopes] describes. When that fails, the
-     * profile stays removed and the error is returned; the scope is dropped when a profile is next created.
+     * the removed profile's among them, as [clearOrphanedProfileScopes] describes. By then another program
+     * may have created a profile, so the profiles are read again for that. When it fails, the profile stays
+     * removed and the error is returned; the scope is dropped when a profile is next created.
      *
-     * The stored profiles are read with [ConfigRepository.loadConfig], as [upsert] reads them, so when the
-     * stored configuration cannot be read, nothing is saved or dropped, and the read's error is returned.
+     * When the stored configuration cannot be read, nothing is saved or dropped, and the read's error is
+     * returned.
      *
      * @param name The profile name to remove.
      * @return Unit on success or an error if the profile does not exist.
      */
-    suspend fun remove(name: String): OperationResult<Unit> {
-        val current = configRepository.loadConfig().getOrElse { return it.left() }
-        if (!current.profiles.containsKey(name)) {
-            return ConfigurationError.profileNotFound(name).left()
+    suspend fun remove(name: String): OperationResult<Unit> =
+        configRepository.changeConfig { current ->
+            if (!current.profiles.containsKey(name)) {
+                return@changeConfig ConfigurationError.profileNotFound(name).left()
+            }
+            current.copy(
+                profiles = current.profiles - name,
+                activeProfile = if (current.activeProfile == name) null else current.activeProfile
+            ).right()
+        }.flatMap {
+            trustStore.clearOrphanedProfileScopes {
+                configRepository.loadConfig().map { it.profiles.ownedProfileScopeNames() }
+            }
         }
-        val updated = current.copy(
-            profiles = current.profiles - name,
-            activeProfile = if (current.activeProfile == name) null else current.activeProfile
-        )
-        return configRepository.saveConfig(updated)
-            .flatMap { trustStore.clearOrphanedProfileScopes(updated.profiles.ownedProfileScopeNames()) }
-    }
 
     /**
      * Set the active profile.
@@ -162,8 +187,8 @@ class ManageProfileUseCase(
      * that writes it to a browser-side store and never round-trips the selection through the
      * server.
      *
-     * The stored profiles are read with [ConfigRepository.loadConfig], as [upsert] reads them, so when the
-     * stored configuration cannot be read, nothing is saved and the read's error is returned.
+     * The stored profiles are read with [ConfigRepository.loadConfig], so when the stored configuration
+     * cannot be read, nothing is saved and the read's error is returned.
      *
      * @param name The profile name to activate, or null to clear the active profile.
      * @return Unit on success or an error if the named profile does not exist.

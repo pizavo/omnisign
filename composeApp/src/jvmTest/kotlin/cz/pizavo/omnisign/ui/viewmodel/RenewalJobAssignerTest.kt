@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.ui.viewmodel
 
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.changesBySaving
 import cz.pizavo.omnisign.data.repository.FileConfigRepository
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
@@ -15,6 +16,9 @@ import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.port.SchedulerPort
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
+import cz.pizavo.omnisign.SavingConfigRepository
+import cz.pizavo.omnisign.savingConfigRepository
+import cz.pizavo.omnisign.store
 import cz.pizavo.omnisign.ui.model.RenewalJobAssignment
 import cz.pizavo.omnisign.ui.model.RenewalOfferError
 import io.kotest.assertions.arrow.core.shouldBeLeft
@@ -44,9 +48,12 @@ import kotlin.io.path.writeText
  */
 class RenewalJobAssignerTest : FunSpec({
 
-	val configRepository = mockk<ConfigRepository>()
+	val configRepository = savingConfigRepository()
 
-	beforeTest { clearMocks(configRepository) }
+	beforeTest {
+		clearMocks(configRepository)
+		configRepository.changesBySaving()
+	}
 
 	val isWindows = System.getProperty("os.name", "").startsWith("Windows")
 
@@ -69,7 +76,7 @@ class RenewalJobAssignerTest : FunSpec({
 	 */
 	fun storing(initial: AppConfig): ConfigRepository {
 		var stored = initial
-		val repository = mockk<ConfigRepository>()
+		val repository = savingConfigRepository()
 		coEvery { repository.getCurrentConfig() } coAnswers {
 			yield()
 			stored
@@ -91,8 +98,8 @@ class RenewalJobAssignerTest : FunSpec({
 	 * configuration without renewal jobs, whose every later one answers [load], and which accepts every save. Its
 	 * [ConfigRepository.getCurrentConfig] answers the defaults, as it does when the file cannot be read.
 	 */
-	fun loadingAs(load: () -> OperationResult<AppConfig>): ConfigRepository {
-		val repository = mockk<ConfigRepository>()
+	fun loadingAs(load: () -> OperationResult<AppConfig>): SavingConfigRepository {
+		val repository = savingConfigRepository()
 		var loads = 0
 		coEvery { repository.getCurrentConfig() } returns emptyConfig()
 		coEvery { repository.loadConfig() } answers { if (++loads == 1) emptyConfig().right() else load() }
@@ -415,6 +422,7 @@ class RenewalJobAssignerTest : FunSpec({
 				verify(exactly = 0) { scheduler.install(any(), any(), any(), any(), any()) }
 				coVerify(exactly = 2) { configRepository.saveConfig(any()) }
 				clearMocks(configRepository)
+				configRepository.changesBySaving()
 			}
 		}
 	}
@@ -531,7 +539,7 @@ class RenewalJobAssignerTest : FunSpec({
 
 	test("assignToExistingJob reports a save that failed and registers no scheduler") {
 		runTest {
-			val repository = mockk<ConfigRepository>()
+			val repository = savingConfigRepository()
 			val job = RenewalJob(name = "myjob", globs = listOf("/old/*.pdf"))
 			coEvery { repository.loadConfig() } returns emptyConfig().copy(renewalJobs = mapOf("myjob" to job)).right()
 			coEvery { repository.saveConfig(any()) } returns ConfigurationError.readOnly("/cfg/config.json").left()
@@ -549,7 +557,7 @@ class RenewalJobAssignerTest : FunSpec({
 
 	test("createNewJob reports a save that failed and registers no scheduler") {
 		runTest {
-			val repository = mockk<ConfigRepository>()
+			val repository = savingConfigRepository()
 			coEvery { repository.loadConfig() } returns emptyConfig().right()
 			coEvery { repository.saveConfig(any()) } returns ConfigurationError.saveFailed(details = "disk full").left()
 			val scheduler = mockk<SchedulerPort>(relaxed = true)
@@ -599,7 +607,7 @@ class RenewalJobAssignerTest : FunSpec({
 			val scheduler = schedulerIn(SchedulerStatus.NOT_INSTALLED)
 			every { scheduler.install(any(), any(), any(), any(), any()) } answers {
 				runBlocking {
-					repository.saveConfig(repository.getCurrentConfig().copy(activeProfile = "work"))
+					repository.store(repository.getCurrentConfig().copy(activeProfile = "work"))
 				}
 			}
 
@@ -640,7 +648,7 @@ class RenewalJobAssignerTest : FunSpec({
 
 	test("a program that cannot be saved leaves the job assigned and the scheduler registered") {
 		runTest {
-			val repository = mockk<ConfigRepository>()
+			val repository = savingConfigRepository()
 			coEvery { repository.loadConfig() } returns emptyConfig().right()
 			coEvery { repository.saveConfig(any()) } returnsMany listOf(
 				Unit.right(),
@@ -659,7 +667,7 @@ class RenewalJobAssignerTest : FunSpec({
 
 	test("an assignment saves nothing and registers no scheduler when the configuration cannot be read") {
 		runTest {
-			val repository = mockk<ConfigRepository>()
+			val repository = savingConfigRepository()
 			coEvery { repository.getCurrentConfig() } returns
 				emptyConfig().copy(renewalJobs = mapOf("myjob" to RenewalJob("myjob", listOf("/old/*.pdf"))))
 			coEvery { repository.loadConfig() } returns ConfigurationError.unreadable("/cfg/config.json").left()
@@ -697,7 +705,7 @@ class RenewalJobAssignerTest : FunSpec({
 				global = GlobalConfig(pkcs11ProbeTimeoutSeconds = 77),
 				renewalJobs = mapOf("old" to RenewalJob("old", listOf("/old/*.pdf"))),
 			)
-			FileConfigRepository(configFile).saveConfig(stored).shouldBeRight()
+			FileConfigRepository(configFile).store(stored).shouldBeRight()
 			assigner.createNewJob(job).shouldBeRight() shouldBe RenewalJobAssignment("newjob")
 
 			val saved = FileConfigRepository(configFile).loadConfig().shouldBeRight()
